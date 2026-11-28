@@ -2,6 +2,12 @@
 
 Declare the ways a player can complete your game in its [publisher metadata](game-metadata.md#input-methods). Each entry represents a complete alternative. For a game that needs both a keyboard and a mouse, use `keyboard_mouse`. Use `keyboard` or `mouse` when either works on its own. Declare `touch` after testing on a touch screen.
 
+## Do not bind Escape
+
+Do not bind Escape to any game action, including pause, menu or back. In fullscreen the browser uses Escape to exit fullscreen and pointer lock, so the game will not reliably receive it. Infuser's player fullscreens the page around the game and does not use the Keyboard Lock API.
+
+Use P or an on-screen Pause/Menu button as the main way to pause. Escape may close an overlay as a backup key in windowed play, but never as the only way. Rebind engine defaults that map Cancel or Pause to Escape (common in Godot and Unity).
+
 ## What earns the Gamepad label?
 
 Start at your game's first screen after Infuser launches it. With the keyboard and mouse set aside, a player should be able to start, navigate menus, play, pause, resume and start another round. Include settings and dialogs encountered on that path. If a controller only works after a mouse click in your game's menu, finish the menu bindings before publishing the label.
