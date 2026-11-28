@@ -462,12 +462,12 @@ impl Rooms {
     }
     pub fn admitted(&self, peer: &str, time: u64) -> bool {
         let mut rooms = self.rooms.lock().unwrap();
-        reap(&mut rooms, time);
+        self.reap(&mut rooms, time);
         rooms.values().any(|room| room.peers.contains_key(peer))
     }
     pub fn admitted_roster(&self, time: u64) -> (BTreeSet<String>, BTreeSet<IpAddr>) {
         let mut rooms = self.rooms.lock().unwrap();
-        reap(&mut rooms, time);
+        self.reap(&mut rooms, time);
         let mut ids = BTreeSet::new();
         let mut ips = BTreeSet::new();
         for room in rooms.values() {
@@ -486,7 +486,7 @@ impl Rooms {
         time: u64,
     ) -> (BTreeSet<String>, BTreeSet<IpAddr>) {
         let mut rooms = self.rooms.lock().unwrap();
-        reap(&mut rooms, time);
+        self.reap(&mut rooms, time);
         let mut ids = BTreeSet::new();
         let mut ips = BTreeSet::new();
         for room in rooms.values().filter(|room| apps.contains(&room.app)) {
@@ -501,7 +501,7 @@ impl Rooms {
     }
     pub fn note_address(&self, app: &str, peer: &str, launch: &str, address: IpAddr, time: u64) {
         let mut rooms = self.rooms.lock().unwrap();
-        reap(&mut rooms, time);
+        self.reap(&mut rooms, time);
         let Ok(room) = member(&mut rooms, app, peer, launch) else {
             return;
         };
@@ -511,7 +511,7 @@ impl Rooms {
     }
     pub fn seat(&self, app: &str, launch: &str, time: u64) -> Option<crate::turn::Seat> {
         let mut rooms = self.rooms.lock().unwrap();
-        reap(&mut rooms, time);
+        self.reap(&mut rooms, time);
         let room = rooms.values().find(|room| {
             room.app == app
                 && room
