@@ -1,3 +1,5 @@
+// Modified by Infuser. See INFUSER-CHANGES.md at the root of this crate.
+
 #[cfg(test)]
 mod allocation_test;
 

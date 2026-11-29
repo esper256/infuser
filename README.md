@@ -43,4 +43,11 @@ must support Infuser's relay fallback; direct-only networking is unsupported.
   [private groups](docs/private-groups.md), and [automatic server updates](docs/deployment.md).
 - [All documentation](docs/README.md), including the separate Infuser developer guides.
 
+## Acknowledgements
+
+The embedded TURN server is [webrtc-rs's `turn` crate](https://github.com/webrtc-rs/webrtc/tree/master/turn)
+0.17.3, by Rain Liu and the WebRTC.rs contributors. Thank you for that work.
+Infuser vendors the crate and uses it under the MIT license. The changes are
+listed in [vendor/turn/INFUSER-CHANGES.md](vendor/turn/INFUSER-CHANGES.md).
+
 Licensed under the [MIT License](LICENSE).
