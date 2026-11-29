@@ -358,6 +358,7 @@ async fn read_frame<R: AsyncRead + Unpin>(
     Ok(frame)
 }
 
+#[cfg(target_os = "linux")]
 fn tcp_rtt_us(fd: std::os::fd::RawFd) -> Option<u32> {
     let mut info = [0u8; 128];
     let mut len = info.len() as libc::socklen_t;
@@ -374,6 +375,13 @@ fn tcp_rtt_us(fd: std::os::fd::RawFd) -> Option<u32> {
         return None;
     }
     Some(u32::from_ne_bytes(info[68..72].try_into().ok()?))
+}
+
+// TCP_INFO and its layout are Linux-specific. Other Unix hosts have no
+// sample from this collector; preserve the existing absent-RTT behavior.
+#[cfg(not(target_os = "linux"))]
+fn tcp_rtt_us(_fd: std::os::fd::RawFd) -> Option<u32> {
+    None
 }
 
 fn drop_slow(writers: &Mutex<HashMap<u64, Client>>, target: SocketAddr) {
