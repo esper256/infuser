@@ -1,0 +1,103 @@
+{
+  "uid": "infuser-updates",
+  "title": "Updates",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "tags": [
+    "infuser"
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Update checks",
+      "description": "1 when the updater is not holding a failed release or a wait over 24 hours. The snapshot series appears after an update has attempted a pre-update snapshot.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_check_success{job=\"host\",project=\"infuser\",check=~\"update|update-wait|rollback-snapshot\"}",
+          "legendFormat": "{{check}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "boolean"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Maintenance",
+      "description": "1 while backup staging has paused the daemon. Updates wait during maintenance.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_maintenance{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "maintenance"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "boolean"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Service restarts",
+      "description": "Restart count reported by systemd for each configured service.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_service_restarts{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

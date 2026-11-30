@@ -1,0 +1,219 @@
+{
+  "uid": "infuser-storage",
+  "title": "Storage",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "tags": [
+    "infuser"
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "State directory",
+      "description": "Bytes in each state-directory category: content, server sources, publish captures, runtime diagnostics, upload staging, and the platform database.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_storage_bytes{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "{{category}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Storage measurement age",
+      "description": "Seconds since storage categories were last measured.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - infuser_storage_timestamp_seconds{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "age"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Free disk",
+      "description": "Free bytes on the filesystem that holds Infuser state.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_disk_available_bytes{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "free"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Verified backup age",
+      "description": "Seconds since a backup last verified. Hidden until a backup has verified.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(time() - infuser_backup_verified_timestamp_seconds{job=\"host\",project=\"infuser\"}) and (infuser_backup_verified_timestamp_seconds{job=\"host\",project=\"infuser\"} > 0)",
+          "legendFormat": "age"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "Backups configured",
+      "description": "1 when a backup work directory is set.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_backup_configured{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "configured"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "boolean"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "title": "Backup checks",
+      "description": "1 when the last verified backup is fresh and the latest attempt did not fail.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_check_success{job=\"host\",project=\"infuser\",check=~\"backup|backup-attempt\"}",
+          "legendFormat": "{{check}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "boolean"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "title": "Backup staging",
+      "description": "1 while backup staging has paused the daemon.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_maintenance{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "maintenance"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "boolean"
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

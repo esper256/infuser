@@ -51,8 +51,14 @@ All listeners bind loopback. No cloud firewall changes or public Grafana route
 are needed. From your computer, use `ssh -N -L 3000:127.0.0.1:3000 YOUR_HOST`, then
 open `http://127.0.0.1:3000` and sign in as `admin` with the file's password.
 
-The stack includes separate Infuser and Host dashboards. Configure delivery below
-to install the eight health rules and optional heartbeat from `alert-rules.json`.
+Copying `deploy/monitoring/` installs every file under `dashboards/`. The Infuser
+folder has Overview, Relay, Storage, Updates, and Website pages. The Host folder
+has Host and Monitoring pages. Ansible's owned file list names each of those
+dashboard files, so a fresh apply installs them too. Sessions, voice, and games
+do not export metrics.
+
+Configure delivery below to install the eight health rules and optional heartbeat
+from `alert-rules.json`.
 Starting the stack alone does not enable outside notifications. Grafana history
 is not part of the game backup.
 
@@ -109,7 +115,9 @@ Back up the installed files and export Grafana's notification policy tree before
 making changes.
 Validate the combined Prometheus configuration before reloading it. A changed
 Compose mount requires recreating the affected service; a binary update does
-not apply these files.
+not apply these files. Copy updated dashboard files into the installed
+monitoring directory and restart Grafana. Ansible apply copies every dashboard
+file in its owned list and recreates Grafana when one of them changes.
 
 ### One-time migration from the original dedicated monitoring setup
 
@@ -217,8 +225,9 @@ sum by (direction) (rate(infuser_turn_bytes_total[5m]))
 `leg` is `peer` or `client` from consent checks on the relay. The Infuser
 dashboard folder includes a Relay page with the same series. Heatmaps under
 those charts show the full relay, stun, and lan player-path distributions, plus
-the relay-leg and jitter distributions. No query should group by a username,
-peer id, or address.
+the relay-leg and jitter distributions. That page also charts TCP round trip,
+packet rates, refused allocations, and fingerprint write errors. No query should
+group by a username, peer id, or address.
 
 The collector keeps a current report, not an incident database. The separate
 stable binary used for backup recovery is described in the backup guide; the
