@@ -2,7 +2,7 @@
   "uid": "infuser-turn",
   "title": "Relay",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {"from": "now-6h", "to": "now"},
   "tags": ["infuser"],
@@ -71,6 +71,181 @@
           "legendFormat": "{{direction}} B/s"
         }
       ],
+      "fieldConfig": {"defaults": {}, "overrides": []}
+    },
+    {
+      "id": 5,
+      "title": "Browser round trip, relay",
+      "type": "heatmap",
+      "gridPos": {"x": 0, "y": 16, "w": 8, "h": 8},
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum by (le) (increase(infuser_path_rtt_ms_bucket{path=\"relay\"}[$__rate_interval]))",
+        "format": "heatmap",
+        "legendFormat": "{{le}}",
+        "interval": "1m"
+      }],
+      "options": {
+        "calculate": false,
+        "cellGap": 1,
+        "color": {
+          "mode": "scheme",
+          "scheme": "Oranges",
+          "fill": "dark-orange",
+          "scale": "exponential",
+          "exponent": 0.5,
+          "steps": 64,
+          "reverse": false
+        },
+        "filterValues": {"le": 1e-9},
+        "legend": {"show": false},
+        "rowsFrame": {"layout": "le"},
+        "tooltip": {"mode": "single", "showColorScale": false, "yHistogram": false},
+        "yAxis": {"axisPlacement": "left", "reverse": false, "unit": "ms"}
+      },
+      "fieldConfig": {"defaults": {}, "overrides": []}
+    },
+    {
+      "id": 6,
+      "title": "Browser round trip, stun",
+      "type": "heatmap",
+      "gridPos": {"x": 8, "y": 16, "w": 8, "h": 8},
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum by (le) (increase(infuser_path_rtt_ms_bucket{path=\"stun\"}[$__rate_interval]))",
+        "format": "heatmap",
+        "legendFormat": "{{le}}",
+        "interval": "1m"
+      }],
+      "options": {
+        "calculate": false,
+        "cellGap": 1,
+        "color": {
+          "mode": "scheme",
+          "scheme": "Oranges",
+          "fill": "dark-orange",
+          "scale": "exponential",
+          "exponent": 0.5,
+          "steps": 64,
+          "reverse": false
+        },
+        "filterValues": {"le": 1e-9},
+        "legend": {"show": false},
+        "rowsFrame": {"layout": "le"},
+        "tooltip": {"mode": "single", "showColorScale": false, "yHistogram": false},
+        "yAxis": {"axisPlacement": "left", "reverse": false, "unit": "ms"}
+      },
+      "fieldConfig": {"defaults": {}, "overrides": []}
+    },
+    {
+      "id": 7,
+      "title": "Browser round trip, lan",
+      "type": "heatmap",
+      "gridPos": {"x": 16, "y": 16, "w": 8, "h": 8},
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum by (le) (increase(infuser_path_rtt_ms_bucket{path=\"lan\"}[$__rate_interval]))",
+        "format": "heatmap",
+        "legendFormat": "{{le}}",
+        "interval": "1m"
+      }],
+      "options": {
+        "calculate": false,
+        "cellGap": 1,
+        "color": {
+          "mode": "scheme",
+          "scheme": "Oranges",
+          "fill": "dark-orange",
+          "scale": "exponential",
+          "exponent": 0.5,
+          "steps": 64,
+          "reverse": false
+        },
+        "filterValues": {"le": 1e-9},
+        "legend": {"show": false},
+        "rowsFrame": {"layout": "le"},
+        "tooltip": {"mode": "single", "showColorScale": false, "yHistogram": false},
+        "yAxis": {"axisPlacement": "left", "reverse": false, "unit": "ms"}
+      },
+      "fieldConfig": {"defaults": {}, "overrides": []}
+    },
+    {
+      "id": 8,
+      "title": "Relay leg round trip distribution",
+      "type": "heatmap",
+      "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum by (le) (increase(infuser_turn_leg_rtt_ms_bucket[$__rate_interval]))",
+        "format": "heatmap",
+        "legendFormat": "{{le}}",
+        "interval": "1m"
+      }],
+      "options": {
+        "calculate": false,
+        "cellGap": 1,
+        "color": {
+          "mode": "scheme",
+          "scheme": "Oranges",
+          "fill": "dark-orange",
+          "scale": "exponential",
+          "exponent": 0.5,
+          "steps": 64,
+          "reverse": false
+        },
+        "filterValues": {"le": 1e-9},
+        "legend": {"show": false},
+        "rowsFrame": {"layout": "le"},
+        "tooltip": {"mode": "single", "showColorScale": false, "yHistogram": false},
+        "yAxis": {"axisPlacement": "left", "reverse": false, "unit": "ms"}
+      },
+      "fieldConfig": {"defaults": {}, "overrides": []}
+    },
+    {
+      "id": 9,
+      "title": "Jitter distribution",
+      "type": "heatmap",
+      "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum by (le) (increase(infuser_turn_jitter_ms_bucket[$__rate_interval]))",
+        "format": "heatmap",
+        "legendFormat": "{{le}}",
+        "interval": "1m"
+      }],
+      "options": {
+        "calculate": false,
+        "cellGap": 1,
+        "color": {
+          "mode": "scheme",
+          "scheme": "Oranges",
+          "fill": "dark-orange",
+          "scale": "exponential",
+          "exponent": 0.5,
+          "steps": 64,
+          "reverse": false
+        },
+        "filterValues": {"le": 1e-9},
+        "legend": {"show": false},
+        "rowsFrame": {"layout": "le"},
+        "tooltip": {"mode": "single", "showColorScale": false, "yHistogram": false},
+        "yAxis": {"axisPlacement": "left", "reverse": false, "unit": "ms"}
+      },
       "fieldConfig": {"defaults": {}, "overrides": []}
     }
   ]
