@@ -215,8 +215,10 @@ sum by (direction) (rate(infuser_turn_bytes_total[5m]))
 
 `path` is `relay`, `stun`, or `lan` from the browser's selected pair.
 `leg` is `peer` or `client` from consent checks on the relay. The Infuser
-dashboard folder includes a Relay page with the same series. No query should
-group by a username, peer id, or address.
+dashboard folder includes a Relay page with the same series. Heatmaps under
+those charts show the full relay, stun, and lan player-path distributions, plus
+the relay-leg and jitter distributions. No query should group by a username,
+peer id, or address.
 
 The collector keeps a current report, not an incident database. The separate
 stable binary used for backup recovery is described in the backup guide; the
