@@ -2,7 +2,7 @@
   "uid": "infuser-host",
   "title": "Infuser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {
     "from": "now-6h",
@@ -15,6 +15,7 @@
     {
       "id": 1,
       "title": "Health checks",
+      "description": "Each collector check is 1 when it passed and 0 when it failed.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -43,6 +44,7 @@
     {
       "id": 2,
       "title": "Health check age",
+      "description": "Seconds since the collector last wrote metrics.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -71,6 +73,7 @@
     {
       "id": 4,
       "title": "Available disk",
+      "description": "Free bytes on the filesystem that holds Infuser state.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -99,6 +102,7 @@
     {
       "id": 5,
       "title": "Infuser storage",
+      "description": "Bytes in each Infuser state category. Categories are measured about once an hour.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -127,6 +131,7 @@
     {
       "id": 6,
       "title": "Last verified backup age",
+      "description": "Seconds since a backup last verified. Hidden until a backup has verified.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -155,6 +160,7 @@
     {
       "id": 7,
       "title": "Website response time",
+      "description": "How long the public website probe took.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -176,6 +182,151 @@
       "fieldConfig": {
         "defaults": {
           "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "title": "Maintenance",
+      "description": "1 while backup staging has paused the daemon.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_maintenance{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "maintenance"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "boolean"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "title": "Service restarts",
+      "description": "Restart count reported by systemd for each configured service.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_service_restarts{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "title": "Last automatic recovery",
+      "description": "Seconds since the collector last restarted an unresponsive daemon. Hidden until that happens.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(time() - infuser_recovery_timestamp_seconds{job=\"host\",project=\"infuser\"}) and (infuser_recovery_timestamp_seconds{job=\"host\",project=\"infuser\"} > 0)",
+          "legendFormat": "recovery age"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "title": "Storage measurement age",
+      "description": "Seconds since storage categories were last measured.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - infuser_storage_timestamp_seconds{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "storage age"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "title": "Backups configured",
+      "description": "1 when a backup work directory is set.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_backup_configured{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "configured"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "boolean"
         },
         "overrides": []
       }

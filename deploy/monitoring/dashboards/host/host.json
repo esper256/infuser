@@ -2,7 +2,7 @@
   "uid": "shared-host",
   "title": "Host",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {
     "from": "now-6h",
@@ -15,6 +15,7 @@
     {
       "id": 3,
       "title": "Host memory used",
+      "description": "Memory in use: total minus available.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -43,6 +44,7 @@
     {
       "id": 8,
       "title": "CPU busy",
+      "description": "Share of CPU time that was not idle.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -71,6 +73,7 @@
     {
       "id": 9,
       "title": "Available disk by mount",
+      "description": "Free bytes on each real filesystem.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -92,6 +95,229 @@
       "fieldConfig": {
         "defaults": {
           "unit": "bytes"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "title": "Memory available",
+      "description": "Share of memory that is still available to programs.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_memory_MemAvailable_bytes{job=\"host\",project=\"host\"} / node_memory_MemTotal_bytes{job=\"host\",project=\"host\"}",
+          "legendFormat": "available"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "title": "Load average",
+      "description": "Processes waiting to run, over 1, 5, and 15 minutes.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_load1{job=\"host\",project=\"host\"}",
+          "legendFormat": "1 minute"
+        },
+        {
+          "refId": "B",
+          "expr": "node_load5{job=\"host\",project=\"host\"}",
+          "legendFormat": "5 minutes"
+        },
+        {
+          "refId": "C",
+          "expr": "node_load15{job=\"host\",project=\"host\"}",
+          "legendFormat": "15 minutes"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "title": "Swap used",
+      "description": "Swap space currently in use on this host.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_memory_SwapTotal_bytes{job=\"host\",project=\"host\"} - node_memory_SwapFree_bytes{job=\"host\",project=\"host\"}",
+          "legendFormat": "swap"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "title": "Processes",
+      "description": "Processes running or blocked on disk.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_procs_running{job=\"host\",project=\"host\"}",
+          "legendFormat": "running"
+        },
+        {
+          "refId": "B",
+          "expr": "node_procs_blocked{job=\"host\",project=\"host\"}",
+          "legendFormat": "blocked"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "title": "Filesystem full",
+      "description": "Share of each real filesystem that is used.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1 - node_filesystem_avail_bytes{job=\"host\",project=\"host\",fstype!~\"tmpfs|overlay|squashfs|fuse.*\"} / node_filesystem_size_bytes{job=\"host\",project=\"host\",fstype!~\"tmpfs|overlay|squashfs|fuse.*\"}",
+          "legendFormat": "{{mountpoint}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 15,
+      "title": "Filesystem problems",
+      "description": "1 when a real filesystem is read-only or when reading its size failed.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_filesystem_readonly{job=\"host\",project=\"host\",fstype!~\"tmpfs|overlay|squashfs|fuse.*\"}",
+          "legendFormat": "read-only {{mountpoint}}"
+        },
+        {
+          "refId": "B",
+          "expr": "node_filesystem_device_error{job=\"host\",project=\"host\",fstype!~\"tmpfs|overlay|squashfs|fuse.*\"}",
+          "legendFormat": "error {{mountpoint}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "boolean"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 16,
+      "title": "Uptime",
+      "description": "Seconds since the host booted.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - node_boot_time_seconds{job=\"host\",project=\"host\"}",
+          "legendFormat": "uptime"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
         },
         "overrides": []
       }

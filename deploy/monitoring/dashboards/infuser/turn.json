@@ -2,7 +2,7 @@
   "uid": "infuser-turn",
   "title": "Relay",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "refresh": "30s",
   "time": {"from": "now-6h", "to": "now"},
   "tags": ["infuser"],
@@ -10,32 +10,49 @@
     {
       "id": 1,
       "title": "Browser round trip",
+      "description": "95th and 50th percentile round trip for the browser path in use: relay, stun, or lan.",
       "type": "timeseries",
       "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
-      "targets": [{
-        "refId": "A",
-        "expr": "histogram_quantile(0.95, sum by (le, path) (rate(infuser_path_rtt_ms_bucket[5m])))",
-        "legendFormat": "{{path}}"
-      }],
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, path) (rate(infuser_path_rtt_ms_bucket[5m])))",
+          "legendFormat": "p95 {{path}}"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.50, sum by (le, path) (rate(infuser_path_rtt_ms_bucket[5m])))",
+          "legendFormat": "p50 {{path}}"
+        }
+      ],
       "fieldConfig": {"defaults": {"unit": "ms"}, "overrides": []}
     },
     {
       "id": 2,
       "title": "Relay leg round trip",
+      "description": "95th and 50th percentile round trip on each relay leg, from consent checks.",
       "type": "timeseries",
       "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
-      "targets": [{
-        "refId": "A",
-        "expr": "histogram_quantile(0.95, sum by (le, leg) (rate(infuser_turn_leg_rtt_ms_bucket[5m])))",
-        "legendFormat": "{{leg}}"
-      }],
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, leg) (rate(infuser_turn_leg_rtt_ms_bucket[5m])))",
+          "legendFormat": "p95 {{leg}}"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.50, sum by (le, leg) (rate(infuser_turn_leg_rtt_ms_bucket[5m])))",
+          "legendFormat": "p50 {{leg}}"
+        }
+      ],
       "fieldConfig": {"defaults": {"unit": "ms"}, "overrides": []}
     },
     {
       "id": 3,
       "title": "Jitter and gaps",
+      "description": "Jitter percentiles, plus gaps longer than 200 ms between application packets. Turn-based games produce gaps while players think.",
       "type": "timeseries",
       "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
@@ -43,12 +60,17 @@
         {
           "refId": "A",
           "expr": "histogram_quantile(0.95, sum by (le) (rate(infuser_turn_jitter_ms_bucket[5m])))",
-          "legendFormat": "jitter"
+          "legendFormat": "p95 jitter"
         },
         {
           "refId": "B",
           "expr": "sum(rate(infuser_turn_stalls_total[5m]))",
           "legendFormat": "gaps/s"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(infuser_turn_jitter_ms_bucket[5m])))",
+          "legendFormat": "p50 jitter"
         }
       ],
       "fieldConfig": {"defaults": {}, "overrides": []}
@@ -56,6 +78,7 @@
     {
       "id": 4,
       "title": "Allocations and bytes",
+      "description": "Active and idle relay allocations, and bytes per second in each direction.",
       "type": "timeseries",
       "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
@@ -76,6 +99,7 @@
     {
       "id": 5,
       "title": "Browser round trip, relay",
+      "description": "How many relay-path round-trip samples fell in each millisecond bucket. Zero cells are hidden.",
       "type": "heatmap",
       "gridPos": {"x": 0, "y": 16, "w": 8, "h": 8},
       "interval": "1m",
@@ -111,6 +135,7 @@
     {
       "id": 6,
       "title": "Browser round trip, stun",
+      "description": "How many stun-path round-trip samples fell in each millisecond bucket. Zero cells are hidden.",
       "type": "heatmap",
       "gridPos": {"x": 8, "y": 16, "w": 8, "h": 8},
       "interval": "1m",
@@ -146,6 +171,7 @@
     {
       "id": 7,
       "title": "Browser round trip, lan",
+      "description": "How many lan-path round-trip samples fell in each millisecond bucket. Zero cells are hidden.",
       "type": "heatmap",
       "gridPos": {"x": 16, "y": 16, "w": 8, "h": 8},
       "interval": "1m",
@@ -181,6 +207,7 @@
     {
       "id": 8,
       "title": "Relay leg round trip distribution",
+      "description": "How many relay-leg round-trip samples fell in each millisecond bucket, peer and client combined. Zero cells are hidden.",
       "type": "heatmap",
       "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
       "interval": "1m",
@@ -216,6 +243,7 @@
     {
       "id": 9,
       "title": "Jitter distribution",
+      "description": "How many jitter samples fell in each millisecond bucket. Zero cells are hidden.",
       "type": "heatmap",
       "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
       "interval": "1m",
@@ -247,6 +275,100 @@
         "yAxis": {"axisPlacement": "left", "reverse": false, "unit": "ms"}
       },
       "fieldConfig": {"defaults": {}, "overrides": []}
+    },
+    {
+      "id": 10,
+      "title": "TCP round trip",
+      "description": "50th and 95th percentile TCP round trip measured on the relay.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 32, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(infuser_turn_tcp_rtt_ms_bucket[5m])))",
+          "legendFormat": "p95"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(infuser_turn_tcp_rtt_ms_bucket[5m])))",
+          "legendFormat": "p50"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "ms"}, "overrides": []}
+    },
+    {
+      "id": 11,
+      "title": "TCP round trip distribution",
+      "description": "How many TCP round-trip samples fell in each millisecond bucket. Zero cells are hidden.",
+      "type": "heatmap",
+      "gridPos": {"x": 12, "y": 32, "w": 12, "h": 8},
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum by (le) (increase(infuser_turn_tcp_rtt_ms_bucket[$__rate_interval]))",
+        "format": "heatmap",
+        "legendFormat": "{{le}}",
+        "interval": "1m"
+      }],
+      "options": {
+        "calculate": false,
+        "cellGap": 1,
+        "color": {
+          "mode": "scheme",
+          "scheme": "Oranges",
+          "fill": "dark-orange",
+          "scale": "exponential",
+          "exponent": 0.5,
+          "steps": 64,
+          "reverse": false
+        },
+        "filterValues": {"le": 1e-9},
+        "legend": {"show": false},
+        "rowsFrame": {"layout": "le"},
+        "tooltip": {"mode": "single", "showColorScale": false, "yHistogram": false},
+        "yAxis": {"axisPlacement": "left", "reverse": false, "unit": "ms"}
+      },
+      "fieldConfig": {"defaults": {}, "overrides": []}
+    },
+    {
+      "id": 12,
+      "title": "Packets",
+      "description": "Relay packets per second in each direction.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 40, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (direction) (rate(infuser_turn_packets_total[5m]))",
+          "legendFormat": "{{direction}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "pps"}, "overrides": []}
+    },
+    {
+      "id": 13,
+      "title": "Refused relays and fingerprint errors",
+      "description": "Allocations the relay refused, and fingerprint file write errors, per second.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 40, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(infuser_turn_denied_total[5m]))",
+          "legendFormat": "refused"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(infuser_turn_fingerprint_write_errors_total[5m]))",
+          "legendFormat": "fingerprint errors"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}
     }
   ]
 }

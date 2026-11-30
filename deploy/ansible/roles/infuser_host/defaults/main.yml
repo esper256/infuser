@@ -31,7 +31,12 @@ infuser_monitoring_files:
   - alert-rules.json
   - render-notifications.sh
   - dashboards/infuser/infuser.json
+  - dashboards/infuser/turn.json
+  - dashboards/infuser/storage.json
+  - dashboards/infuser/updates.json
+  - dashboards/infuser/website.json
   - dashboards/host/host.json
+  - dashboards/host/monitoring.json
   - provisioning/dashboards/infuser.yml
   - provisioning/datasources/prometheus.yml
 infuser_service_source_files:
