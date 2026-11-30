@@ -458,6 +458,9 @@ mod tests {
     use crate::turn::metrics::RelayMetrics;
     use std::net::Ipv4Addr;
 
+    // Peer and relay ports sit below Linux's ephemeral range (32768–60999)
+    // and do not overlap the server tests or each other.
+
     fn binding(kind: u16, transaction: &[u8; 12]) -> [u8; 20] {
         let mut packet = [0u8; 20];
         packet[0..2].copy_from_slice(&kind.to_be_bytes());
@@ -473,15 +476,15 @@ mod tests {
         let pool = Arc::new(Pool::new(
             Ipv4Addr::LOCALHOST,
             Ipv4Addr::LOCALHOST,
-            33_100,
-            33_108,
+            25_220,
+            25_228,
             Arc::clone(&book),
             Arc::clone(&metrics),
         ));
         let generator = Generator::new(pool, Arc::new(Mutex::new(Some("peer-a".into()))));
         let (conn, relay_addr) = generator.allocate_conn(true, 0).await.unwrap();
         assert_eq!(relay_addr.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
-        let peer = UdpSocket::bind((Ipv4Addr::LOCALHOST, 33_108))
+        let peer = UdpSocket::bind((Ipv4Addr::LOCALHOST, 25_228))
             .await
             .unwrap();
         let transaction = [7u8; 12];
@@ -522,12 +525,12 @@ mod tests {
         let pool = Arc::new(Pool::new(
             Ipv4Addr::LOCALHOST,
             Ipv4Addr::LOCALHOST,
-            33_200,
-            33_208,
+            25_240,
+            25_248,
             Arc::clone(&book),
             Arc::clone(&metrics),
         ));
-        let junk = UdpSocket::bind((Ipv4Addr::LOCALHOST, 33_208))
+        let junk = UdpSocket::bind((Ipv4Addr::LOCALHOST, 25_248))
             .await
             .unwrap();
         let generator = Generator::new(pool.clone(), Arc::new(Mutex::new(Some("peer-a".into()))));
@@ -552,12 +555,12 @@ mod tests {
         let pool = Arc::new(Pool::new(
             Ipv4Addr::LOCALHOST,
             Ipv4Addr::LOCALHOST,
-            33_300,
-            33_308,
+            25_260,
+            25_268,
             Arc::clone(&book),
             Arc::clone(&metrics),
         ));
-        let sink = UdpSocket::bind((Ipv4Addr::LOCALHOST, 33_308))
+        let sink = UdpSocket::bind((Ipv4Addr::LOCALHOST, 25_268))
             .await
             .unwrap();
         let generator = Generator::new(pool.clone(), Arc::new(Mutex::new(Some("peer-a".into()))));

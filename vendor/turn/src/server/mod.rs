@@ -53,12 +53,14 @@ pub fn set_nonce_key(key: &[u8]) -> Result<()> {
     }
 }
 
-/// Keeps the process key if one is already installed.
+/// Keeps the process key if one is already installed. Callers that arrive
+/// together also succeed; the key that landed first stays.
 pub fn ensure_nonce_key(key: &[u8]) -> Result<()> {
-    if NONCE_KEY.get().is_some() {
-        return Ok(());
+    match set_nonce_key(key) {
+        Ok(()) => Ok(()),
+        Err(_) if NONCE_KEY.get().is_some() => Ok(()),
+        Err(error) => Err(error),
     }
-    set_nonce_key(key)
 }
 
 pub(crate) fn nonce_key() -> Result<&'static [u8]> {
