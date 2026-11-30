@@ -55,8 +55,8 @@ string. Save the whole successful response in the reserved credentials file
 connection also works with `infuser publish` if the CLI is installed later.
 
 A code is single-use and lasts three hours. A 401 means invalid/already used; 410
-means expired. First check the current project's existing credentials. Never reuse credentials found in a different project unless the user confirms it is the same game. Check for existing credentials before requesting **Refresh
-code** for the same app. Do not create a duplicate game. If the request times out
+means expired. Check the current project's existing credentials before requesting **Refresh
+code** for the same app. Never reuse credentials found in another project unless the user confirms it is the same game. Do not create a duplicate game. If the request times out
 after the server consumed it and no complete response was saved, a fresh setup
 code is needed. Do not blindly retry a claim or discard a successful response.
 
@@ -207,8 +207,8 @@ themselves. See [verification and handoff](agents.md#publish-and-verify).
 After first publication, save a factual description via the [metadata API](game-metadata.md)
 and either upload a spec-compliant cover or store an `art_prompt` for later
 fulfillment by an Infuser art agent. Complete publication, not just file uploads.
-Publishing also stores gzip and Brotli copies of large WebAssembly, JavaScript,
-text, and Godot pack files. Upload the original files only. Do not add your own
+Publishing also stores gzip and Brotli copies of eligible WebAssembly, JavaScript,
+text, and Godot pack files up to 64 MiB when compression is beneficial. Upload the original files only. Do not add your own
 `.gz` or `.br` next to those files. Unity exports that already use encoded
 filenames, such as `Build/game.wasm.br`, are different: upload those filenames
 exactly as exported. See the [Unity recipe](engines/unity-web.md).
