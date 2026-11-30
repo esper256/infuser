@@ -32,10 +32,15 @@ Generate a random shared secret locally on the server. Protect it and the coturn
 config from other users; never commit either. Allow the listener (UDP/TCP) and
 relay range (UDP) in both the cloud and host firewall. Keep the installation's
 login-based IP admission rules covering these ports. Set coturn `external-ip`
-when behind a public/private IP mapping. Check the provider's NAT hairpin behavior
-when both peers use this same relay: allocations must reach each other's public
-relay addresses. Any necessary hairpin rule should match only this server's IP
-and the reserved relay ports, not all outbound traffic.
+when the host has a private address and a public address. Coturn sends relay
+traffic to that public address, so the cloud has to hairpin it back onto this
+machine. A hairpin rule for coturn should match only this server's IP and the
+reserved relay ports.
+
+The embedded relay maps its own public address internally. It delivers a packet
+aimed at `public_ip` to `listen_ip` on the same port, and shows `public_ip`
+again on the way in. Two clients of the embedded relay need no hairpin and no
+DNAT rule.
 
 The example uses TURN UDP/TCP, with WebRTC DTLS protecting game payloads; it does
 not configure TURN-over-TLS. TLS-only traversal is currently unsupported.
@@ -55,7 +60,10 @@ to match.
 
 `listen_ip` is this machine's private address, the one coturn bound. The
 example placeholder is `REPLACE_PRIVATE_IP`. Put the real address there. Do not
-leave a documentation address if it is not this host.
+leave a documentation address if it is not this host. `public_ip` is the
+address clients use for relay candidates. The relay binds on `listen_ip` and
+rewrites `public_ip` internally, so relay-to-relay traffic does not depend on
+hairpin or DNAT.
 
 Install the unit once, from a checkout that contains it:
 
@@ -63,6 +71,27 @@ Install the unit once, from a checkout that contains it:
 sudo install -m 0644 deploy/infuser-turn.service /etc/systemd/system/
 sudo systemctl daemon-reload
 ```
+
+The unit writes its socket and `turn.fingerprint` in the controller `state_dir`.
+That directory is `/var/lib/infuser` unless the config moved it. `StateDirectory=`
+and `ReadWritePaths=` both name the default. With `ProtectSystem=strict`, a
+`state_dir` on a data volume (for example `/srv/infuser-data/state`) stays
+read-only and the unit fails. `infuser.service` is in the same situation when
+its state directory moves: a drop-in clears `StateDirectory=` and
+`ReadWritePaths=`, then sets `ReadWritePaths=` to the real directory. Do the
+same for the relay.
+
+```sh
+sudo install -d /etc/systemd/system/infuser-turn.service.d
+sudo cp deploy/infuser-turn-state.conf /etc/systemd/system/infuser-turn.service.d/state-dir.conf
+```
+
+Edit the copied file so the last `ReadWritePaths=` line is the `state_dir` from
+`infuser.toml`, then `sudo systemctl daemon-reload`. That directory must
+already exist and be owned by the `infuser` user. Leave the empty
+`StateDirectory=` and `ReadWritePaths=` lines in place. They clear the unit's
+`/var/lib/infuser` entries. Hosts that keep the default `state_dir` skip this
+drop-in.
 
 Leave the unit disabled until cutover. The updater restarts `infuser-turn.service`
 only when the binary it is activating does not match `turn.fingerprint` in the

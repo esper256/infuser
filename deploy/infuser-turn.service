@@ -9,6 +9,7 @@ StartLimitBurst=5
 Type=simple
 User=infuser
 Group=infuser
+# Default state_dir. A data-volume path needs deploy/infuser-turn-state.conf.
 StateDirectory=infuser
 StateDirectoryMode=0700
 ExecStart=/opt/infuser/current/infuser turn /etc/infuser/infuser.toml
