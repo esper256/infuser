@@ -19,7 +19,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::net::UdpSocket;
+use tokio::net::{TcpListener, UdpSocket};
 use turn::server::{
     Server,
     config::{ConnConfig, ServerConfig},
@@ -130,9 +130,23 @@ pub async fn start(params: Params) -> Result<Running> {
     let mut port = params.listen_port;
     let mut servers = Vec::new();
     let mut tcp_listeners = Vec::new();
-    if params.udp {
+    // A configured port is one UDP bind, then `TcpTurn::bind`, and a conflict
+    // is an error. Port 0 with both transports retries: the kernel's number is
+    // not reserved for TCP until a TCP socket holds it.
+    let mut held_tcp = None;
+    let udp_socket = if params.udp && params.tcp && params.listen_port == 0 {
+        let (socket, listener, chosen) = bind_ephemeral_pair(params.listen_ip).await?;
+        port = chosen;
+        held_tcp = Some(listener);
+        Some(socket)
+    } else if params.udp {
         let socket = UdpSocket::bind((params.listen_ip, params.listen_port)).await?;
         port = socket.local_addr()?.port();
+        Some(socket)
+    } else {
+        None
+    };
+    if let Some(socket) = udp_socket {
         let pending = Arc::new(Mutex::new(None));
         let server = Server::new(ServerConfig {
             conn_configs: vec![ConnConfig {
@@ -154,13 +168,23 @@ pub async fn start(params: Params) -> Result<Running> {
     }
     if params.tcp {
         let pending = Arc::new(Mutex::new(None));
-        let tcp = TcpTurn::bind(
-            SocketAddr::from((params.listen_ip, port)),
-            Arc::clone(&pending),
-            Arc::clone(&book),
-            Arc::clone(&metrics),
-        )
-        .await?;
+        let tcp = match held_tcp {
+            Some(listener) => TcpTurn::from_listener(
+                listener,
+                Arc::clone(&pending),
+                Arc::clone(&book),
+                Arc::clone(&metrics),
+            )?,
+            None => {
+                TcpTurn::bind(
+                    SocketAddr::from((params.listen_ip, port)),
+                    Arc::clone(&pending),
+                    Arc::clone(&book),
+                    Arc::clone(&metrics),
+                )
+                .await?
+            }
+        };
         port = tcp.port();
         let tcp = Arc::new(tcp);
         tcp_listeners.push(Arc::clone(&tcp));
@@ -213,6 +237,29 @@ pub async fn start(params: Params) -> Result<Running> {
         metrics,
         admission_generation: generation_rx,
     })
+}
+
+/// Pick one ephemeral port that both UDP and TCP can hold. The TCP listener
+/// stays open across the UDP bind, so nothing else can take that TCP port in
+/// between. A configured `listen_port` does not use this.
+async fn bind_ephemeral_pair(ip: Ipv4Addr) -> Result<(UdpSocket, TcpListener, u16)> {
+    const ATTEMPTS: u32 = 8;
+    let mut failure = None;
+    for _ in 0..ATTEMPTS {
+        let listener = TcpListener::bind((ip, 0)).await?;
+        let port = listener.local_addr()?.port();
+        match UdpSocket::bind((ip, port)).await {
+            Ok(socket) => return Ok((socket, listener, port)),
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                failure = Some(error);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    match failure {
+        Some(error) => Err(error).context("TURN listener could not share one ephemeral port"),
+        None => bail!("TURN listener could not share one ephemeral port"),
+    }
 }
 
 pub async fn run(config: &Path) -> Result<()> {
@@ -337,6 +384,20 @@ mod tests {
     }
 
     #[test]
+    fn a_racing_listener_keeps_the_nonce_key_already_installed() {
+        let mut threads = Vec::new();
+        for seed in 0..8u8 {
+            threads.push(std::thread::spawn(move || {
+                let key = [seed; 32];
+                turn::server::ensure_nonce_key(&key).expect("an installed nonce key stays");
+            }));
+        }
+        for thread in threads {
+            thread.join().unwrap();
+        }
+    }
+
+    #[test]
     fn fingerprint_changes_are_the_only_relay_restarts() {
         assert!(!restart_needed(Some("a"), Some("a"), true));
         assert!(restart_needed(Some("a"), Some("b"), true));
@@ -354,8 +415,10 @@ mod tests {
             listen_ip: Ipv4Addr::LOCALHOST,
             listen_port: 0,
             public_ip: Ipv4Addr::LOCALHOST,
-            relay_start: 34_200,
-            relay_end: 34_220,
+            // Below Linux's ephemeral range (32768–60999), and disjoint from
+            // the other relay suites, so a parallel `bind(0)` cannot take one.
+            relay_start: 25_100,
+            relay_end: 25_120,
             udp: true,
             tcp: true,
             admit: {
@@ -406,8 +469,8 @@ mod tests {
             listen_ip: Ipv4Addr::LOCALHOST,
             listen_port: 0,
             public_ip: public,
-            relay_start: 34_600,
-            relay_end: 34_620,
+            relay_start: 25_180,
+            relay_end: 25_200,
             udp: true,
             tcp: false,
             admit: {
@@ -444,7 +507,7 @@ mod tests {
         let beta_addr = beta_relay.local_addr().unwrap();
         assert_eq!(alpha_addr.ip(), IpAddr::V4(public));
         assert_eq!(beta_addr.ip(), IpAddr::V4(public));
-        assert!((34_600..=34_620).contains(&alpha_addr.port()));
+        assert!((25_180..=25_200).contains(&alpha_addr.port()));
         assert_ne!(alpha_addr.port(), beta_addr.port());
 
         // The client installs a channel binding before it will send. Answer
@@ -608,8 +671,8 @@ mod tests {
             listen_ip: Ipv4Addr::LOCALHOST,
             listen_port: 0,
             public_ip: Ipv4Addr::LOCALHOST,
-            relay_start: 34_400,
-            relay_end: 34_420,
+            relay_start: 25_140,
+            relay_end: 25_160,
             udp: false,
             tcp: true,
             admit: {

@@ -117,7 +117,18 @@ impl TcpTurn {
         book: Arc<Book>,
         metrics: SharedRelay,
     ) -> io::Result<Self> {
-        let listener = TcpListener::bind(addr).await?;
+        Self::from_listener(TcpListener::bind(addr).await?, pending, book, metrics)
+    }
+
+    /// Accepts on a listener this process already holds. `bind` is the usual
+    /// path; the port-0 startup holds the listener first so UDP can use the
+    /// same number without a gap.
+    pub(crate) fn from_listener(
+        listener: TcpListener,
+        pending: Arc<Mutex<Option<String>>>,
+        book: Arc<Book>,
+        metrics: SharedRelay,
+    ) -> io::Result<Self> {
         let local = listener.local_addr()?;
         let (incoming_tx, incoming_rx) = mpsc::channel(256);
         let (finished_tx, finished_rx) = mpsc::unbounded_channel();

@@ -24,6 +24,7 @@ allocations.
 `set_nonce_key` stores one process-wide key. An empty key is rejected. Setting
 the same key again is accepted, and setting a different key is an error.
 `ensure_nonce_key` installs a key only when the process does not have one yet.
+Callers that arrive together keep the key that landed, and both succeed.
 `Server::new` fails when no key is set. Infuser's TURN start in
 `src/turn/server.rs` fills 32 random bytes and calls `ensure_nonce_key` before
 it builds a server. `src/server/request.rs` signs nonces with that key.
