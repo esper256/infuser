@@ -62,7 +62,7 @@ keeps updates attached to the same game and its existing progress.
    Reuse this file for updates. If the code expires, use **Refresh code** for the
    same app; do not reserve another game.
 4. Read `GET /api/publisher/capabilities` with the connection's bearer token.
-   Integrate only features this installation advertises. Never give a game its
+   Compare the expected export's largest file, total bytes and file count against the advertised upload limits before integration. Integrate only features this installation advertises. Never give a game its
    publishing credential or the operator's control token.
 
 The connection already assigns the user's private group. Do not ask for a group
