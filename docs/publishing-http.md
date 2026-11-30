@@ -20,7 +20,7 @@ Do not consume another setup code or repeat the integration when returning here.
 The examples below use a POSIX shell (including macOS). Windows agents can use
 `curl.exe` with equivalent paths/quoting. The agent prepares and reads JSON using
 its file tools or an already available project runtime; `jq` and Python are not
-prerequisites. Do not parse JSON with regular expressions. Never ask the user to
+prerequisites. For curl 7.76 or newer, `--fail-with-body` preserves the error response while returning a nonzero exit status. On older curl, capture the body to the private output file and check the HTTP status explicitly with `--write-out '%{http_code}'`. Read the saved error body on HTTP 4xx/5xx; redact secrets before sharing diagnostics. Do not parse JSON with regular expressions. Never ask the user to
 copy permanent tokens, install a toolchain, or construct these requests manually.
 
 ## Connect once
@@ -42,7 +42,7 @@ copy permanent tokens, install a toolchain, or construct these requests manually
 ```sh
 umask 077
 # API contains only the HTTPS origin from the prompt; no secret.
-curl --silent --show-error --fail --proto '=https' \
+curl --silent --show-error --fail-with-body --proto '=https' \
   --header 'Content-Type: application/json' \
   --data-binary @.local/claim.json \
   --output .local/claim-response.json "$API/api/publisher/claim"
@@ -55,8 +55,8 @@ string. Save the whole successful response in the reserved credentials file
 connection also works with `infuser publish` if the CLI is installed later.
 
 A code is single-use and lasts three hours. A 401 means invalid/already used; 410
-means expired. First check for existing credentials before requesting **Refresh
-code** for the same app. Do not create a duplicate game. If the request times out
+means expired. Check the current project's existing credentials before requesting **Refresh
+code** for the same app. Never reuse credentials found in another project unless the user confirms it is the same game. Do not create a duplicate game. If the request times out
 after the server consumed it and no complete response was saved, a fresh setup
 code is needed. Do not blindly retry a claim or discard a successful response.
 
@@ -74,12 +74,12 @@ credentials for updates. Use the validated connection's origin/app ID below.
 ## Prepare the existing game
 
 ```sh
-curl --silent --show-error --fail --proto '=https' \
+curl --silent --show-error --fail-with-body --proto '=https' \
   --config .local/publisher.curl \
   --output .local/capabilities.json "$API/api/publisher/capabilities"
 ```
 
-Check the advertised SDK majors, capabilities, runtime support, and limits.
+Check the advertised SDK majors, capabilities, runtime support, and limits. Compare the expected export's largest file, total bytes and file count with the live limits before investing in integration.
 Use the project's existing build command. Work from its **complete exported web
 directory**, never the repository root by accident. For a plain HTML game, stage
 only runtime files in a separate export directory. Preserve the game's name.
@@ -87,7 +87,7 @@ only runtime files in a separate export directory. Preserve the game's name.
 When capabilities list `game_metadata.orientations`, include the game’s intended
 `portrait` or `landscape` layout in the build manifest. Omission defaults to landscape.
 
-Prepare `.local/build.json` with the actual game's manifest. Minimal single-player
+Prepare `.local/build.json` with the actual game's manifest. The project's `infuser.game.json` is a CLI input, not a ready-made HTTP `manifest`. In particular, put `cross_origin_isolation` and `spa` at the request's top level, not inside `manifest`; add `schema_version` and the connected `app_id` to the manifest. Likewise, `server` or `server_recipe` belongs at the request level. Keep orientation, resolution, tags, SDK, play modes and declared save features inside `manifest`. Minimal single-player
 web example (replace APP and title, add real tags and feature declarations):
 
 ```json
@@ -138,7 +138,7 @@ same build ID while resuming this upload; use a new one for the next update.
 Set `BUILD_URL` to `$API/api/publisher/apps/$APP/builds/$BUILD` with validated IDs.
 
 ```sh
-curl --silent --show-error --fail --proto '=https' \
+curl --silent --show-error --fail-with-body --proto '=https' \
   --config .local/publisher.curl --request PUT \
   --header 'Content-Type: application/json' --data-binary @.local/build.json \
   --output .local/build-response.json "$BUILD_URL"
@@ -154,7 +154,7 @@ each path segment individually while preserving directory separators. Quote
 local paths so spaces work. `EXPORT_FILE` is the corresponding local file path.
 
 ```sh
-curl --silent --show-error --fail --proto '=https' \
+curl --silent --show-error --fail-with-body --proto '=https' \
   --config .local/publisher.curl --request PUT \
   --header 'Content-Type: application/octet-stream' --data-binary "@$EXPORT_FILE" \
   --output .local/upload-response.json "$BUILD_URL/files/$UPLOAD_PATH"
@@ -181,7 +181,7 @@ Once all files and any server packaging are ready, write `.local/publish.json` c
 `{"listed":true}` (`false` for admin-only previews), then:
 
 ```sh
-curl --silent --show-error --fail --proto '=https' \
+curl --silent --show-error --fail-with-body --proto '=https' \
   --config .local/publisher.curl --header 'Content-Type: application/json' \
   --data-binary @.local/publish.json \
   --output .local/publish-response.json "$BUILD_URL/publish"
@@ -207,8 +207,8 @@ themselves. See [verification and handoff](agents.md#publish-and-verify).
 After first publication, save a factual description via the [metadata API](game-metadata.md)
 and either upload a spec-compliant cover or store an `art_prompt` for later
 fulfillment by an Infuser art agent. Complete publication, not just file uploads.
-Publishing also stores gzip and Brotli copies of large WebAssembly, JavaScript,
-text, and Godot pack files. Upload the original files only. Do not add your own
+Publishing also stores gzip and Brotli copies of eligible WebAssembly, JavaScript,
+text, and Godot pack files up to 64 MiB when compression is beneficial. Upload the original files only. Do not add your own
 `.gz` or `.br` next to those files. Unity exports that already use encoded
 filenames, such as `Build/game.wasm.br`, are different: upload those filenames
 exactly as exported. See the [Unity recipe](engines/unity-web.md).

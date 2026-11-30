@@ -41,9 +41,9 @@ Root-relative paths work. `.pck` exports automatically enable COOP/COEP for
 threaded exports; set `cross_origin_isolation` explicitly in `infuser.game.json`
 if the export needs different behavior. Missing WASM/assets return 404. Large
 assets support HTTP range requests. Current limits: 128 MiB per file, 512 MiB and 8,192 files per build.
-Files above 64 MiB are served without server-generated compression.
+Files above 64 MiB are served without server-generated compression. Read the target installation's advertised `max_file_bytes` and `max_build_bytes` before integration; these limits can differ on older installations. If a Godot `.pck` exceeds the live per-file limit, don't split or modify the export just to get an upload accepted: reduce assets through the normal Godot build pipeline if appropriate or ask the operator about increasing the limit.
 
-Publishing stores gzip and Brotli copies of the large engine files beside the
+For eligible files up to 64 MiB, publishing stores gzip and Brotli copies of the large engine files beside the
 originals: the WebAssembly module, the engine JavaScript, and the `.pck` when
 the copy is actually smaller. Browsers that accept those encodings download the
 smaller copy. Godot still receives the original bytes, and its loading bar uses
