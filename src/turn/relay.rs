@@ -155,6 +155,7 @@ impl Direction {
 
 pub struct Meter {
     inner: UdpSocket,
+    bind_ip: IpAddr,
     public_ip: IpAddr,
     relay_start: u16,
     relay_end: u16,
@@ -208,6 +209,29 @@ impl Meter {
 
     fn allowed(&self, addr: SocketAddr) -> bool {
         !denied(addr, self.public_ip, self.relay_start, self.relay_end)
+    }
+
+    /// Another allocation on this host is bound to `bind_ip`, but clients
+    /// address it as `public_ip`. Show the public address before the deny
+    /// check and before permission matching. The bind address itself stays
+    /// denied, so this does not open the private range.
+    fn presented(&self, addr: SocketAddr) -> SocketAddr {
+        if self.bind_ip != self.public_ip && addr.ip() == self.bind_ip {
+            SocketAddr::new(self.public_ip, addr.port())
+        } else {
+            addr
+        }
+    }
+
+    /// Deliver a packet aimed at our public relay address to the socket that
+    /// is actually bound here. Clouds without NAT hairpin drop the public
+    /// target. The deny check has already run against the public address.
+    fn delivered(&self, addr: SocketAddr) -> SocketAddr {
+        if self.bind_ip != self.public_ip && addr.ip() == self.public_ip {
+            SocketAddr::new(self.bind_ip, addr.port())
+        } else {
+            addr
+        }
     }
 
     fn budget(&self, bytes: usize) -> bool {
@@ -282,6 +306,7 @@ impl RelayAddressGenerator for Generator {
         let relay_addr = SocketAddr::new(self.pool.public_ip, port);
         let meter = Meter {
             inner: socket,
+            bind_ip: IpAddr::V4(self.pool.bind_ip),
             public_ip: self.pool.public_ip,
             relay_start: self.pool.min_port,
             relay_end: self.pool.max_port,
@@ -353,6 +378,7 @@ impl util::Conn for Meter {
     async fn recv_from(&self, buf: &mut [u8]) -> util::Result<(usize, SocketAddr)> {
         loop {
             let (size, addr) = self.inner.recv_from(buf).await?;
+            let addr = self.presented(addr);
             if !self.allowed(addr) {
                 self.metrics.denied.fetch_add(1, Ordering::Relaxed);
                 continue;
@@ -381,7 +407,8 @@ impl util::Conn for Meter {
         if !self.charge(buf) {
             return Ok(buf.len());
         }
-        let sent = self.inner.send_to(buf, target).await?;
+        let sent = self.inner.send_to(buf, self.delivered(target)).await?;
+        // Keep the public address: the book matches the other allocation by it.
         self.observe(&buf[..sent], true, Some(target));
         Ok(sent)
     }

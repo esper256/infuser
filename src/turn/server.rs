@@ -312,7 +312,10 @@ pub fn restart_needed(previous: Option<&str>, current: Option<&str>, embedded: b
 mod tests {
     use super::*;
     use crate::turn::auth::credential;
-    use std::net::Ipv4Addr;
+    use std::{
+        collections::VecDeque,
+        net::{IpAddr, Ipv4Addr},
+    };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use turn::client::{Client, ClientConfig};
     use util::Conn;
@@ -323,6 +326,13 @@ mod tests {
         assert!(unit.contains("RestartPreventExitStatus=78"));
         assert!(unit.contains("StartLimitIntervalSec=60"));
         assert!(unit.contains("StartLimitBurst=5"));
+        assert!(unit.contains("StateDirectory=infuser"));
+        assert!(unit.contains("ReadWritePaths=/var/lib/infuser"));
+        assert!(unit.contains("infuser-turn-state.conf"));
+        let drop_in = include_str!("../../deploy/infuser-turn-state.conf");
+        assert!(drop_in.contains("StateDirectory=\n"));
+        assert!(drop_in.contains("ReadWritePaths=\n"));
+        assert!(drop_in.contains("ReadWritePaths=/srv/infuser-data/state"));
         assert_eq!(OTHER_ENGINE_EXIT, 78);
     }
 
@@ -383,6 +393,166 @@ mod tests {
         assert!(carrying >= 1);
         let rejected = client(&secret, &format!("{expires}:gamma"), port).await;
         assert!(rejected.allocate().await.is_err());
+        running.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn two_allocations_exchange_through_the_public_address_without_hairpin() {
+        let secret = b"0123456789abcdef0123456789abcdef".to_vec();
+        let public = Ipv4Addr::new(203, 0, 113, 10);
+        let running = start(Params {
+            secret: secret.clone(),
+            realm: "turn.test".into(),
+            listen_ip: Ipv4Addr::LOCALHOST,
+            listen_port: 0,
+            public_ip: public,
+            relay_start: 34_600,
+            relay_end: 34_620,
+            udp: true,
+            tcp: false,
+            admit: {
+                let admitted = Admission::new();
+                admitted.replace(["alpha".into(), "beta".into()].into());
+                admitted
+            },
+            metrics_path: None,
+            socket: None,
+        })
+        .await
+        .unwrap();
+        let port = running.port;
+        let expires = crate::controller::now() + 3600;
+        let alpha_tap = Tap::bind().await;
+        let beta_tap = Tap::bind().await;
+        let alpha = open_client(
+            &secret,
+            &format!("{expires}:alpha"),
+            port,
+            Arc::clone(&alpha_tap),
+        )
+        .await;
+        let beta = open_client(
+            &secret,
+            &format!("{expires}:beta"),
+            port,
+            Arc::clone(&beta_tap),
+        )
+        .await;
+        let alpha_relay = alpha.allocate().await.unwrap();
+        let beta_relay = beta.allocate().await.unwrap();
+        let alpha_addr = alpha_relay.local_addr().unwrap();
+        let beta_addr = beta_relay.local_addr().unwrap();
+        assert_eq!(alpha_addr.ip(), IpAddr::V4(public));
+        assert_eq!(beta_addr.ip(), IpAddr::V4(public));
+        assert!((34_600..=34_620).contains(&alpha_addr.port()));
+        assert_ne!(alpha_addr.port(), beta_addr.port());
+
+        // The client installs a channel binding before it will send. Answer
+        // that locally and keep the real request, so the server still has only
+        // the permission and relays a Data indication.
+        alpha_relay.send_to(b"perm-a", beta_addr).await.unwrap();
+        beta_relay.send_to(b"perm-b", alpha_addr).await.unwrap();
+        let server = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+        alpha_tap
+            .send_indication(server, beta_addr, b"data-a")
+            .await;
+        beta_tap
+            .send_indication(server, alpha_addr, b"data-b")
+            .await;
+        recv_payload(&beta_relay, b"data-a", alpha_addr).await;
+        recv_payload(&alpha_relay, b"data-b", beta_addr).await;
+        assert!(
+            indication_peers(&beta_tap.inbound()).contains(&alpha_addr),
+            "beta saw {}, expected a data indication from {alpha_addr}",
+            describe(&beta_tap.inbound())
+        );
+        assert!(
+            indication_peers(&alpha_tap.inbound()).contains(&beta_addr),
+            "alpha saw {}, expected a data indication from {beta_addr}",
+            describe(&alpha_tap.inbound())
+        );
+        for peer in indication_peers(&alpha_tap.inbound())
+            .into_iter()
+            .chain(indication_peers(&beta_tap.inbound()))
+        {
+            assert_eq!(peer.ip(), IpAddr::V4(public));
+        }
+
+        alpha_tap.release().await;
+        beta_tap.release().await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let mut alpha_saw_channel = false;
+        let mut beta_saw_channel = false;
+        loop {
+            alpha_relay.send_to(b"chan-a", beta_addr).await.unwrap();
+            beta_relay.send_to(b"chan-b", alpha_addr).await.unwrap();
+            if let Some((payload, addr)) = try_recv(&alpha_relay).await
+                && payload == b"chan-b"
+            {
+                assert_eq!(addr, beta_addr);
+                alpha_saw_channel = true;
+            }
+            if let Some((payload, addr)) = try_recv(&beta_relay).await
+                && payload == b"chan-a"
+            {
+                assert_eq!(addr, alpha_addr);
+                beta_saw_channel = true;
+            }
+            if alpha_saw_channel
+                && beta_saw_channel
+                && channel_payloads(&alpha_tap.inbound())
+                    .iter()
+                    .any(|payload| payload == b"chan-b")
+                && channel_payloads(&beta_tap.inbound())
+                    .iter()
+                    .any(|payload| payload == b"chan-a")
+            {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "channel data did not arrive: alpha {} beta {}",
+                describe(&alpha_tap.inbound()),
+                describe(&beta_tap.inbound())
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        let snap = running.snapshot();
+        let alpha_peer = snap.peers.iter().find(|peer| peer.peer == "alpha").unwrap();
+        let beta_peer = snap.peers.iter().find(|peer| peer.peer == "beta").unwrap();
+        assert!(alpha_peer.reached.iter().any(|name| name == "beta"));
+        assert!(beta_peer.reached.iter().any(|name| name == "alpha"));
+        assert!(alpha_peer.remotes.contains(&IpAddr::V4(public)));
+        assert!(beta_peer.remotes.contains(&IpAddr::V4(public)));
+        assert!(
+            !alpha_peer
+                .remotes
+                .contains(&IpAddr::V4(Ipv4Addr::LOCALHOST))
+        );
+        assert!(!beta_peer.remotes.contains(&IpAddr::V4(Ipv4Addr::LOCALHOST)));
+
+        assert!(
+            alpha_relay
+                .send_to(b"no", "10.1.2.3:9".parse().unwrap())
+                .await
+                .is_err()
+        );
+        assert!(
+            alpha_relay
+                .send_to(b"no", "127.0.0.2:9".parse().unwrap())
+                .await
+                .is_err()
+        );
+        assert!(
+            alpha_relay
+                .send_to(
+                    b"no",
+                    SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), beta_addr.port()),
+                )
+                .await
+                .is_err()
+        );
         running.close().await.unwrap();
     }
 
@@ -561,6 +731,282 @@ mod tests {
         fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
             self
         }
+    }
+
+    async fn open_client(secret: &[u8], username: &str, port: u16, conn: Arc<Tap>) -> Client {
+        let client = Client::new(ClientConfig {
+            stun_serv_addr: format!("127.0.0.1:{port}"),
+            turn_serv_addr: format!("127.0.0.1:{port}"),
+            username: username.into(),
+            password: credential(secret, username),
+            realm: String::new(),
+            software: String::new(),
+            rto_in_ms: 200,
+            conn,
+            vnet: None,
+        })
+        .await
+        .unwrap();
+        client.listen().await.unwrap();
+        client
+    }
+
+    struct Gate {
+        hold_binds: bool,
+        held: Vec<(Vec<u8>, SocketAddr)>,
+        scripted: VecDeque<(Vec<u8>, SocketAddr)>,
+    }
+
+    struct Tap {
+        inner: UdpSocket,
+        gate: Mutex<Gate>,
+        wake: tokio::sync::Notify,
+        inbound: Mutex<Vec<Vec<u8>>>,
+    }
+
+    impl Tap {
+        async fn bind() -> Arc<Self> {
+            Arc::new(Self {
+                inner: UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap(),
+                gate: Mutex::new(Gate {
+                    hold_binds: true,
+                    held: Vec::new(),
+                    scripted: VecDeque::new(),
+                }),
+                wake: tokio::sync::Notify::new(),
+                inbound: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn inbound(&self) -> Vec<Vec<u8>> {
+            self.inbound.lock().unwrap().clone()
+        }
+
+        async fn send_indication(&self, server: SocketAddr, peer: SocketAddr, payload: &[u8]) {
+            self.inner
+                .send_to(&send_indication(peer, payload), server)
+                .await
+                .unwrap();
+        }
+
+        async fn release(&self) {
+            let held = {
+                let mut gate = self.gate.lock().unwrap();
+                gate.hold_binds = false;
+                std::mem::take(&mut gate.held)
+            };
+            for (packet, addr) in held {
+                self.inner.send_to(&packet, addr).await.unwrap();
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Conn for Tap {
+        async fn connect(&self, _addr: SocketAddr) -> util::Result<()> {
+            Ok(())
+        }
+        async fn recv(&self, buf: &mut [u8]) -> util::Result<usize> {
+            let (size, _) = self.recv_from(buf).await?;
+            Ok(size)
+        }
+        async fn recv_from(&self, buf: &mut [u8]) -> util::Result<(usize, SocketAddr)> {
+            loop {
+                if let Some((packet, addr)) = self.gate.lock().unwrap().scripted.pop_front() {
+                    buf[..packet.len()].copy_from_slice(&packet);
+                    return Ok((packet.len(), addr));
+                }
+                tokio::select! {
+                    biased;
+                    _ = self.wake.notified() => {}
+                    result = self.inner.recv_from(buf) => {
+                        let (size, addr) = result?;
+                        self.inbound.lock().unwrap().push(buf[..size].to_vec());
+                        return Ok((size, addr));
+                    }
+                }
+            }
+        }
+        async fn send(&self, buf: &[u8]) -> util::Result<usize> {
+            self.send_to(buf, self.inner.local_addr()?).await
+        }
+        async fn send_to(&self, buf: &[u8], target: SocketAddr) -> util::Result<usize> {
+            let hold = {
+                let mut gate = self.gate.lock().unwrap();
+                if gate.hold_binds && is_channel_bind(buf) {
+                    gate.held.push((buf.to_vec(), target));
+                    gate.scripted.push_back((channel_bind_success(buf), target));
+                    true
+                } else {
+                    false
+                }
+            };
+            if hold {
+                self.wake.notify_one();
+                return Ok(buf.len());
+            }
+            Ok(self.inner.send_to(buf, target).await?)
+        }
+        fn local_addr(&self) -> util::Result<SocketAddr> {
+            Ok(self.inner.local_addr()?)
+        }
+        fn remote_addr(&self) -> Option<SocketAddr> {
+            None
+        }
+        async fn close(&self) -> util::Result<()> {
+            Ok(())
+        }
+        fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
+            self
+        }
+    }
+
+    fn channel_bind_success(request: &[u8]) -> Vec<u8> {
+        let mut response = vec![0x01, 0x09, 0x00, 0x00, 0x21, 0x12, 0xa4, 0x42];
+        response.extend_from_slice(&request[8..20]);
+        response
+    }
+
+    /// SEND indication carrying `payload` for `peer`. No integrity: an
+    /// indication is authorized by the allocation and its permission.
+    fn send_indication(peer: SocketAddr, payload: &[u8]) -> Vec<u8> {
+        let IpAddr::V4(ip) = peer.ip() else {
+            panic!("relay test uses IPv4");
+        };
+        let xport = peer.port() ^ 0x2112;
+        let mut xip = ip.octets();
+        for (byte, mask) in xip.iter_mut().zip([0x21, 0x12, 0xa4, 0x42]) {
+            *byte ^= mask;
+        }
+        let padded = payload.len().div_ceil(4) * 4;
+        let mut packet = Vec::with_capacity(20 + 12 + 4 + padded);
+        packet.extend_from_slice(&0x0016u16.to_be_bytes());
+        packet.extend_from_slice(&((12 + 4 + padded) as u16).to_be_bytes());
+        packet.extend_from_slice(&[0x21, 0x12, 0xa4, 0x42]);
+        packet.extend_from_slice(&[0x3c; 12]);
+        packet.extend_from_slice(&0x0012u16.to_be_bytes());
+        packet.extend_from_slice(&8u16.to_be_bytes());
+        packet.extend_from_slice(&[0x00, 0x01]);
+        packet.extend_from_slice(&xport.to_be_bytes());
+        packet.extend_from_slice(&xip);
+        packet.extend_from_slice(&0x0013u16.to_be_bytes());
+        packet.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        packet.extend_from_slice(payload);
+        packet.resize(20 + 12 + 4 + padded, 0);
+        packet
+    }
+
+    /// CHANNEL-BIND request, method 0x009 class request, encoded as 0x0009.
+    fn is_channel_bind(packet: &[u8]) -> bool {
+        packet.len() >= 20
+            && packet[0..2] == [0x00, 0x09]
+            && packet[4..8] == [0x21, 0x12, 0xa4, 0x42]
+    }
+
+    /// XOR-PEER-ADDRESS from a Data indication (method 0x007 class indication).
+    fn indication_peer(packet: &[u8]) -> Option<SocketAddr> {
+        if packet.len() < 20
+            || packet[0..2] != [0x00, 0x17]
+            || packet[4..8] != [0x21, 0x12, 0xa4, 0x42]
+        {
+            return None;
+        }
+        let length = u16::from_be_bytes([packet[2], packet[3]]) as usize;
+        let mut attributes = packet.get(20..20 + length)?;
+        while attributes.len() >= 4 {
+            let kind = u16::from_be_bytes([attributes[0], attributes[1]]);
+            let size = u16::from_be_bytes([attributes[2], attributes[3]]) as usize;
+            let padded = size.checked_add(3)? & !3;
+            if attributes.len() < 4 + padded {
+                return None;
+            }
+            if kind == 0x0012 && size == 8 && attributes[5] == 0x01 {
+                let port = u16::from_be_bytes([attributes[6], attributes[7]]) ^ 0x2112;
+                let mut ip = [0u8; 4];
+                ip.copy_from_slice(&attributes[8..12]);
+                for (byte, mask) in ip.iter_mut().zip([0x21, 0x12, 0xa4, 0x42]) {
+                    *byte ^= mask;
+                }
+                return Some(SocketAddr::new(
+                    IpAddr::V4(Ipv4Addr::new(ip[0], ip[1], ip[2], ip[3])),
+                    port,
+                ));
+            }
+            attributes = &attributes[4 + padded..];
+        }
+        None
+    }
+
+    fn indication_peers(packets: &[Vec<u8>]) -> Vec<SocketAddr> {
+        packets
+            .iter()
+            .filter_map(|packet| indication_peer(packet))
+            .collect()
+    }
+
+    fn channel_payloads(packets: &[Vec<u8>]) -> Vec<Vec<u8>> {
+        packets
+            .iter()
+            .filter_map(|packet| {
+                if !turn::proto::chandata::ChannelData::is_channel_data(packet) {
+                    return None;
+                }
+                let mut decoded = turn::proto::chandata::ChannelData {
+                    raw: packet.clone(),
+                    ..Default::default()
+                };
+                decoded.decode().ok()?;
+                Some(decoded.data)
+            })
+            .collect()
+    }
+
+    fn describe(packets: &[Vec<u8>]) -> String {
+        packets
+            .iter()
+            .map(|packet| {
+                if let Some(addr) = indication_peer(packet) {
+                    format!("data@{addr}")
+                } else if turn::proto::chandata::ChannelData::is_channel_data(packet) {
+                    format!("channel:{}", packet.len())
+                } else if packet.len() >= 2 {
+                    format!("stun:{:04x}", u16::from_be_bytes([packet[0], packet[1]]))
+                } else {
+                    format!("short:{}", packet.len())
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    async fn recv_payload(conn: &impl Conn, payload: &[u8], from: SocketAddr) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let mut buf = [0u8; 64];
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            assert!(
+                !remaining.is_zero(),
+                "timed out waiting for {payload:?} from {from}"
+            );
+            let (size, addr) = tokio::time::timeout(remaining, conn.recv_from(&mut buf))
+                .await
+                .expect("relayed data")
+                .unwrap();
+            if &buf[..size] == payload {
+                assert_eq!(addr, from);
+                return;
+            }
+        }
+    }
+
+    async fn try_recv(conn: &impl Conn) -> Option<(Vec<u8>, SocketAddr)> {
+        let mut buf = [0u8; 64];
+        let Ok(Ok((size, addr))) =
+            tokio::time::timeout(Duration::from_millis(50), conn.recv_from(&mut buf)).await
+        else {
+            return None;
+        };
+        Some((buf[..size].to_vec(), addr))
     }
 
     async fn client(secret: &[u8], username: &str, port: u16) -> Client {
