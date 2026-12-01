@@ -6,7 +6,7 @@ use ring::hmac;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -386,6 +386,18 @@ impl Service {
     }
     pub fn healthy(&self, time: u64) -> bool {
         self.state.lock().unwrap().checked_at.saturating_add(15) > time
+    }
+    /// Connected participants and the rooms they are in. Admission leases that
+    /// have not reached the voice server yet are not counted.
+    pub fn census(&self) -> (u64, u64) {
+        let state = self.state.lock().unwrap();
+        let mut rooms = BTreeSet::new();
+        let mut participants = 0u64;
+        for lease in state.leases.values().filter(|lease| lease.connected) {
+            participants += 1;
+            rooms.insert(lease.room.as_str());
+        }
+        (rooms.len() as u64, participants)
     }
     pub fn revision_for(&self, owner: &str, persisted: u64) -> (u64, Arc<Notify>) {
         let mut state = self.state.lock().unwrap();

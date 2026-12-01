@@ -254,7 +254,7 @@ async fn activation_names_an_open_game_and_does_not_wait_for_its_check_in() -> R
     end_lease(&http, &base, &during.1).await?;
     drop(inflight);
 
-    p.peer_rooms().join(
+    let (_view, _created) = p.peer_rooms().join(
         peers::Identity {
             diagnostics: Default::default(),
             launch: "active".into(),

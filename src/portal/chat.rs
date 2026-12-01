@@ -29,14 +29,17 @@ pub(super) async fn send(
     let email = p.member(&h, true).await?;
     let (group, _) = p.group_view(&h, &email)?;
     let channel = p.db.default_chat_channel(&group)?;
-    Ok(reply(p.db.chat_send_with_house_call(
+    let send = p.activity.begin(crate::product_metrics::AttemptKind::Chat);
+    let sent = p.db.chat_send_with_house_call(
         &email,
         &channel,
         &body.client_id,
         &body.text,
         body.screenshot.as_deref(),
         body.house_call.as_deref(),
-    )?))
+    )?;
+    send.succeed();
+    Ok(reply(sent))
 }
 
 #[derive(Deserialize)]

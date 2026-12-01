@@ -230,7 +230,7 @@ fn join(
     create: bool,
     epoch: Option<&str>,
 ) -> Result<String> {
-    let joined = rooms.join(
+    let (joined, _) = rooms.join(
         infuser::peers::Identity {
             diagnostics: infuser::timeline::ContextFields {
                 app: "header".into(),

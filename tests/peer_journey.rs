@@ -55,8 +55,8 @@ fn host_expiry_fences_old_session_and_signals() -> Result<()> {
             .is_ok()
     );
     let rooms = Rooms::default();
-    let a = rooms.join(identity("a"), join("pond", "one"), 100)?;
-    let b = rooms.join(identity("b"), join("pond", "one"), 100)?;
+    let (a, _) = rooms.join(identity("a"), join("pond", "one"), 100)?;
+    let (b, _) = rooms.join(identity("b"), join("pond", "one"), 100)?;
     let aid = a["self_id"].as_str().unwrap();
     let bid = b["self_id"].as_str().unwrap();
     assert_eq!(a["epoch"], b["epoch"]);
@@ -79,7 +79,7 @@ fn host_expiry_fences_old_session_and_signals() -> Result<()> {
     )?;
     assert_eq!(rooms.diagnostics(101)["sessions"][0]["app_id"], "pond");
     assert_eq!(
-        rooms.join(identity("a"), join("pond", "one"), 101)?["self_id"],
+        rooms.join(identity("a"), join("pond", "one"), 101)?.0["self_id"],
         a["self_id"]
     );
     assert!(rooms.join(identity("c"), join("pond", "one"), 101).is_err());
@@ -110,7 +110,7 @@ fn host_expiry_fences_old_session_and_signals() -> Result<()> {
         rooms.poll("pond", bid, "b", 0, 131).is_err(),
         "member polling cannot preserve an expired host"
     );
-    let next = rooms.join(identity("b"), join("pond", "two"), 131)?;
+    let (next, _) = rooms.join(identity("b"), join("pond", "two"), 131)?;
     assert_eq!(next["role"], "host");
     assert_ne!(next["epoch"], a["epoch"]);
     assert!(rooms.signal("pond", aid, "a", &message, 131).is_err());
@@ -129,15 +129,15 @@ fn explicit_rooms_are_isolated_from_automatic_matchmaking_and_late_leaves() -> R
         create: true,
         ..join("pond", "one")
     };
-    let first = rooms.join(identity("a"), host(), 100)?;
-    let automatic = rooms.join(identity("b"), join("pond", "one"), 100)?;
-    let matched = rooms.join(identity("c"), join("pond", "one"), 100)?;
+    let (first, _) = rooms.join(identity("a"), host(), 100)?;
+    let (automatic, _) = rooms.join(identity("b"), join("pond", "one"), 100)?;
+    let (matched, _) = rooms.join(identity("c"), join("pond", "one"), 100)?;
     assert_ne!(first["epoch"], automatic["epoch"]);
     assert_eq!(automatic["epoch"], matched["epoch"]);
     assert_eq!(rooms.discover_all("pond", "one", 100).len(), 2);
     let old_id = first["self_id"].as_str().unwrap();
     rooms.leave("pond", old_id, "a", 101)?;
-    let replacement = rooms.join(identity("a"), host(), 101)?;
+    let (replacement, _) = rooms.join(identity("a"), host(), 101)?;
     assert_ne!(replacement["self_id"], first["self_id"]);
     assert!(rooms.leave("pond", old_id, "a", 102).is_err());
     assert!(rooms.join(identity("b"), host(), 102).is_err());
@@ -172,7 +172,7 @@ fn four_players_free_a_seat_and_the_ninth_is_full() -> Result<()> {
     let mut created = party(None);
     created.create = true;
     created.joinable = Some(true);
-    let host = rooms.join(identity("host"), created, 100)?;
+    let (host, _) = rooms.join(identity("host"), created, 100)?;
     assert_eq!(host["role"], "host");
     assert_eq!(
         host["max_players"], 8,
@@ -182,7 +182,7 @@ fn four_players_free_a_seat_and_the_ninth_is_full() -> Result<()> {
     let host_id = host["self_id"].as_str().unwrap();
     let mut members = Vec::new();
     for name in ["m1", "m2", "m3"] {
-        let joined = rooms.join(identity(name), party(Some(epoch)), 100)?;
+        let (joined, _) = rooms.join(identity(name), party(Some(epoch)), 100)?;
         assert_eq!(joined["epoch"], host["epoch"]);
         assert_eq!(joined["role"], "member");
         assert_eq!(joined["host_id"], host_id);
@@ -253,11 +253,11 @@ fn four_players_free_a_seat_and_the_ninth_is_full() -> Result<()> {
         m1_mail["cursor"].as_u64().unwrap(),
         101,
     )?;
-    let replacement = rooms.join(identity("m4"), party(Some(epoch)), 102)?;
+    let (replacement, _) = rooms.join(identity("m4"), party(Some(epoch)), 102)?;
     assert_eq!(replacement["epoch"], host["epoch"]);
     assert_eq!(replacement["role"], "member");
     assert_eq!(rooms.discover_all("lake", "one", 102)[0]["player_count"], 4);
-    let again = rooms.join(identity("m1"), party(Some(epoch)), 102)?;
+    let (again, _) = rooms.join(identity("m1"), party(Some(epoch)), 102)?;
     assert_eq!(again["self_id"], m1_id);
     assert_eq!(
         rooms.discover_all("lake", "one", 102)[0]["player_count"],
@@ -265,7 +265,7 @@ fn four_players_free_a_seat_and_the_ninth_is_full() -> Result<()> {
         "reusing a live connection reclaims the same seat"
     );
     for name in ["m5", "m6", "m7", "m8"] {
-        let joined = rooms.join(identity(name), party(Some(epoch)), 103)?;
+        let (joined, _) = rooms.join(identity(name), party(Some(epoch)), 103)?;
         assert_eq!(joined["epoch"], host["epoch"]);
     }
     let full = &rooms.discover_all("lake", "one", 103)[0];
@@ -717,8 +717,8 @@ async fn diagnostic_room_and_path_events_follow_changes_only() -> Result<()> {
         ..Default::default()
     }));
     let rooms = Rooms::default().observed(store.clone());
-    let a = rooms.join(identity("private-a"), join("pond", "one"), 100)?;
-    let b = rooms.join(identity("private-b"), join("pond", "one"), 100)?;
+    let (a, _) = rooms.join(identity("private-a"), join("pond", "one"), 100)?;
+    let (b, _) = rooms.join(identity("private-b"), join("pond", "one"), 100)?;
     rooms.join(identity("private-a"), join("pond", "one"), 101)?;
     let host = a["self_id"].as_str().unwrap();
     let guest = b["self_id"].as_str().unwrap();

@@ -52,10 +52,11 @@ are needed. From your computer, use `ssh -N -L 3000:127.0.0.1:3000 YOUR_HOST`, t
 open `http://127.0.0.1:3000` and sign in as `admin` with the file's password.
 
 Copying `deploy/monitoring/` installs every file under `dashboards/`. The Infuser
-folder has Overview, Relay, Storage, Updates, and Website pages. The Host folder
-has Host and Monitoring pages. Ansible's owned file list names each of those
-dashboard files, so a fresh apply installs them too. Sessions, voice, and games
-do not export metrics.
+folder has Overview, Activity, Relay, Storage, Updates, and Website pages. The
+Host folder has Host and Monitoring pages. Ansible's owned file list names each
+of those dashboard files, so a fresh apply installs them too. Activity shows
+whether sessions, voice, chat, sign-in, publishing, cloud saves, and house
+calls are moving. Those series are installation-wide counts, not names.
 
 Configure delivery below to install the eight health rules and optional heartbeat
 from `alert-rules.json`.
@@ -188,6 +189,15 @@ failure cannot masquerade as a successful ping. Do not silence this rule.
 - Embedded relay path time, jitter, stalls, active allocations, and bytes.
   These are installation-wide. They do not name players, games, or addresses.
   Per-player detail stays on Admin → Network diagnostics.
+- Active peer rooms and dedicated sessions, dedicated server phases, voice
+  rooms and participants, PeerJS and dedicated WebSockets, members online,
+  sign-in checks, chat sends, publish and upload results, cloud save writes,
+  and house-call delivery. The updater phase, last check time, and activation
+  and rollback totals are on the Updates page.
+- The collector copies `activity.prom` from the state directory on the same
+  pass as the relay textfiles, and only while the daemon answered. Counters
+  reset when the daemon restarts. Activation and rollback totals live in the
+  deploy-outcome log and are not reset by that restart.
 
 Persistent failures alert after a short grace period. Missing collector data is
 an alert, not a successful check. Backup staging is explicitly reported; a long

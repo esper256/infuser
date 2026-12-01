@@ -170,6 +170,7 @@ pub struct Platform {
     client_metrics: Arc<crate::turn::ClientPath>,
     turn_bridge: Arc<std::sync::atomic::AtomicBool>,
     admission: Arc<Mutex<Option<tokio::sync::watch::Sender<crate::turn::Admitted>>>>,
+    activity: Arc<crate::product_metrics::Metrics>,
 }
 impl Platform {
     pub fn cleanup_launches(&self) -> Result<()> {
@@ -288,6 +289,7 @@ impl Platform {
             client_metrics: Arc::new(crate::turn::ClientPath::new()),
             turn_bridge: Default::default(),
             admission: Default::default(),
+            activity: Arc::new(crate::product_metrics::Metrics::new()),
         };
         platform.reconcile_publications()?;
         platform.controller.deployment.observe_boot()?;
@@ -331,6 +333,68 @@ impl Platform {
             .unwrap_or_else(|| self.config().controller.state_dir.join("turn.sock"));
         crate::turn::serve_bridge(&path, roster, Arc::clone(&self.turn_view))?;
         Ok(())
+    }
+    /// Gauges are sampled here, on the collector's call to `/v1/operations`.
+    /// Counters are process-lifetime atomics updated at each feature boundary.
+    pub async fn publish_activity(&self, presence_online: Option<u64>) {
+        let time = now();
+        let sessions_dedicated = {
+            let directory = self.dedicated.lock().unwrap();
+            directory
+                .0
+                .values()
+                .filter(|report| {
+                    report.seen.saturating_add(crate::dedicated::REPORT_SECONDS) > time
+                })
+                .map(|report| report.sessions.len() as u64)
+                .sum()
+        };
+        let mut games = [0u64; 5];
+        for instance in self.controller.snapshot().games.values() {
+            let index = match instance.phase {
+                crate::store::Phase::Sleeping => 0,
+                crate::store::Phase::Starting => 1,
+                crate::store::Phase::Ready => 2,
+                crate::store::Phase::Stopping => 3,
+                crate::store::Phase::Failed => 4,
+            };
+            games[index] += 1;
+        }
+        let (voice_configured, voice_rooms, voice_participants) = match &self.voice {
+            Some(voice) => {
+                let (rooms, participants) = voice.census();
+                (1, rooms, participants)
+            }
+            None => (0, 0, 0),
+        };
+        let websockets_peerjs = self.peerjs_sockets.lock().unwrap().len() as u64;
+        let websockets_dedicated = self
+            .connections
+            .lock()
+            .unwrap()
+            .0
+            .values()
+            .filter(|attempt| attempt.state == crate::connections::State::Connected)
+            .count() as u64;
+        let text = self.activity.render(&crate::product_metrics::Snapshot {
+            sessions_peer: self.peers.active_rooms(time),
+            sessions_dedicated,
+            games,
+            voice_configured,
+            voice_rooms,
+            voice_participants,
+            websockets_peerjs,
+            websockets_dedicated,
+            presence_online,
+        });
+        let path = self
+            .config()
+            .controller
+            .state_dir
+            .join(crate::product_metrics::FILE_NAME);
+        // File replace is synchronous. Keep it off the request worker.
+        let _ = tokio::task::spawn_blocking(move || crate::product_metrics::publish(&path, &text))
+            .await;
     }
     pub fn publish_admission(&self) {
         let Some(sender) = self.admission.lock().unwrap().clone() else {
@@ -936,6 +1000,12 @@ async fn session_auth(
         .and_then(|value| value.to_str().ok())
         .and_then(platform::member_link::cookie_value)
         .map(str::to_owned);
+    // Count only an oauth2-proxy session cookie or a member-link cookie.
+    // Any other Cookie header is not a sign-in check.
+    let presented = cookie
+        .as_ref()
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(member_link::sign_in_cookie);
     let verified: Result<_> = async {
         if let Some(token) = member_token {
             let account = p.db.member_session(&token)?;
@@ -1009,6 +1079,9 @@ async fn session_auth(
             let selection = error
                 .downcast_ref::<Fault>()
                 .is_some_and(|f| f.status == 409);
+            if presented {
+                p.activity.auth(selection);
+            }
             let mut response = Error(error).into_response();
             if selection {
                 response
@@ -1018,6 +1091,9 @@ async fn session_auth(
             response
         }
         Ok((account, profile, cookies)) => {
+            if presented {
+                p.activity.auth(true);
+            }
             request.headers_mut().insert(
                 profiles::ACCOUNT,
                 account.parse().expect("generated account ID"),
@@ -1756,14 +1832,21 @@ async fn peer_join(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Pee
     p.game(&h)?;
     p.origin(&h, host(&h))?;
     p.admit(&h).await;
+    let failure = p
+        .activity
+        .begin(crate::product_metrics::AttemptKind::Session(
+            crate::product_metrics::SessionKind::Peer,
+        ));
     let _guard = p.publishing.lock().unwrap();
     let (id, launch) = p.game(&h)?;
     let data = p.db.read()?;
-    ensure!(
-        data.deployed(launch.runtime_id())
-            .is_some_and(|a| a.build == launch.build),
-        fault(409, "a newer build is available; reopen the game")
-    );
+    if data
+        .deployed(launch.runtime_id())
+        .is_none_or(|app| app.build != launch.build)
+    {
+        failure.disarm();
+        return Err(fault(409, "a newer build is available; reopen the game").into());
+    }
     p.peers.retain_launches(
         launch.runtime_id(),
         &presence::live_launches(&data, launch.runtime_id(), now()),
@@ -1807,7 +1890,7 @@ async fn peer_join(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Pee
         },
         guest: launch.guest,
     };
-    let mut result = p.peers.join(
+    let (mut result, created) = p.peers.join(
         who,
         crate::peers::Join {
             app: launch.runtime_id(),
@@ -1841,6 +1924,11 @@ async fn peer_join(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Pee
         "all"
     });
     p.publish_admission();
+    if created {
+        p.activity
+            .session_started(crate::product_metrics::SessionKind::Peer, 1);
+    }
+    failure.disarm();
     Ok(reply(result))
 }
 #[derive(Deserialize, Default)]
@@ -2045,8 +2133,25 @@ async fn save_put(
     } else {
         p.db.catalog()?.player_id(&l.email)
     };
-    let version =
-        p.db.save_write(&owner, l.runtime_id(), &slot, body.version, &body.data)?;
+    let write = p
+        .activity
+        .begin(crate::product_metrics::AttemptKind::CloudSlot);
+    let version = match p
+        .db
+        .save_write(&owner, l.runtime_id(), &slot, body.version, &body.data)
+    {
+        Ok(version) => version,
+        Err(error) => {
+            if error
+                .downcast_ref::<Fault>()
+                .is_some_and(|fault| fault.status == 409)
+            {
+                write.disarm();
+            }
+            return Err(error.into());
+        }
+    };
+    write.succeed();
     Ok(reply(json!({"version":version})))
 }
 #[derive(Deserialize)]
@@ -2531,6 +2636,9 @@ async fn cloud_commit(
             "provide a complete JSON checkpoint with an explicit expected_revision and commit_id",
         )
     })?;
+    let write = p
+        .activity
+        .begin(crate::product_metrics::AttemptKind::CloudCheckpoint);
     let result = p.db.cloud_commit(
         crate::cloud::Scope {
             owner: &owner,
@@ -2546,6 +2654,11 @@ async fn cloud_commit(
             time: now(),
         },
     )?;
+    if result.status() == 409 {
+        write.disarm();
+    } else {
+        write.succeed();
+    }
     let mut response = reply(serde_json::to_value(&result).map_err(anyhow::Error::from)?);
     *response.status_mut() = StatusCode::from_u16(result.status()).unwrap();
     Ok(response)

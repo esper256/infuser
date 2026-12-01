@@ -98,6 +98,127 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 4,
+      "title": "Update phase",
+      "description": "The updater's current phase. Exactly one phase is 1 while a deployment report exists.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_update_phase{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "{{phase}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "boolean"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "Age of the last update check",
+      "description": "Seconds since the updater last wrote a deployment report. The series appears after the first check.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - infuser_update_checked_timestamp_seconds{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "since last check"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "title": "Activations and rollbacks",
+      "description": "How many releases this host has activated or rolled back since these counters were added. A restart of the collector does not reset them.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_update_activations_total{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "activations"
+        },
+        {
+          "refId": "B",
+          "expr": "infuser_update_rollbacks_total{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "rollbacks"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "title": "Last deploy outcome",
+      "description": "When the newest retained activation, rollback, or kept release was recorded. The outcome list keeps 20 entries; the counters above are not trimmed.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infuser-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_deploy_outcome_timestamp_seconds{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "{{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dateTimeFromNow"
+        },
+        "overrides": []
+      }
     }
   ]
 }

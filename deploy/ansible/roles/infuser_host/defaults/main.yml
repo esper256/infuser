@@ -31,6 +31,7 @@ infuser_monitoring_files:
   - alert-rules.json
   - render-notifications.sh
   - dashboards/infuser/infuser.json
+  - dashboards/infuser/activity.json
   - dashboards/infuser/turn.json
   - dashboards/infuser/storage.json
   - dashboards/infuser/updates.json
