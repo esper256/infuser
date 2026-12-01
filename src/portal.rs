@@ -334,9 +334,28 @@ impl Platform {
         crate::turn::serve_bridge(&path, roster, Arc::clone(&self.turn_view))?;
         Ok(())
     }
-    /// Gauges are sampled here, on the collector's call to `/v1/operations`.
-    /// Counters are process-lifetime atomics updated at each feature boundary.
-    pub async fn publish_activity(&self, presence_online: Option<u64>) {
+    /// Samples gauges on a minute timer. `/v1/operations` does not wait for the file.
+    pub fn spawn_activity_publisher(&self) {
+        let platform = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(
+                crate::product_metrics::PUBLISH_INTERVAL_SECONDS,
+            ));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                let sample = platform.clone();
+                if tokio::task::spawn_blocking(move || sample.publish_activity())
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!("activity metrics task failed");
+                }
+            }
+        });
+    }
+    /// Counters are process-lifetime atomics. Gauges are sampled when the file is written.
+    fn publish_activity(&self) {
         let time = now();
         let sessions_dedicated = {
             let directory = self.dedicated.lock().unwrap();
@@ -376,6 +395,12 @@ impl Platform {
             .values()
             .filter(|attempt| attempt.state == crate::connections::State::Connected)
             .count() as u64;
+        let presence_online = self.db.read().ok().map(|data| {
+            data.presence
+                .values()
+                .filter(|seen| time.saturating_sub(**seen) < 90)
+                .count() as u64
+        });
         let text = self.activity.render(&crate::product_metrics::Snapshot {
             sessions_peer: self.peers.active_rooms(time),
             sessions_dedicated,
@@ -386,15 +411,14 @@ impl Platform {
             websockets_peerjs,
             websockets_dedicated,
             presence_online,
+            at: time,
         });
         let path = self
             .config()
             .controller
             .state_dir
             .join(crate::product_metrics::FILE_NAME);
-        // File replace is synchronous. Keep it off the request worker.
-        let _ = tokio::task::spawn_blocking(move || crate::product_metrics::publish(&path, &text))
-            .await;
+        crate::product_metrics::publish(&path, &text);
     }
     pub fn publish_admission(&self) {
         let Some(sender) = self.admission.lock().unwrap().clone() else {

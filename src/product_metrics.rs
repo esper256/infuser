@@ -10,6 +10,9 @@ use std::{
 };
 
 pub const FILE_NAME: &str = "activity.prom";
+/// How often the daemon rewrites [`FILE_NAME`]. The collector's freshness window is three of these.
+pub const PUBLISH_INTERVAL_SECONDS: u64 = 60;
+pub const FRESH_FOR_SECONDS: u64 = PUBLISH_INTERVAL_SECONDS * 3;
 
 const GAME_PHASES: [&str; 5] = ["sleeping", "starting", "ready", "stopping", "failed"];
 
@@ -29,6 +32,7 @@ pub struct Snapshot {
     pub websockets_peerjs: u64,
     pub websockets_dedicated: u64,
     pub presence_online: Option<u64>,
+    pub at: u64,
 }
 
 struct Counter {
@@ -201,8 +205,28 @@ impl Metrics {
             "",
             self.house.pair(),
         );
+        out.push_str("# TYPE infuser_activity_timestamp_seconds gauge\n");
+        out.push_str(&format!(
+            "infuser_activity_timestamp_seconds {}\n",
+            snapshot.at
+        ));
         out
     }
+}
+
+/// Unix seconds from an unlabeled `infuser_activity_timestamp_seconds` sample.
+/// A labeled or non-numeric line does not count. The last plain sample wins.
+pub fn timestamp_seconds(text: &str) -> Option<u64> {
+    let mut found = None;
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("infuser_activity_timestamp_seconds ") else {
+            continue;
+        };
+        if !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit()) {
+            found = rest.parse().ok();
+        }
+    }
+    found
 }
 
 fn write_result(out: &mut String, typed: &str, name: &str, extra: &str, pair: (u64, u64)) {
@@ -270,7 +294,21 @@ impl Drop for Attempt {
 }
 
 pub fn publish(path: &Path, text: &str) {
-    finish(path, crate::private_file::replace(path, text.as_bytes()));
+    // Scratch text for the collector. An atomic rename is enough; a crash may
+    // drop one sample, and the collector ignores a file that is not refreshed.
+    finish(path, write_scratch(path, text.as_bytes()));
+}
+
+fn write_scratch(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| anyhow::anyhow!("missing parent directory"))?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::Write::write_all(&mut file, bytes)?;
+    file.persist(path)
+        .map_err(|error| anyhow::Error::from(error.error))?;
+    Ok(())
 }
 
 fn finish(path: &Path, write: anyhow::Result<()>) {
@@ -300,6 +338,7 @@ mod tests {
             websockets_peerjs: 2,
             websockets_dedicated: 3,
             presence_online: Some(5),
+            at: 1_700_000_000,
         }
     }
 
@@ -324,6 +363,7 @@ mod tests {
         assert!(text.contains("infuser_auth_checks_total{result=\"ok\"} 1\n"));
         assert!(text.contains("infuser_chat_messages_total{result=\"error\"} 1\n"));
         assert!(text.contains("infuser_house_calls_total{result=\"ok\"} 1\n"));
+        assert!(text.contains("infuser_activity_timestamp_seconds 1700000000\n"));
         assert!(!text.contains('@'));
         assert!(!text.contains("player"));
         assert!(!text.contains("peer-"));
@@ -351,6 +391,20 @@ mod tests {
                 .any(|line| line.starts_with("infuser_presence_online "))
         );
         assert!(text.contains("# TYPE infuser_presence_online gauge\n"));
+        assert!(text.contains("infuser_activity_timestamp_seconds 1700000000\n"));
+    }
+
+    #[test]
+    fn publish_replaces_the_scratch_file_without_leaving_a_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("activity.prom");
+        publish(&path, "old\n");
+        publish(&path, "infuser_activity_timestamp_seconds 5\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "infuser_activity_timestamp_seconds 5\n"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

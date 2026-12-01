@@ -387,6 +387,7 @@ async fn main() -> Result<()> {
     );
     let platform = infuser::portal::Platform::open(controller.clone())?;
     platform.listen_turn_bridge()?;
+    platform.spawn_activity_publisher();
     controller.timeline.record(infuser::timeline::Event::server(
         "controller.start",
         Default::default(),

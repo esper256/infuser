@@ -194,10 +194,15 @@ failure cannot masquerade as a successful ping. Do not silence this rule.
   sign-in checks, chat sends, publish and upload results, cloud save writes,
   and house-call delivery. The updater phase, last check time, and activation
   and rollback totals are on the Updates page.
-- The collector copies `activity.prom` from the state directory on the same
-  pass as the relay textfiles, and only while the daemon answered. Counters
-  reset when the daemon restarts. Activation and rollback totals live in the
-  deploy-outcome log and are not reset by that restart.
+- The daemon rewrites `activity.prom` about once a minute, on its own timer,
+  and stamps `infuser_activity_timestamp_seconds`. The status request does not
+  wait for that write. The collector copies the file on the same pass as the
+  relay textfiles only when that stamp is present and under three minutes old.
+  After a rollback, an older daemon leaves the file stale and the collector
+  skips it. `infuser_activity_fresh` is 1 when the file was copied and 0 when
+  it was left out. Counters reset when the daemon restarts. Activation and
+  rollback totals live in the deploy-outcome log and are not reset by that
+  restart.
 
 Persistent failures alert after a short grace period. Missing collector data is
 an alert, not a successful check. Backup staging is explicitly reported; a long

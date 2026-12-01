@@ -2,7 +2,7 @@
   "uid": "infuser-activity",
   "title": "Activity",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {
     "from": "now-6h",
@@ -235,6 +235,38 @@
         }
       ],
       "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+    },
+    {
+      "id": 15,
+      "title": "Activity sample age",
+      "description": "Seconds since the daemon wrote activity.prom. The collector drops that file when the stamp is missing or older than three minutes.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 56, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - infuser_activity_timestamp_seconds{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "age"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+    },
+    {
+      "id": 16,
+      "title": "Activity file accepted",
+      "description": "1 when the collector copied a recent activity.prom. 0 means the file was missing, stale, or not a normal file, so those counts were left out.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 56, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_activity_fresh{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "accepted"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "boolean" }, "overrides": [] }
     }
   ]
 }

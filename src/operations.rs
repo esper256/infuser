@@ -464,16 +464,7 @@ async fn status(State(app): State<App>, headers: HeaderMap) -> Response {
         return error(StatusCode::UNAUTHORIZED, "control token required");
     }
     let state = app.platform.controller.snapshot();
-    let read = app.platform.db.read();
-    let database_ok = read.is_ok();
-    let presence_online = read.ok().map(|data| {
-        let time = now();
-        data.presence
-            .values()
-            .filter(|seen| time.saturating_sub(**seen) < 90)
-            .count() as u64
-    });
-    app.platform.publish_activity(presence_online).await;
+    let database_ok = app.platform.db.read().is_ok();
     let activity = crate::update_admission::describe(&app.platform).unwrap_or_else(|_| Vec::new());
     let update_holding: Vec<_> = activity
         .iter()
