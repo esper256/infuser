@@ -72,6 +72,16 @@ fn cookies(h: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
 fn hex_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit())
 }
+/// An oauth2-proxy session cookie or a member-link cookie. Other cookies,
+/// including a library cookie by itself, are not a sign-in.
+pub(super) fn sign_in_cookie(header: &str) -> bool {
+    platform::member_link::cookie_value(header).is_some()
+        || header.split(';').any(|part| {
+            let part = part.trim();
+            let name = part.split_once('=').map(|(name, _)| name).unwrap_or(part);
+            proxy_cookie(name)
+        })
+}
 fn proxy_cookie(name: &str) -> bool {
     name == PROXY_COOKIE
         || name

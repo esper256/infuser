@@ -114,13 +114,13 @@ pub(super) async fn report(
     h: HeaderMap,
     Json(body): Json<Snapshot>,
 ) -> Answer {
+    let _guard = p.publishing.lock().unwrap();
+    let (scope, build) = authorize(&p, &h)?;
     let failure = p
         .activity
         .begin(crate::product_metrics::AttemptKind::Session(
             crate::product_metrics::SessionKind::Dedicated,
         ));
-    let _guard = p.publishing.lock().unwrap();
-    let (scope, build) = authorize(&p, &h)?;
     ensure!(
         body.coordinator == p.connection_epoch,
         model::fault(

@@ -473,7 +473,7 @@ async fn status(State(app): State<App>, headers: HeaderMap) -> Response {
             .filter(|seen| time.saturating_sub(**seen) < 90)
             .count() as u64
     });
-    app.platform.publish_activity(presence_online);
+    app.platform.publish_activity(presence_online).await;
     let activity = crate::update_admission::describe(&app.platform).unwrap_or_else(|_| Vec::new());
     let update_holding: Vec<_> = activity
         .iter()

@@ -5,10 +5,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     net::IpAddr,
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Mutex,
 };
 
 pub struct Relay {
@@ -76,9 +73,6 @@ pub struct Rooms {
     rooms: Mutex<BTreeMap<String, Room>>,
     resume_after: u64,
     timeline: Option<std::sync::Arc<crate::timeline::Timeline>>,
-    /// Set on each successful join. Read by the caller that still holds the
-    /// publishing lock, so a later join cannot overwrite it first.
-    opened_room: AtomicBool,
 }
 fn view(r: &Room, peer: &str) -> Value {
     json!({"epoch":r.epoch,"build_id":r.build,"host_id":r.host,"self_id":peer,"role":if r.host==peer{"host"}else{"member"},"lease_ms":25000,"accepting_players":r.accepting_players,"max_players":r.max_players,"peers":r.peers.iter().map(|(id,p)|json!({"id":id,"player_id":p.identity.player,"name":p.identity.name,"guest":p.identity.guest})).collect::<Vec<_>>()})
@@ -259,17 +253,18 @@ impl Rooms {
         self.reap(&mut rooms, time);
         rooms.values().any(|r| r.app == app)
     }
-    /// Rooms that still have a member. Does not expire leases; a health sample
-    /// must not end a game.
-    pub fn active_rooms(&self) -> u64 {
+    /// Rooms with a member whose lease is still current. Does not reap, so a
+    /// health sample cannot end a game.
+    pub fn active_rooms(&self, time: u64) -> u64 {
         self.rooms
             .lock()
             .unwrap()
             .values()
-            .filter(|room| !room.peers.is_empty())
+            .filter(|room| room.peers.values().any(|peer| peer.expires > time))
             .count() as u64
     }
-    pub fn join(&self, who: Identity, request: Join<'_>, time: u64) -> Result<Value> {
+    /// The bool is true when this call opened a new room.
+    pub fn join(&self, who: Identity, request: Join<'_>, time: u64) -> Result<(Value, bool)> {
         ensure!(
             time >= self.resume_after,
             fault(503, "coordinator restarted; wait 30 seconds before joining")
@@ -398,11 +393,7 @@ impl Rooms {
         if !existing {
             self.membership(room, &peer, "join", "user");
         }
-        self.opened_room.store(created, Ordering::Relaxed);
-        Ok(view(room, &peer))
-    }
-    pub fn opened_room(&self) -> bool {
-        self.opened_room.load(Ordering::Relaxed)
+        Ok((view(room, &peer), created))
     }
     pub fn poll(
         &self,
@@ -663,5 +654,50 @@ impl Rooms {
             );
             room.peers.contains_key(&room.host)
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn identity(launch: &str) -> Identity {
+        Identity {
+            diagnostics: Default::default(),
+            launch: launch.into(),
+            player: "player".into(),
+            name: "River".into(),
+            guest: false,
+        }
+    }
+
+    #[test]
+    fn an_expired_only_member_is_not_an_active_room() {
+        let rooms = Rooms::default();
+        let (view, created) = rooms
+            .join(
+                identity("launch-a"),
+                Join {
+                    app: "pond",
+                    build: "one",
+                    connection: "connection-aaaaaaaa",
+                    max_players: 4,
+                    create: true,
+                    expected_epoch: None,
+                    expected_player: None,
+                    joinable: Some(true),
+                },
+                100,
+            )
+            .unwrap();
+        assert!(created);
+        assert!(view["epoch"].as_str().is_some());
+        assert_eq!(rooms.active_rooms(129), 1);
+        assert_eq!(rooms.active_rooms(130), 0);
+        assert_eq!(
+            rooms.active_rooms(129),
+            1,
+            "sampling an expired lease must not reap the room"
+        );
     }
 }

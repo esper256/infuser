@@ -270,11 +270,18 @@ impl Drop for Attempt {
 }
 
 pub fn publish(path: &Path, text: &str) {
+    finish(path, crate::private_file::replace(path, text.as_bytes()));
+}
+
+fn finish(path: &Path, write: anyhow::Result<()>) {
     static WARNED: AtomicBool = AtomicBool::new(false);
-    if crate::private_file::replace(path, text.as_bytes()).is_err()
-        && !WARNED.swap(true, Ordering::Relaxed)
-    {
-        tracing::warn!("activity metrics were not written");
+    if write.is_err() {
+        // A failed replace leaves the previous file in place. Drop it so the
+        // collector cannot scrape counters from a dead process.
+        let _ = std::fs::remove_file(path);
+        if !WARNED.swap(true, Ordering::Relaxed) {
+            tracing::warn!("activity metrics were not written");
+        }
     }
 }
 
@@ -344,5 +351,14 @@ mod tests {
                 .any(|line| line.starts_with("infuser_presence_online "))
         );
         assert!(text.contains("# TYPE infuser_presence_online gauge\n"));
+    }
+
+    #[test]
+    fn a_failed_write_removes_the_previous_textfile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("activity.prom");
+        std::fs::write(&path, b"stale\n").unwrap();
+        finish(&path, Err(anyhow::anyhow!("disk")));
+        assert!(!path.exists());
     }
 }

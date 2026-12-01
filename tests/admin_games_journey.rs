@@ -328,7 +328,7 @@ async fn hidden_delete_locked_rename_and_duplicate_title_warning() -> Result<()>
             .iter()
             .any(|line| line.as_str().unwrap().contains("leaderboard"))
     );
-    p.peer_rooms().join(
+    let (_view, _created) = p.peer_rooms().join(
         peers::Identity {
             diagnostics: Default::default(),
             launch: "launch".into(),

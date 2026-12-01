@@ -15,7 +15,7 @@
     {
       "id": 1,
       "title": "Active sessions",
-      "description": "Peer-hosted rooms with a member, and dedicated sessions whose latest report is still fresh.",
+      "description": "Peer rooms that still have a member with a current lease, and dedicated sessions whose latest report is still fresh. An expired lease drops the room from this count without ending the game.",
       "type": "timeseries",
       "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
@@ -63,7 +63,7 @@
     {
       "id": 4,
       "title": "Session failures",
-      "description": "Peer joins and dedicated session reports that were refused, per second. A repeated unchanged report is not a failure.",
+      "description": "Peer joins refused after sign-in, except a reload onto a newer build, and dedicated reports refused after the server is authorized. A repeated report is not a failure. Peer is counted per join and dedicated per report, so the lines are not the same kind of event.",
       "type": "timeseries",
       "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
@@ -159,7 +159,7 @@
     {
       "id": 10,
       "title": "Sign-in checks",
-      "description": "Player API requests that presented a session cookie. Errors mean that cookie was rejected. Requests with no cookie are not counted.",
+      "description": "Player API requests that included an Infuser session cookie or a member-link cookie. Ok means that cookie was accepted. Error means it was rejected. Any other cookie, and requests with none, are not counted.",
       "type": "timeseries",
       "gridPos": { "x": 0, "y": 32, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
@@ -207,7 +207,7 @@
     {
       "id": 13,
       "title": "Cloud saves",
-      "description": "Save slot writes and checkpoint commits per second. A checkpoint conflict still counts as ok because the save service answered.",
+      "description": "Save slot writes and checkpoint commits per second. A version conflict is neither a success nor a failure. Invalid checkpoint JSON is not counted.",
       "type": "timeseries",
       "gridPos": { "x": 12, "y": 40, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },

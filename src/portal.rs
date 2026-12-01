@@ -336,7 +336,7 @@ impl Platform {
     }
     /// Gauges are sampled here, on the collector's call to `/v1/operations`.
     /// Counters are process-lifetime atomics updated at each feature boundary.
-    pub fn publish_activity(&self, presence_online: Option<u64>) {
+    pub async fn publish_activity(&self, presence_online: Option<u64>) {
         let time = now();
         let sessions_dedicated = {
             let directory = self.dedicated.lock().unwrap();
@@ -377,7 +377,7 @@ impl Platform {
             .filter(|attempt| attempt.state == crate::connections::State::Connected)
             .count() as u64;
         let text = self.activity.render(&crate::product_metrics::Snapshot {
-            sessions_peer: self.peers.active_rooms(),
+            sessions_peer: self.peers.active_rooms(time),
             sessions_dedicated,
             games,
             voice_configured,
@@ -387,14 +387,14 @@ impl Platform {
             websockets_dedicated,
             presence_online,
         });
-        crate::product_metrics::publish(
-            &self
-                .config()
-                .controller
-                .state_dir
-                .join(crate::product_metrics::FILE_NAME),
-            &text,
-        );
+        let path = self
+            .config()
+            .controller
+            .state_dir
+            .join(crate::product_metrics::FILE_NAME);
+        // File replace is synchronous. Keep it off the request worker.
+        let _ = tokio::task::spawn_blocking(move || crate::product_metrics::publish(&path, &text))
+            .await;
     }
     pub fn publish_admission(&self) {
         let Some(sender) = self.admission.lock().unwrap().clone() else {
@@ -1000,9 +1000,12 @@ async fn session_auth(
         .and_then(|value| value.to_str().ok())
         .and_then(platform::member_link::cookie_value)
         .map(str::to_owned);
-    // A missing cookie is someone who is not signed in. Count only checks that
-    // presented a session cookie, so anonymous page loads are not login failures.
-    let presented = cookie.is_some();
+    // Count only an oauth2-proxy session cookie or a member-link cookie.
+    // Any other Cookie header is not a sign-in check.
+    let presented = cookie
+        .as_ref()
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(member_link::sign_in_cookie);
     let verified: Result<_> = async {
         if let Some(token) = member_token {
             let account = p.db.member_session(&token)?;
@@ -1826,22 +1829,24 @@ struct PeerJoin {
     adapter: Option<crate::manifest::PeerAdapter>,
 }
 async fn peer_join(State(p): State<Platform>, h: HeaderMap, Json(body): Json<PeerJoin>) -> Answer {
+    p.game(&h)?;
+    p.origin(&h, host(&h))?;
+    p.admit(&h).await;
     let failure = p
         .activity
         .begin(crate::product_metrics::AttemptKind::Session(
             crate::product_metrics::SessionKind::Peer,
         ));
-    p.game(&h)?;
-    p.origin(&h, host(&h))?;
-    p.admit(&h).await;
     let _guard = p.publishing.lock().unwrap();
     let (id, launch) = p.game(&h)?;
     let data = p.db.read()?;
-    ensure!(
-        data.deployed(launch.runtime_id())
-            .is_some_and(|a| a.build == launch.build),
-        fault(409, "a newer build is available; reopen the game")
-    );
+    if data
+        .deployed(launch.runtime_id())
+        .is_none_or(|app| app.build != launch.build)
+    {
+        failure.disarm();
+        return Err(fault(409, "a newer build is available; reopen the game").into());
+    }
     p.peers.retain_launches(
         launch.runtime_id(),
         &presence::live_launches(&data, launch.runtime_id(), now()),
@@ -1885,7 +1890,7 @@ async fn peer_join(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Pee
         },
         guest: launch.guest,
     };
-    let mut result = p.peers.join(
+    let (mut result, created) = p.peers.join(
         who,
         crate::peers::Join {
             app: launch.runtime_id(),
@@ -1919,7 +1924,7 @@ async fn peer_join(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Pee
         "all"
     });
     p.publish_admission();
-    if p.peers.opened_room() {
+    if created {
         p.activity
             .session_started(crate::product_metrics::SessionKind::Peer, 1);
     }
@@ -2131,8 +2136,21 @@ async fn save_put(
     let write = p
         .activity
         .begin(crate::product_metrics::AttemptKind::CloudSlot);
-    let version =
-        p.db.save_write(&owner, l.runtime_id(), &slot, body.version, &body.data)?;
+    let version = match p
+        .db
+        .save_write(&owner, l.runtime_id(), &slot, body.version, &body.data)
+    {
+        Ok(version) => version,
+        Err(error) => {
+            if error
+                .downcast_ref::<Fault>()
+                .is_some_and(|fault| fault.status == 409)
+            {
+                write.disarm();
+            }
+            return Err(error.into());
+        }
+    };
     write.succeed();
     Ok(reply(json!({"version":version})))
 }
@@ -2611,9 +2629,6 @@ async fn cloud_commit(
 ) -> Answer {
     let (owner, launch, declaration) = p.cloud_group(&h, &group)?;
     p.origin(&h, host(&h))?;
-    let write = p
-        .activity
-        .begin(crate::product_metrics::AttemptKind::CloudCheckpoint);
     let Json(body) = body.map_err(|e| {
         crate::cloud::fault(
             e.status().as_u16(),
@@ -2621,6 +2636,9 @@ async fn cloud_commit(
             "provide a complete JSON checkpoint with an explicit expected_revision and commit_id",
         )
     })?;
+    let write = p
+        .activity
+        .begin(crate::product_metrics::AttemptKind::CloudCheckpoint);
     let result = p.db.cloud_commit(
         crate::cloud::Scope {
             owner: &owner,
@@ -2636,7 +2654,11 @@ async fn cloud_commit(
             time: now(),
         },
     )?;
-    write.succeed();
+    if result.status() == 409 {
+        write.disarm();
+    } else {
+        write.succeed();
+    }
     let mut response = reply(serde_json::to_value(&result).map_err(anyhow::Error::from)?);
     *response.status_mut() = StatusCode::from_u16(result.status()).unwrap();
     Ok(response)
