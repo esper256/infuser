@@ -114,6 +114,11 @@ pub(super) async fn report(
     h: HeaderMap,
     Json(body): Json<Snapshot>,
 ) -> Answer {
+    let failure = p
+        .activity
+        .begin(crate::product_metrics::AttemptKind::Session(
+            crate::product_metrics::SessionKind::Dedicated,
+        ));
     let _guard = p.publishing.lock().unwrap();
     let (scope, build) = authorize(&p, &h)?;
     ensure!(
@@ -138,6 +143,7 @@ pub(super) async fn report(
         .get(scope.runtime_id())
         .filter(|r| r.scope.instance_id == scope.instance_id && body.seq <= r.seq)
     {
+        failure.disarm();
         return Ok(reply(
             json!({"accepted":false,"seq":previous.seq,"coordinator":p.connection_epoch}),
         ));
@@ -197,6 +203,7 @@ pub(super) async fn report(
         .get(scope.runtime_id())
         .filter(|r| r.scope.instance_id == scope.instance_id);
     if previous.is_some_and(|r| body.seq <= r.seq) {
+        failure.disarm();
         return Ok(reply(
             json!({"accepted":false,"seq":previous.unwrap().seq,"coordinator":p.connection_epoch}),
         ));
@@ -218,6 +225,13 @@ pub(super) async fn report(
         sessions.keys().all(|id| !retired.contains(id)),
         fault(409, "retired session IDs cannot be reused")
     );
+    let fresh = sessions
+        .keys()
+        .filter(|id| match previous {
+            Some(report) => !report.sessions.contains_key(*id),
+            None => true,
+        })
+        .count() as u64;
     directory.0.insert(
         scope.runtime_id().to_owned(),
         Report {
@@ -231,6 +245,9 @@ pub(super) async fn report(
     drop(directory);
     drop(attempts);
     finish_drain(&p, &scope)?;
+    p.activity
+        .session_started(crate::product_metrics::SessionKind::Dedicated, fresh);
+    failure.disarm();
     Ok(reply(
         json!({"accepted":true,"seq":body.seq,"coordinator":p.connection_epoch}),
     ))

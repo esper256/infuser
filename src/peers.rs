@@ -5,7 +5,10 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     net::IpAddr,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 pub struct Relay {
@@ -73,6 +76,9 @@ pub struct Rooms {
     rooms: Mutex<BTreeMap<String, Room>>,
     resume_after: u64,
     timeline: Option<std::sync::Arc<crate::timeline::Timeline>>,
+    /// Set on each successful join. Read by the caller that still holds the
+    /// publishing lock, so a later join cannot overwrite it first.
+    opened_room: AtomicBool,
 }
 fn view(r: &Room, peer: &str) -> Value {
     json!({"epoch":r.epoch,"build_id":r.build,"host_id":r.host,"self_id":peer,"role":if r.host==peer{"host"}else{"member"},"lease_ms":25000,"accepting_players":r.accepting_players,"max_players":r.max_players,"peers":r.peers.iter().map(|(id,p)|json!({"id":id,"player_id":p.identity.player,"name":p.identity.name,"guest":p.identity.guest})).collect::<Vec<_>>()})
@@ -253,6 +259,16 @@ impl Rooms {
         self.reap(&mut rooms, time);
         rooms.values().any(|r| r.app == app)
     }
+    /// Rooms that still have a member. Does not expire leases; a health sample
+    /// must not end a game.
+    pub fn active_rooms(&self) -> u64 {
+        self.rooms
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|room| !room.peers.is_empty())
+            .count() as u64
+    }
     pub fn join(&self, who: Identity, request: Join<'_>, time: u64) -> Result<Value> {
         ensure!(
             time >= self.resume_after,
@@ -330,18 +346,25 @@ impl Rooms {
             .map(|r| r.epoch.clone())
             .unwrap_or_else(|| secret()[..32].to_owned());
         let peer = hash(&format!("{epoch}/{}/{}", who.launch, request.connection))[..32].to_owned();
-        let room = rooms.entry(epoch.clone()).or_insert_with(|| Room {
-            app: request.app.into(),
-            automatic: !request.create,
-            epoch,
-            build: request.build.into(),
-            host: peer.clone(),
-            peers: BTreeMap::new(),
-            paths: Default::default(),
-            sequence: 0,
-            max_players: request.max_players.min(8),
-            accepting_players: request.joinable.or(request.create.then_some(true)),
-        });
+        let mut created = false;
+        let room = match rooms.entry(epoch.clone()) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                created = true;
+                slot.insert(Room {
+                    app: request.app.into(),
+                    automatic: !request.create,
+                    epoch,
+                    build: request.build.into(),
+                    host: peer.clone(),
+                    peers: BTreeMap::new(),
+                    paths: Default::default(),
+                    sequence: 0,
+                    max_players: request.max_players.min(8),
+                    accepting_players: request.joinable.or(request.create.then_some(true)),
+                })
+            }
+            std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
+        };
         ensure!(
             room.build == request.build,
             fault(
@@ -375,7 +398,11 @@ impl Rooms {
         if !existing {
             self.membership(room, &peer, "join", "user");
         }
+        self.opened_room.store(created, Ordering::Relaxed);
         Ok(view(room, &peer))
+    }
+    pub fn opened_room(&self) -> bool {
+        self.opened_room.load(Ordering::Relaxed)
     }
     pub fn poll(
         &self,

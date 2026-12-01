@@ -170,6 +170,7 @@ pub struct Platform {
     client_metrics: Arc<crate::turn::ClientPath>,
     turn_bridge: Arc<std::sync::atomic::AtomicBool>,
     admission: Arc<Mutex<Option<tokio::sync::watch::Sender<crate::turn::Admitted>>>>,
+    activity: Arc<crate::product_metrics::Metrics>,
 }
 impl Platform {
     pub fn cleanup_launches(&self) -> Result<()> {
@@ -288,6 +289,7 @@ impl Platform {
             client_metrics: Arc::new(crate::turn::ClientPath::new()),
             turn_bridge: Default::default(),
             admission: Default::default(),
+            activity: Arc::new(crate::product_metrics::Metrics::new()),
         };
         platform.reconcile_publications()?;
         platform.controller.deployment.observe_boot()?;
@@ -331,6 +333,68 @@ impl Platform {
             .unwrap_or_else(|| self.config().controller.state_dir.join("turn.sock"));
         crate::turn::serve_bridge(&path, roster, Arc::clone(&self.turn_view))?;
         Ok(())
+    }
+    /// Gauges are sampled here, on the collector's call to `/v1/operations`.
+    /// Counters are process-lifetime atomics updated at each feature boundary.
+    pub fn publish_activity(&self, presence_online: Option<u64>) {
+        let time = now();
+        let sessions_dedicated = {
+            let directory = self.dedicated.lock().unwrap();
+            directory
+                .0
+                .values()
+                .filter(|report| {
+                    report.seen.saturating_add(crate::dedicated::REPORT_SECONDS) > time
+                })
+                .map(|report| report.sessions.len() as u64)
+                .sum()
+        };
+        let mut games = [0u64; 5];
+        for instance in self.controller.snapshot().games.values() {
+            let index = match instance.phase {
+                crate::store::Phase::Sleeping => 0,
+                crate::store::Phase::Starting => 1,
+                crate::store::Phase::Ready => 2,
+                crate::store::Phase::Stopping => 3,
+                crate::store::Phase::Failed => 4,
+            };
+            games[index] += 1;
+        }
+        let (voice_configured, voice_rooms, voice_participants) = match &self.voice {
+            Some(voice) => {
+                let (rooms, participants) = voice.census();
+                (1, rooms, participants)
+            }
+            None => (0, 0, 0),
+        };
+        let websockets_peerjs = self.peerjs_sockets.lock().unwrap().len() as u64;
+        let websockets_dedicated = self
+            .connections
+            .lock()
+            .unwrap()
+            .0
+            .values()
+            .filter(|attempt| attempt.state == crate::connections::State::Connected)
+            .count() as u64;
+        let text = self.activity.render(&crate::product_metrics::Snapshot {
+            sessions_peer: self.peers.active_rooms(),
+            sessions_dedicated,
+            games,
+            voice_configured,
+            voice_rooms,
+            voice_participants,
+            websockets_peerjs,
+            websockets_dedicated,
+            presence_online,
+        });
+        crate::product_metrics::publish(
+            &self
+                .config()
+                .controller
+                .state_dir
+                .join(crate::product_metrics::FILE_NAME),
+            &text,
+        );
     }
     pub fn publish_admission(&self) {
         let Some(sender) = self.admission.lock().unwrap().clone() else {
@@ -936,6 +1000,9 @@ async fn session_auth(
         .and_then(|value| value.to_str().ok())
         .and_then(platform::member_link::cookie_value)
         .map(str::to_owned);
+    // A missing cookie is someone who is not signed in. Count only checks that
+    // presented a session cookie, so anonymous page loads are not login failures.
+    let presented = cookie.is_some();
     let verified: Result<_> = async {
         if let Some(token) = member_token {
             let account = p.db.member_session(&token)?;
@@ -1009,6 +1076,9 @@ async fn session_auth(
             let selection = error
                 .downcast_ref::<Fault>()
                 .is_some_and(|f| f.status == 409);
+            if presented {
+                p.activity.auth(selection);
+            }
             let mut response = Error(error).into_response();
             if selection {
                 response
@@ -1018,6 +1088,9 @@ async fn session_auth(
             response
         }
         Ok((account, profile, cookies)) => {
+            if presented {
+                p.activity.auth(true);
+            }
             request.headers_mut().insert(
                 profiles::ACCOUNT,
                 account.parse().expect("generated account ID"),
@@ -1753,6 +1826,11 @@ struct PeerJoin {
     adapter: Option<crate::manifest::PeerAdapter>,
 }
 async fn peer_join(State(p): State<Platform>, h: HeaderMap, Json(body): Json<PeerJoin>) -> Answer {
+    let failure = p
+        .activity
+        .begin(crate::product_metrics::AttemptKind::Session(
+            crate::product_metrics::SessionKind::Peer,
+        ));
     p.game(&h)?;
     p.origin(&h, host(&h))?;
     p.admit(&h).await;
@@ -1841,6 +1919,11 @@ async fn peer_join(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Pee
         "all"
     });
     p.publish_admission();
+    if p.peers.opened_room() {
+        p.activity
+            .session_started(crate::product_metrics::SessionKind::Peer, 1);
+    }
+    failure.disarm();
     Ok(reply(result))
 }
 #[derive(Deserialize, Default)]
@@ -2045,8 +2128,12 @@ async fn save_put(
     } else {
         p.db.catalog()?.player_id(&l.email)
     };
+    let write = p
+        .activity
+        .begin(crate::product_metrics::AttemptKind::CloudSlot);
     let version =
         p.db.save_write(&owner, l.runtime_id(), &slot, body.version, &body.data)?;
+    write.succeed();
     Ok(reply(json!({"version":version})))
 }
 #[derive(Deserialize)]
@@ -2524,6 +2611,9 @@ async fn cloud_commit(
 ) -> Answer {
     let (owner, launch, declaration) = p.cloud_group(&h, &group)?;
     p.origin(&h, host(&h))?;
+    let write = p
+        .activity
+        .begin(crate::product_metrics::AttemptKind::CloudCheckpoint);
     let Json(body) = body.map_err(|e| {
         crate::cloud::fault(
             e.status().as_u16(),
@@ -2546,6 +2636,7 @@ async fn cloud_commit(
             time: now(),
         },
     )?;
+    write.succeed();
     let mut response = reply(serde_json::to_value(&result).map_err(anyhow::Error::from)?);
     *response.status_mut() = StatusCode::from_u16(result.status()).unwrap();
     Ok(response)

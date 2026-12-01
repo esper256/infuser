@@ -54,9 +54,17 @@ impl Platform {
             .body(call.body)
             .send()
             .await;
-        if !result.is_ok_and(|response| response.status().is_success()) {
+        if result.is_ok_and(|response| response.status().is_success()) {
+            self.activity
+                .begin(crate::product_metrics::AttemptKind::HouseCall)
+                .succeed();
+        } else {
             // reqwest errors can contain the URL. Deliberately log no error/request.
             tracing::warn!("House call notification was not accepted");
+            drop(
+                self.activity
+                    .begin(crate::product_metrics::AttemptKind::HouseCall),
+            );
         }
         Ok(())
     }

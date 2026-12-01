@@ -1,0 +1,240 @@
+{
+  "uid": "infuser-activity",
+  "title": "Activity",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "tags": [
+    "infuser"
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Active sessions",
+      "description": "Peer-hosted rooms with a member, and dedicated sessions whose latest report is still fresh.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_sessions_active{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "{{kind}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 2,
+      "title": "Game servers",
+      "description": "Dedicated game containers by lifecycle phase. Failed means the server stopped and is waiting to retry.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_game_servers{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "{{phase}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 3,
+      "title": "Session starts",
+      "description": "New peer rooms and new dedicated session ids per second. Joining a room that already exists is not a start.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (kind) (rate(infuser_session_starts_total{job=\"host\",project=\"infuser\"}[5m]))",
+          "legendFormat": "{{kind}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+    },
+    {
+      "id": 4,
+      "title": "Session failures",
+      "description": "Peer joins and dedicated session reports that were refused, per second. A repeated unchanged report is not a failure.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (kind) (rate(infuser_session_failures_total{job=\"host\",project=\"infuser\"}[5m]))",
+          "legendFormat": "{{kind}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+    },
+    {
+      "id": 5,
+      "title": "Voice rooms",
+      "description": "Voice rooms with at least one participant connected to the voice server.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 16, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_voice_rooms{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "rooms"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 6,
+      "title": "Voice participants",
+      "description": "People whose voice lease is connected. Someone still joining is not counted yet.",
+      "type": "timeseries",
+      "gridPos": { "x": 8, "y": 16, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_voice_participants{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "participants"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 7,
+      "title": "Voice configured",
+      "description": "1 when this installation has a voice service configured. 0 means voice was not turned on.",
+      "type": "timeseries",
+      "gridPos": { "x": 16, "y": 16, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_voice_configured{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "configured"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "boolean" }, "overrides": [] }
+    },
+    {
+      "id": 8,
+      "title": "WebSocket connections",
+      "description": "Open PeerJS signaling sockets and dedicated game WebSockets. Voice media is counted with voice participants.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 24, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_websocket_connections{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "{{kind}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 9,
+      "title": "Members online",
+      "description": "Members seen on the website or in a game during the last 90 seconds. Guests are not included.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 24, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "infuser_presence_online{job=\"host\",project=\"infuser\"}",
+          "legendFormat": "online"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 10,
+      "title": "Sign-in checks",
+      "description": "Player API requests that presented a session cookie. Errors mean that cookie was rejected. Requests with no cookie are not counted.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 32, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (result) (rate(infuser_auth_checks_total{job=\"host\",project=\"infuser\"}[5m]))",
+          "legendFormat": "{{result}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+    },
+    {
+      "id": 11,
+      "title": "Chat messages",
+      "description": "Clubhouse chat messages accepted or refused per second. This is the website chat request, not a socket.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 32, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (result) (rate(infuser_chat_messages_total{job=\"host\",project=\"infuser\"}[5m]))",
+          "legendFormat": "{{result}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+    },
+    {
+      "id": 12,
+      "title": "Publishing",
+      "description": "Build file uploads and publish requests per second. A duplicate-title refusal is neither a success nor a failure.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 40, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (action, result) (rate(infuser_publish_results_total{job=\"host\",project=\"infuser\"}[5m]))",
+          "legendFormat": "{{action}} {{result}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+    },
+    {
+      "id": 13,
+      "title": "Cloud saves",
+      "description": "Save slot writes and checkpoint commits per second. A checkpoint conflict still counts as ok because the save service answered.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 40, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (kind, result) (rate(infuser_cloud_writes_total{job=\"host\",project=\"infuser\"}[5m]))",
+          "legendFormat": "{{kind}} {{result}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+    },
+    {
+      "id": 14,
+      "title": "House calls",
+      "description": "House-call notifications the sender accepted or refused per second. An empty queue does not add a sample.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 48, "w": 24, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (result) (rate(infuser_house_calls_total{job=\"host\",project=\"infuser\"}[5m]))",
+          "legendFormat": "{{result}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+    }
+  ]
+}

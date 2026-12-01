@@ -44,6 +44,12 @@ struct Log {
     dismissed: Vec<String>,
     #[serde(default)]
     outcomes: Vec<Outcome>,
+    /// Monotonic totals. The outcome list keeps only the newest 20, so these
+    /// counters are the record that survives that truncation.
+    #[serde(default)]
+    activations: u64,
+    #[serde(default)]
+    rollbacks: u64,
 }
 
 impl Default for Log {
@@ -52,6 +58,8 @@ impl Default for Log {
             version: 1,
             dismissed: Vec::new(),
             outcomes: Vec::new(),
+            activations: 0,
+            rollbacks: 0,
         }
     }
 }
@@ -72,6 +80,11 @@ pub fn record(state_dir: &Path, outcome: Outcome) -> Result<()> {
                 && item.reason == outcome.reason
         }) {
             return Ok(());
+        }
+        match outcome.result {
+            Kind::Activated => log.activations = log.activations.saturating_add(1),
+            Kind::RolledBack => log.rollbacks = log.rollbacks.saturating_add(1),
+            Kind::Kept => {}
         }
         log.outcomes.insert(0, outcome);
         log.outcomes.truncate(LIMIT);
@@ -95,6 +108,44 @@ pub fn dismiss(state_dir: &Path, release: &str) -> Result<()> {
         }
         Ok(())
     })
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Totals {
+    pub activations: u64,
+    pub rollbacks: u64,
+    pub activated_at: u64,
+    pub rolled_back_at: u64,
+    pub kept_at: u64,
+}
+
+/// Newest retained timestamp for each result, plus totals that are not truncated.
+pub fn totals(state_dir: &Path) -> Totals {
+    let log = match load(state_dir) {
+        Ok(log) => log,
+        Err(error) => {
+            if state_dir.join(FILE_NAME).exists() {
+                tracing::warn!(%error, "deploy outcome totals could not be read");
+            }
+            return Totals::default();
+        }
+    };
+    let mut totals = Totals {
+        activations: log.activations,
+        rollbacks: log.rollbacks,
+        ..Totals::default()
+    };
+    for item in &log.outcomes {
+        let slot = match item.result {
+            Kind::Activated => &mut totals.activated_at,
+            Kind::RolledBack => &mut totals.rolled_back_at,
+            Kind::Kept => &mut totals.kept_at,
+        };
+        if *slot == 0 {
+            *slot = item.at;
+        }
+    }
+    totals
 }
 
 pub fn view(state_dir: &Path) -> (Option<Notice>, Vec<Outcome>) {
@@ -163,4 +214,41 @@ fn share(state_dir: &Path, path: &Path) -> Result<()> {
     std::os::unix::fs::chown(path, Some(owner.uid()), Some(owner.gid()))?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o640))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outcome(release: &str, result: Kind) -> Outcome {
+        Outcome {
+            release: release.into(),
+            at: 50,
+            result,
+            reason: "done".into(),
+        }
+    }
+
+    #[test]
+    fn totals_grow_past_the_retained_list_and_ignore_a_duplicate() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = "a".repeat(40);
+        let second = "b".repeat(40);
+        record(dir.path(), outcome(&first, Kind::Activated)).unwrap();
+        record(dir.path(), outcome(&first, Kind::Activated)).unwrap();
+        record(
+            dir.path(),
+            Outcome {
+                at: 80,
+                ..outcome(&second, Kind::RolledBack)
+            },
+        )
+        .unwrap();
+        let totals = totals(dir.path());
+        assert_eq!(totals.activations, 1);
+        assert_eq!(totals.rollbacks, 1);
+        assert_eq!(totals.activated_at, 50);
+        assert_eq!(totals.rolled_back_at, 80);
+        assert_eq!(totals.kept_at, 0);
+    }
 }

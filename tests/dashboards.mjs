@@ -103,7 +103,7 @@ function exportedMetrics() {
 
 test('provisioned dashboards parse, stay unique, and name real metrics', () => {
   const files = walk(dashboardRoot);
-  assert.ok(files.length >= 7, 'expected the Infuser and Host dashboard files');
+  assert.ok(files.length >= 8, 'expected the Infuser and Host dashboard files');
   const {names, histograms} = exportedMetrics();
   assert.ok(names.has('infuser_check_success'));
   assert.ok(histograms.has('infuser_path_rtt_ms'));

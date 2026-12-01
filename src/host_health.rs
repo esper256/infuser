@@ -86,6 +86,21 @@ pub struct Report {
     pub backup_configured: bool,
     #[serde(default)]
     pub maintenance: bool,
+    /// Current updater phase name, or empty when no deployment report exists.
+    #[serde(default)]
+    pub update_phase: String,
+    #[serde(default)]
+    pub update_checked_at: u64,
+    #[serde(default)]
+    pub update_activations: u64,
+    #[serde(default)]
+    pub update_rollbacks: u64,
+    #[serde(default)]
+    pub deploy_activated_at: u64,
+    #[serde(default)]
+    pub deploy_rolled_back_at: u64,
+    #[serde(default)]
+    pub deploy_kept_at: u64,
 }
 impl Report {
     pub fn observe(&mut self, checks: Vec<Check>, time: u64) {
@@ -141,6 +156,49 @@ impl Report {
                 "infuser_service_restarts{{service=\"{}\"}} {count}\n",
                 label(service)
             ));
+        }
+        text.push_str("# TYPE infuser_update_phase gauge\n");
+        for phase in [
+            "checking",
+            "downloading",
+            "waiting",
+            "activating",
+            "current",
+            "failed",
+        ] {
+            text.push_str(&format!(
+                "infuser_update_phase{{phase=\"{phase}\"}} {}\n",
+                u8::from(self.update_phase == phase)
+            ));
+        }
+        text.push_str("# TYPE infuser_update_checked_timestamp_seconds gauge\n");
+        if self.update_checked_at > 0 {
+            text.push_str(&format!(
+                "infuser_update_checked_timestamp_seconds {}\n",
+                self.update_checked_at
+            ));
+        }
+        text.push_str("# TYPE infuser_update_activations_total counter\n");
+        text.push_str(&format!(
+            "infuser_update_activations_total {}\n",
+            self.update_activations
+        ));
+        text.push_str("# TYPE infuser_update_rollbacks_total counter\n");
+        text.push_str(&format!(
+            "infuser_update_rollbacks_total {}\n",
+            self.update_rollbacks
+        ));
+        text.push_str("# TYPE infuser_deploy_outcome_timestamp_seconds gauge\n");
+        for (result, at) in [
+            ("activated", self.deploy_activated_at),
+            ("rolled_back", self.deploy_rolled_back_at),
+            ("kept", self.deploy_kept_at),
+        ] {
+            if at > 0 {
+                text.push_str(&format!(
+                    "infuser_deploy_outcome_timestamp_seconds{{result=\"{result}\"}} {at}\n"
+                ));
+            }
         }
         text
     }
@@ -424,6 +482,7 @@ pub async fn collect(settings: &Settings) -> Result<Report> {
         report.storage_at = time;
     }
     report.observe(checks, time);
+    note_updates(&mut report, root);
     if settings.recover_unresponsive_daemon
         && !paused
         && docker_ok
@@ -444,7 +503,13 @@ pub async fn collect(settings: &Settings) -> Result<Report> {
         fs::create_dir_all(directory)?;
         let path = directory.join("infuser.prom");
         let mut text = report.prometheus();
-        for name in ["turn-client.prom", "turn-relay.prom"] {
+        let mut names = vec!["turn-client.prom", "turn-relay.prom"];
+        // activity.prom is written by the daemon during the operations request above.
+        // Omit a stale copy when that request failed.
+        if api.is_some() {
+            names.push(crate::product_metrics::FILE_NAME);
+        }
+        for name in names {
             if let Ok(extra) = fs::read_to_string(root.join(name))
                 && extra.len() <= 65_536
                 && !extra.contains('\0')
@@ -535,6 +600,36 @@ fn clip_reason(value: &str) -> String {
     }
     text.trim().to_owned()
 }
+fn note_updates(report: &mut Report, root: &Path) {
+    report.update_phase.clear();
+    report.update_checked_at = 0;
+    report.deploy_activated_at = 0;
+    report.deploy_rolled_back_at = 0;
+    report.deploy_kept_at = 0;
+    if let Some(record) = fs::read(root.join("deployment.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<crate::deployment::Record>(&bytes).ok())
+    {
+        report.update_checked_at = record.checked_at;
+        if let Some(inner) = record.report {
+            report.update_phase = match inner.phase {
+                crate::deployment::Phase::Checking => "checking",
+                crate::deployment::Phase::Downloading => "downloading",
+                crate::deployment::Phase::Waiting => "waiting",
+                crate::deployment::Phase::Activating => "activating",
+                crate::deployment::Phase::Current => "current",
+                crate::deployment::Phase::Failed => "failed",
+            }
+            .into();
+        }
+    }
+    let totals = crate::deploy_outcomes::totals(root);
+    report.update_activations = totals.activations;
+    report.update_rollbacks = totals.rollbacks;
+    report.deploy_activated_at = totals.activated_at;
+    report.deploy_rolled_back_at = totals.rolled_back_at;
+    report.deploy_kept_at = totals.kept_at;
+}
 fn write_report(path: &Path, report: &Report) -> Result<()> {
     crate::private_file::replace(path, &serde_json::to_vec(report)?)?;
     // Contains sanitized status only. State directory still restricts access.
@@ -563,6 +658,38 @@ mod tests {
             phase,
             maintenance_blocked: blocked,
         }
+    }
+
+    #[test]
+    fn update_gauges_name_the_phase_and_keep_activation_totals() {
+        let mut report = super::Report {
+            update_phase: "current".into(),
+            update_checked_at: 1_700_000_000,
+            update_activations: 4,
+            update_rollbacks: 1,
+            deploy_activated_at: 1_700_000_100,
+            deploy_rolled_back_at: 1_699_000_000,
+            ..super::Report::default()
+        };
+        let text = report.prometheus();
+        assert!(text.contains("infuser_update_phase{phase=\"current\"} 1\n"));
+        assert!(text.contains("infuser_update_phase{phase=\"failed\"} 0\n"));
+        assert!(text.contains("infuser_update_checked_timestamp_seconds 1700000000\n"));
+        assert!(text.contains("infuser_update_activations_total 4\n"));
+        assert!(text.contains("infuser_update_rollbacks_total 1\n"));
+        assert!(text.contains(
+            "infuser_deploy_outcome_timestamp_seconds{result=\"activated\"} 1700000100\n"
+        ));
+        assert!(text.contains(
+            "infuser_deploy_outcome_timestamp_seconds{result=\"rolled_back\"} 1699000000\n"
+        ));
+        assert!(!text.contains("result=\"kept\""));
+        report.update_checked_at = 0;
+        report.deploy_activated_at = 0;
+        report.deploy_rolled_back_at = 0;
+        let hidden = report.prometheus();
+        assert!(!hidden.contains("infuser_update_checked_timestamp_seconds 0"));
+        assert!(!hidden.contains("infuser_deploy_outcome_timestamp_seconds{"));
     }
 
     #[test]

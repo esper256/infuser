@@ -358,6 +358,9 @@ pub(super) async fn upload(
     );
     tokio::task::spawn_blocking(move || -> Answer {
         let _mutation = mutation;
+        let upload = p
+            .activity
+            .begin(crate::product_metrics::AttemptKind::Upload);
         if path == crate::card_art::PATH {
             crate::card_art::validate(&std::fs::read(staged.file.path())?)
                 .map_err(|e| fault(422, &format!("{e:#}")))?;
@@ -410,6 +413,7 @@ pub(super) async fn upload(
         std::fs::rename(staged.file.path(), &target)?;
         std::fs::File::open(target.parent().unwrap())?.sync_all()?;
         p.db.record_build_file(&key, path.clone(), size)?;
+        upload.succeed();
         Ok(reply(json!({"path":path,"bytes":size})))
     })
     .await
@@ -434,6 +438,9 @@ pub(super) async fn publish(
     p.publisher(&h, Some(&app), "publish")?;
     tokio::task::spawn_blocking(move || -> Answer {
     let _mutation = mutation;
+    let publish = p
+        .activity
+        .begin(crate::product_metrics::AttemptKind::Publish);
     p.validate_promotion(&app, &build)?;
     // Files cannot change while this request holds the per-app lock. Compress
     // before the publication lock so player launches are not stalled.
@@ -457,9 +464,11 @@ pub(super) async fn publish(
         }
     };
     if !duplicates.is_empty() && !allow_duplicate {
+        publish.disarm();
         return Ok(games::duplicate_conflict(&duplicates));
     }
     let state = p.promote(&app, &build, listed)?;
+    publish.succeed();
     let slug = p.db.catalog()?.game_urls[&app].slug.clone();
     let mut published = json!({"app_id":app,"build_id":build,"branch":"default","state":state,"slug":slug,"url":format!("https://{}/games/{slug}",p.domain())});
     if !duplicates.is_empty() {
