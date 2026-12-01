@@ -5,7 +5,8 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs,
-    os::unix::fs::PermissionsExt,
+    io::Read,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -503,21 +504,7 @@ pub async fn collect(settings: &Settings) -> Result<Report> {
         fs::create_dir_all(directory)?;
         let path = directory.join("infuser.prom");
         let mut text = report.prometheus();
-        let mut names = vec!["turn-client.prom", "turn-relay.prom"];
-        // activity.prom is written by the daemon during the operations request above.
-        // Omit a stale copy when that request failed.
-        if api.is_some() {
-            names.push(crate::product_metrics::FILE_NAME);
-        }
-        for name in names {
-            if let Ok(extra) = fs::read_to_string(root.join(name))
-                && extra.len() <= 65_536
-                && !extra.contains('\0')
-            {
-                text.push('\n');
-                text.push_str(&extra);
-            }
-        }
+        merge_state_metrics(&mut text, root, time);
         crate::private_file::replace(&path, text.as_bytes())?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o644))?;
     }
@@ -630,6 +617,54 @@ fn note_updates(report: &mut Report, root: &Path) {
     report.deploy_rolled_back_at = totals.rolled_back_at;
     report.deploy_kept_at = totals.kept_at;
 }
+/// Copies relay textfiles, then `activity.prom` only when its timestamp gauge
+/// is present and recent. A symlink is not opened. `infuser_activity_fresh` is
+/// 1 when the activity file was copied and 0 when it was left out.
+fn merge_state_metrics(text: &mut String, root: &Path, now: u64) {
+    for name in ["turn-client.prom", "turn-relay.prom"] {
+        if let Some(extra) = read_state_prom(&root.join(name)) {
+            append_prom(text, &extra);
+        }
+    }
+    let activity = read_state_prom(&root.join(crate::product_metrics::FILE_NAME))
+        .filter(|extra| activity_is_fresh(extra, now));
+    if let Some(extra) = &activity {
+        append_prom(text, extra);
+    }
+    let fresh = u8::from(activity.is_some());
+    text.push_str("# TYPE infuser_activity_fresh gauge\n");
+    text.push_str(&format!("infuser_activity_fresh {fresh}\n"));
+}
+
+fn append_prom(text: &mut String, extra: &str) {
+    text.push('\n');
+    text.push_str(extra);
+    if !extra.ends_with('\n') {
+        text.push('\n');
+    }
+}
+
+fn activity_is_fresh(text: &str, now: u64) -> bool {
+    crate::product_metrics::timestamp_seconds(text)
+        .is_some_and(|stamp| now.saturating_sub(stamp) <= crate::product_metrics::FRESH_FOR_SECONDS)
+}
+
+/// Reads a state-directory textfile without following a symlink.
+fn read_state_prom(path: &Path) -> Option<String> {
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .ok()?;
+    let mut extra = String::new();
+    file.read_to_string(&mut extra).ok()?;
+    if extra.len() > 65_536 || extra.contains('\0') {
+        None
+    } else {
+        Some(extra)
+    }
+}
+
 fn write_report(path: &Path, report: &Report) -> Result<()> {
     crate::private_file::replace(path, &serde_json::to_vec(report)?)?;
     // Contains sanitized status only. State directory still restricts access.
@@ -747,5 +782,87 @@ mod tests {
                 .detail
                 .contains("It has been waiting for more than 24 hours.")
         );
+    }
+
+    fn activity_body(stamp: u64) -> String {
+        format!(
+            "infuser_sessions_active{{kind=\"peer\"}} 2\ninfuser_activity_timestamp_seconds {stamp}\n"
+        )
+    }
+
+    #[test]
+    fn activity_prom_is_copied_only_when_its_timestamp_is_fresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let now = 1_700_000_000;
+        let limit = crate::product_metrics::FRESH_FOR_SECONDS;
+        fs::write(
+            root.join("turn-client.prom"),
+            "infuser_turn_allocations 1\n",
+        )
+        .unwrap();
+        fs::write(root.join("activity.prom"), activity_body(now - limit)).unwrap();
+        let mut fresh = String::new();
+        merge_state_metrics(&mut fresh, root, now);
+        assert!(fresh.contains("infuser_turn_allocations 1\n"));
+        assert!(fresh.contains("infuser_sessions_active{kind=\"peer\"} 2\n"));
+        assert!(fresh.contains("infuser_activity_timestamp_seconds"));
+        assert!(fresh.contains("infuser_activity_fresh 1\n"));
+
+        fs::write(root.join("activity.prom"), activity_body(now - limit - 1)).unwrap();
+        let mut stale = String::new();
+        merge_state_metrics(&mut stale, root, now);
+        assert!(stale.contains("infuser_turn_allocations 1\n"));
+        assert!(!stale.contains("infuser_sessions_active"));
+        assert!(!stale.contains("infuser_activity_timestamp_seconds"));
+        assert!(stale.contains("infuser_activity_fresh 0\n"));
+
+        fs::write(
+            root.join("activity.prom"),
+            "infuser_sessions_active{kind=\"peer\"} 9\n",
+        )
+        .unwrap();
+        let mut absent = String::new();
+        merge_state_metrics(&mut absent, root, now);
+        assert!(!absent.contains("infuser_sessions_active"));
+        assert!(absent.contains("infuser_activity_fresh 0\n"));
+
+        fs::write(
+            root.join("activity.prom"),
+            "infuser_activity_timestamp_seconds{kind=\"peer\"} 1700000000\ninfuser_sessions_active{kind=\"peer\"} 4\n",
+        )
+        .unwrap();
+        let mut labeled = String::new();
+        merge_state_metrics(&mut labeled, root, now);
+        assert!(!labeled.contains("infuser_sessions_active"));
+        assert!(labeled.contains("infuser_activity_fresh 0\n"));
+
+        fs::remove_file(root.join("activity.prom")).unwrap();
+        let mut missing = String::new();
+        merge_state_metrics(&mut missing, root, now);
+        assert!(missing.contains("infuser_turn_allocations 1\n"));
+        assert!(!missing.contains("infuser_sessions_active"));
+        assert!(missing.contains("infuser_activity_fresh 0\n"));
+    }
+
+    #[test]
+    fn state_prom_symlinks_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let secret = root.join("secret.prom");
+        fs::write(
+            &secret,
+            "infuser_sessions_active{kind=\"peer\"} 7\ninfuser_activity_timestamp_seconds 1\ninfuser_turn_allocations 4\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&secret, root.join("activity.prom")).unwrap();
+        std::os::unix::fs::symlink(&secret, root.join("turn-client.prom")).unwrap();
+        std::os::unix::fs::symlink(&secret, root.join("turn-relay.prom")).unwrap();
+        let mut text = String::new();
+        merge_state_metrics(&mut text, root, 1);
+        assert!(!text.contains("infuser_sessions_active"));
+        assert!(!text.contains("infuser_turn_allocations"));
+        assert!(text.contains("infuser_activity_fresh 0\n"));
+        assert!(secret.exists());
     }
 }
