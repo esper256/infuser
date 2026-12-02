@@ -181,6 +181,16 @@ place. If the daemon-owned lock is busy or unavailable, snapshot/restore still
 proceeds with automatic deletion held; an already-started physical retirement
 has removed its catalog row before this snapshot. A failed capture or
 missing/invalid/mismatched pin record leaves automatic deletion disabled.
+The next ordinary updater invocation attempts recovery using its existing
+update lock, independently of whether a new release is available. It checks
+the retained snapshot record against the current/previous release links,
+requires the matching running daemon to be healthy and accepting writes, and
+verifies the retained snapshot checksum before publishing new pins. Existing
+matching pins require only a metadata check, not repeated database hashing.
+The daemon never reads the root-only snapshot. Missing or uncertain lineage,
+probation, or contention holds automatic deletion; the helper records
+rate-limited held/recovered messages in the service journal. If lineage
+cannot be established, take a deliberate verified snapshot in report mode.
 New release activation binds the pins to that candidate and the trial probation
 holds deletion until promotion. A compatible restore regenerates the pin
 record for the restored release.
