@@ -197,10 +197,13 @@ Keep `disk_reserve_mb` sufficient for normal operational and backup growth.
 
 The file uploader reserves not-yet-written staging bytes across concurrent
 requests and checks the actual filesystem during staging. Compression is
-serialized and keeps headroom for outstanding uploads. These are admission
-checks and reservations for the controller's bounded publisher work, not a
-hard host-wide quota. Docker's own filesystem check, external backup processes,
-and running worlds can race or grow independently; separate filesystem quotas
+serialized and keeps headroom for outstanding uploads. Card-art writes account
+for outstanding staging too. Managed packaging preflights its separate
+bounded state-side workspace and Docker working space; if both paths share a
+device it budgets their combined peak plus publisher headroom. These are
+admission checks and reservations for the controller's bounded publisher work,
+not a hard host-wide quota. Docker, external backup processes, and running
+worlds can race or grow independently; separate filesystem quotas
 or dedicated capacity and bounded container storage are required for an
 absolute host-wide reserve. No world or save is automatically deleted to meet
 a storage threshold.
