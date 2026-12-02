@@ -164,3 +164,47 @@ after a deletion you want to keep. This does not keep the deleted game's files.
 
 References: [SQLite backup API](https://sqlite.org/backup.html),
 [automatic updates](deployment.md), [encrypted backups](backup-operations.md).
+
+
+## Automatic storage expiration
+
+The pre-update snapshot contains the database, not the published artifacts.
+Automatic storage expiration therefore requires the updated, separately adopted
+updater helper to produce a small storage pin record in the private controller
+state directory. It contains only the exact build keys in the sealed rollback
+catalog, its release, database checksum and capture time; the root-owned
+rollback directory and its permissions are unchanged. The helper and cleanup
+share an exclusive lock; the helper invalidates old pins before capturing and
+publishes new pins only after a verified snapshot is in place. A failed capture
+or missing/invalid/mismatched pin record leaves automatic deletion disabled.
+New release activation binds the pins to that candidate and the trial probation
+holds deletion until promotion. A compatible restore regenerates the pin
+record for the restored release.
+
+On an existing or fresh host, leave automatic expiration off until adopting the
+matching updater helper (see [helper adoption](deployment.md#separately-installed-helpers))
+and taking a new verified snapshot with it. Use report-only mode first; verify
+a full matching restorable backup of database, artifacts and worlds before
+arming deletion. A named release binding is required; a bootstrap install's
+snapshot is bound only if the adopted helper matches the running build. Do not
+use an older manual snapshot helper on an enabled installation; disable
+expiration first if changing helpers. An old helper performing a normal release
+switch leaves a mismatched binding and blocks deletion, but an old helper
+taking a manual snapshot of the same running release cannot advertise that
+replacement. Restore tests must also verify the marker before enabling cleanup.
+
+All artifact bytes for catalog rows in the retained rollback snapshot are
+conservatively pinned until a newer verified snapshot replaces it. Expired,
+unused catalog rows are retired on schedule and recorded in the durable
+cleanup queue; pinned web/native files and managed server source/images remain
+until the newer snapshot no longer contains their rows. Restoring the older
+snapshot therefore restores the catalog rows while their bytes still exist.
+This protects database-only rollback without perpetually re-pinning old
+catalog rows. It is explicit rollback protection, not storage-pressure retention.
+If a direct binary-only downgrade bypasses the matching SQLite restore, the
+older packaging worker does not understand the new queue; use the documented
+updater rollback rather than running mixed versions or replacing only the
+binary while automatic retirements are pending. Existing direct, intentional
+publisher removals and admin game deletion remain distinct operator actions;
+they can invalidate an older snapshot, as described above. Take a new snapshot
+after them or use a full matching backup.
