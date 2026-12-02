@@ -111,11 +111,15 @@ pub(crate) fn storage_lock(state_dir: &Path, wait: bool) -> Result<Option<File>>
         meta.is_file() && meta.nlink() == 1,
         "storage rollback lock must be a regular single-link file"
     );
-    if wait {
-        file.lock()?;
-    } else {
+    let deadline = std::time::Instant::now() + Duration::from_millis(250);
+    loop {
         match file.try_lock() {
-            Ok(()) => {}
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock)
+                if wait && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
             Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
             Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
         }
@@ -194,13 +198,52 @@ fn write_storage_pins(state_dir: &Path, pins: &StoragePins) -> Result<()> {
     Ok(())
 }
 
+// Snapshotting does not depend on a daemon-owned lock. If cleanup is busy,
+// remove its authorization before starting a snapshot and leave pins absent.
+// A physical cleanup already underway has committed its catalog retirement;
+// an in-flight retirement must read the pins again before deleting bytes.
+fn snapshot_storage_guard(state_dir: &Path) -> Result<Option<File>> {
+    let active = crate::platform::storage_lifecycle::mode(state_dir)
+        .is_ok_and(|mode| mode != "off");
+    let lock = if active {
+        match storage_lock(state_dir, true) {
+            Ok(lock) => lock,
+            Err(error) => {
+                tracing::warn!(%error, "storage cleanup lock unavailable; snapshot will proceed with cleanup held");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    invalidate_storage_pins(state_dir)?;
+    if active && lock.is_none() {
+        tracing::warn!("storage cleanup is held until a coordinated snapshot refreshes the pins");
+    }
+    Ok(lock)
+}
+
 /// Updater binding happens only after capture and before incoming daemon startup.
 pub(crate) fn bind_storage_pins(state_dir: &Path, daemon_release: &str) -> Result<()> {
     ensure!(
         valid_daemon_release(daemon_release),
         "invalid storage rollback daemon release"
     );
-    let _lock = storage_lock(state_dir, true)?.context("storage rollback lock unavailable")?;
+    if !crate::platform::storage_lifecycle::mode(state_dir).is_ok_and(|mode| mode != "off") {
+        invalidate_storage_pins(state_dir)?;
+        return Ok(());
+    }
+    let lock = match storage_lock(state_dir, true) {
+        Ok(lock) => lock,
+        Err(error) => {
+            invalidate_storage_pins(state_dir)?;
+            return Err(error);
+        }
+    };
+    let Some(_lock) = lock else {
+        invalidate_storage_pins(state_dir)?;
+        return Ok(());
+    };
     let Some(mut pins) = read_storage_pins(state_dir)? else {
         return Ok(());
     };
@@ -355,8 +398,7 @@ fn capture_inner(state_dir: &Path, rollback_root: &Path, release: &str) -> Resul
         !root.starts_with(&state) && !state.starts_with(&root),
         "rollback directory must stay outside platform state"
     );
-    let _storage_lock = storage_lock(&state, true)?.context("storage rollback lock unavailable")?;
-    invalidate_storage_pins(&state)?;
+    let storage_guard = snapshot_storage_guard(&state)?;
     // Crash leftovers are removed before the free-space check so a retry can see them gone.
     reap_incomplete(&root)?;
     discard_restore_temps(&state)?;
@@ -456,7 +498,9 @@ fn capture_inner(state_dir: &Path, rollback_root: &Path, release: &str) -> Resul
         .iter()
         .chain(&snapshot.files)
         .fold(0u64, |total, file| total.saturating_add(file.bytes));
-    refresh_storage_pins(&state, &final_dir, &snapshot);
+    if storage_guard.is_some() {
+        refresh_storage_pins(&state, &final_dir, &snapshot);
+    }
     tracing::info!(release, bytes, "pre-update database snapshot verified");
     Ok(snapshot)
 }
@@ -505,8 +549,7 @@ pub fn restore(snapshot_dir: &Path, state_dir: &Path) -> Result<()> {
         return Ok(());
     }
     let lock = hold_controller(&state)?;
-    let _storage_lock = storage_lock(&state, true)?.context("storage rollback lock unavailable")?;
-    invalidate_storage_pins(&state)?;
+    let storage_guard = snapshot_storage_guard(&state)?;
     let mut staged = Vec::new();
     let result = (|| -> Result<()> {
         let mut payload = 0u64;
@@ -597,7 +640,9 @@ pub fn restore(snapshot_dir: &Path, state_dir: &Path) -> Result<()> {
         }
     }
     result?;
-    refresh_storage_pins(&state, snapshot_dir, &snapshot);
+    if storage_guard.is_some() {
+        refresh_storage_pins(&state, snapshot_dir, &snapshot);
+    }
     drop(lock);
     tracing::info!(release = %snapshot.release, "restored pre-update database snapshot");
     Ok(())
@@ -1053,6 +1098,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let state = dir.path().join("state");
         fs::create_dir(&state)?;
+        fs::write(state.join("storage-cleanup.mode"), "report\n")?;
         let db = state.join("platform.sqlite");
         let release = "a".repeat(40);
         let incoming = "b".repeat(40);
@@ -1104,6 +1150,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let state = dir.path().join("state");
         fs::create_dir(&state)?;
+        fs::write(state.join("storage-cleanup.mode"), "report\n")?;
         let db = state.join("platform.sqlite");
         let root = dir.path().join("rollback");
         let release = "a".repeat(40);
@@ -1128,6 +1175,37 @@ mod tests {
         fs::write(&db, b"not a database")?;
         assert!(capture(&state, &root, &release).is_err());
         assert!(!state.join(STORAGE_PINS).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn storage_lock_contention_does_not_hold_snapshot_or_restore() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = dir.path().join("state");
+        fs::create_dir(&state)?;
+        let root = dir.path().join("rollback");
+        let release = "a".repeat(40);
+        let db = Connection::open(state.join("platform.sqlite"))?;
+        db.execute_batch(
+            "CREATE TABLE platform_catalog(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
+             INSERT INTO platform_catalog VALUES(1,'{\"builds\":{}}');",
+        )?;
+        capture(&state, &root, &release)?;
+        assert!(!state.join(STORAGE_LOCK).exists());
+        fs::write(state.join("storage-cleanup.mode"), "delete\n")?;
+        capture(&state, &root, &release)?;
+        assert!(storage_pins(&state, &release).is_ok());
+        let held = storage_lock(&state, false)?.context("storage lock missing")?;
+        let start = std::time::Instant::now();
+        capture(&state, &root, &release)?;
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(storage_pins(&state, &release).is_err());
+        drop(db);
+        let start = std::time::Instant::now();
+        restore(&root.join(&release), &state)?;
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(storage_pins(&state, &release).is_err());
+        drop(held);
         Ok(())
     }
 
