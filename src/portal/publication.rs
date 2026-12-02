@@ -43,11 +43,10 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
         return next.run(request).await;
     }
     let (mut parts, body) = request.into_parts();
-    let app = Path::<BTreeMap<String, String>>::from_request_parts(&mut parts, &p)
-        .await
-        .ok()
-        .and_then(|Path(mut values)| values.remove("app"));
-    let Some(app) = app else {
+    let Ok(Path(mut values)) = Path::<BTreeMap<String, String>>::from_request_parts(&mut parts, &p).await else {
+        return next.run(Request::from_parts(parts, body)).await;
+    };
+    let Some(app) = values.remove("app") else {
         return next.run(Request::from_parts(parts, body)).await;
     };
     let route = parts
@@ -79,6 +78,22 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
             .insert("retry-after", "1".parse().unwrap());
         return response;
     };
+    if parts.method.as_str() == "PUT"
+        && (route.ends_with("/builds/{build}") || route.ends_with("/files/{*path}"))
+        && let Some(build) = values.get("build").filter(|build| slug(build))
+        && slug(&app)
+    {
+        let platform = p.clone();
+        let key = build_key(&app, build);
+        let source_app = app.clone();
+        // Reclaim only expired, unprotected objects before staging a large body.
+        // The incoming build is excluded even if a publisher is resuming it.
+        match tokio::task::spawn_blocking(move || platform.reclaim_under_pressure(&source_app, &key)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(%error, "pre-upload storage cleanup paused"),
+            Err(error) => tracing::warn!(%error, "pre-upload storage worker failed"),
+        }
+    }
     let lock = p.app_lock(&app);
     let guard =
         match tokio::time::timeout(std::time::Duration::from_secs(5), lock.lock_owned()).await {
@@ -120,18 +135,102 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
         next.run(Request::from_parts(parts, body)).await
     }
 }
+// Account only bytes not yet materialized in the staging filesystem. The
+// reservation is released on cancellation, upload failure, or successful sync.
+struct UploadReservation {
+    total: Arc<Mutex<u64>>,
+    remaining: u64,
+}
+impl UploadReservation {
+    fn acquire(p: &Platform, root: &std::path::Path, limit: u64) -> Result<Self> {
+        let total = p.staging_reservations.clone();
+        {
+            let mut reserved = total.lock().unwrap();
+            let disk = rustix::fs::statvfs(root)?;
+            anyhow::ensure!(
+                disk.f_bavail.saturating_mul(disk.f_frsize)
+                    >= p.reserve_bytes().saturating_add(*reserved).saturating_add(limit),
+                fault(507, "host disk reserve cannot accommodate this upload and outstanding uploads")
+            );
+            *reserved = (*reserved).saturating_add(limit);
+        }
+        Ok(Self { total, remaining: limit })
+    }
+    fn check(&self, p: &Platform, root: &std::path::Path) -> Result<()> {
+        let reserved = self.total.lock().unwrap();
+        let disk = rustix::fs::statvfs(root)?;
+        anyhow::ensure!(
+            disk.f_bavail.saturating_mul(disk.f_frsize) >= p.reserve_bytes().saturating_add(*reserved),
+            fault(507, "host disk reserve changed during the upload; retry after space is available")
+        );
+        Ok(())
+    }
+    fn written(&mut self, bytes: u64) {
+        let written = bytes.min(self.remaining);
+        self.remaining -= written;
+        let mut reserved = self.total.lock().unwrap();
+        *reserved -= written;
+    }
+}
+impl Drop for UploadReservation {
+    fn drop(&mut self) {
+        let mut total = self.total.lock().unwrap();
+        *total -= self.remaining;
+    }
+}
+impl Platform {
+    fn reserve_bytes(&self) -> u64 {
+        self.config().controller.disk_reserve_mb.saturating_mul(limits::MIB)
+    }
+    pub(super) fn ensure_publish_disk(&self) -> Result<()> {
+        let reserved = self.staging_reservations.lock().unwrap();
+        let disk = rustix::fs::statvfs(&self.config().controller.state_dir)?;
+        anyhow::ensure!(
+            disk.f_bavail.saturating_mul(disk.f_frsize) >= self.reserve_bytes().saturating_add(*reserved),
+            fault(507, "host disk reserve is needed for outstanding uploads; retry after space is available")
+        );
+        Ok(())
+    }
+    fn reclaim_under_pressure(&self, app: &str, excluded: &str) -> Result<()> {
+        let data = self.db.catalog()?;
+        let used = server_builds::content_bytes(&data);
+        let budget = self.config().controller.content_budget_mb.saturating_mul(limits::MIB);
+        let disk = rustix::fs::statvfs(&self.config().controller.state_dir)?;
+        let free = disk.f_bavail.saturating_mul(disk.f_frsize);
+        let count = data.builds.keys().filter(|k| k.starts_with(&format!("{app}/"))).count();
+        if used.saturating_add(limits::FILE_BYTES) < budget.saturating_mul(9) / 10
+            && free >= self.reserve_bytes().saturating_add(limits::ADMISSION_SLOTS as u64 * limits::FILE_BYTES)
+            && count < 12
+        {
+            return Ok(());
+        }
+        let time = now();
+        let last = self.storage_pressure_at.load(std::sync::atomic::Ordering::Relaxed);
+        if time.saturating_sub(last) < 10
+            || self.storage_pressure_at.compare_exchange(last, time,
+                std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed).is_err()
+        {
+            return Ok(());
+        }
+        // All age-eligible objects are reclaimed; falling below a pressure
+        // threshold never extends their retention.
+        self.cleanup_storage_excluding(time, Some(excluded))?;
+        Ok(())
+    }
+}
+fn upload_io_error(error: std::io::Error) -> anyhow::Error {
+    if error.raw_os_error() == Some(rustix::io::Errno::NOSPC.raw_os_error()) {
+        fault(507, "staging filesystem ran out of space; retry after space is available")
+    } else {
+        error.into()
+    }
+}
+
 async fn stage(p: &Platform, body: Body, limit: u64) -> Result<Staged> {
     let root = p.config().controller.state_dir.join("upload-staging");
     tokio::fs::create_dir_all(&root).await?;
-    let disk = rustix::fs::statvfs(&root)?;
-    // Allow one maximum-size staged file per admission slot above the disk reserve.
-    anyhow::ensure!(
-        disk.f_bavail.saturating_mul(disk.f_frsize)
-            >= p.config().controller.disk_reserve_mb * 1024 * 1024
-                + limits::ADMISSION_SLOTS as u64 * limits::FILE_BYTES,
-        fault(507, "host disk reserve would be exhausted")
-    );
-    let file = Arc::new(tempfile::NamedTempFile::new_in(root)?);
+    let mut reservation = UploadReservation::acquire(p, &root, limit)?;
+    let file = Arc::new(tempfile::NamedTempFile::new_in(&root)?);
     let mut output = tokio::fs::File::from_std(file.reopen()?);
     let mut input = body.into_data_stream();
     let mut bytes = 0u64;
@@ -145,11 +244,13 @@ async fn stage(p: &Platform, body: Body, limit: u64) -> Result<Staged> {
         let chunk = chunk.map_err(|_| fault(400, "Upload was interrupted; retry the file."))?;
         bytes = bytes.saturating_add(chunk.len() as u64);
         anyhow::ensure!(bytes <= limit, fault(413, "file exceeds the upload limit"));
+        reservation.check(p, &root)?;
         digest.update(&chunk);
-        output.write_all(&chunk).await?;
+        output.write_all(&chunk).await.map_err(upload_io_error)?;
+        reservation.written(chunk.len() as u64);
     }
-    output.flush().await?;
-    output.sync_all().await?;
+    output.flush().await.map_err(upload_io_error)?;
+    output.sync_all().await.map_err(upload_io_error)?;
     Ok(Staged {
         file,
         bytes,
@@ -296,6 +397,15 @@ pub(super) async fn create_build(
                 "remove an unused build before uploading another (12 per app)"
             )
         );
+        if let Some(server) = &body.server {
+            ensure!(
+                !d.server_builds.iter().any(|(owner, job)| {
+                    !d.builds.contains_key(owner)
+                        && job.artifact.as_ref().is_some_and(|image| image.image == server.image)
+                }),
+                fault(409, "this managed server image is being retired")
+            );
+        }
         d.builds.insert(
             key.clone(),
             Build {
@@ -408,12 +518,7 @@ pub(super) async fn upload(
                 <= p.config().controller.content_budget_mb * 1024 * 1024,
             fault(507, "installation content budget is full; remove an unused build or wait for eligible storage cleanup")
         );
-        let disk = rustix::fs::statvfs(&p.config().controller.state_dir)?;
-        ensure!(
-            disk.f_bavail * disk.f_frsize
-                >= p.config().controller.disk_reserve_mb * 1024 * 1024 + size,
-            fault(507, "host disk reserve would be exhausted")
-        );
+        p.ensure_publish_disk()?;
         std::fs::rename(staged.file.path(), &target)?;
         std::fs::File::open(target.parent().unwrap())?.sync_all()?;
         p.db.record_build_file(&key, path.clone(), size)?;
@@ -539,11 +644,9 @@ impl Platform {
             .ok_or_else(|| fault(404, "unknown build"))?
             .files
             .clone();
-        let reserve = self
-            .config()
-            .controller
-            .disk_reserve_mb
-            .saturating_mul(1024 * 1024);
+        let _compression = self.compression_io.lock().unwrap();
+        let reserve = self.reserve_bytes()
+            .saturating_add(limits::ADMISSION_SLOTS as u64 * limits::FILE_BYTES);
         crate::precompress::ensure(
             &self.root().join(&key),
             &files,
@@ -568,11 +671,8 @@ impl Platform {
             .filter(|(_, build)| build.ready)
             .map(|(key, _)| key.clone())
             .collect();
-        let reserve = self
-            .config()
-            .controller
-            .disk_reserve_mb
-            .saturating_mul(1024 * 1024);
+        let reserve = self.reserve_bytes()
+            .saturating_add(limits::ADMISSION_SLOTS as u64 * limits::FILE_BYTES);
         for key in ready {
             let Some((app, _)) = key.split_once('/') else {
                 continue;
@@ -589,6 +689,7 @@ impl Platform {
             if !dir.is_dir() {
                 continue;
             }
+            let _compression = self.compression_io.lock().unwrap();
             if let Err(error) = crate::precompress::ensure_during(
                 &dir,
                 &files,
@@ -915,6 +1016,7 @@ impl Platform {
                     other != &key && b.server.as_ref().is_some_and(|s| &s.image == image)
                 }) || state.games.values().any(|i| i.reserved() && &i.spec.image == image)
                     || state.published_games.values().any(|s| &s.image == image)
+                    || self.config().games.values().any(|s| &s.image == image)
             });
             let protected = d.apps.get(app).is_some_and(|a| a.build == build)
                 || d.deployments.values().any(|dep| dep.app == app && dep.active.build == build)
@@ -976,6 +1078,10 @@ impl Platform {
     /// ignores the marker instead of rejecting an unknown configuration key.
     /// Report mode is non-destructive and gives operators a distinct dry-run.
     pub fn cleanup_storage_at(&self, time: u64) -> Result<usize> {
+        self.cleanup_storage_excluding(time, None)
+    }
+
+    fn cleanup_storage_excluding(&self, time: u64, excluded: Option<&str>) -> Result<usize> {
         let mode = match std::fs::read_to_string(self.config().controller.state_dir.join("storage-cleanup.mode")) {
             Ok(raw) => raw.trim().to_owned(),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => "off".to_owned(),
@@ -1013,6 +1119,9 @@ impl Platform {
         }
         let mut removed = 0;
         for key in candidates {
+            if excluded == Some(key.as_str()) {
+                continue;
+            }
             let Some((app, build)) = key.split_once('/') else { continue; };
             if !slug(app) || !slug(build) { continue; }
             let Ok(_app) = self.app_lock(app).try_lock_owned() else { continue; };
