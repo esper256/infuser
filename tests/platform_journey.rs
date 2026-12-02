@@ -1241,3 +1241,135 @@ async fn web_upload_accepts_exact_limits_and_rejects_one_over() -> Result<()> {
     assert_eq!(p.db.catalog()?.builds["boundary/one"].files.len(), 8192);
     Ok(())
 }
+
+
+#[tokio::test]
+async fn storage_cleanup_preserves_current_previous_and_saves() -> Result<()> {
+    use axum::body::Body;
+    use axum::http::Request;
+    use sha2::{Digest, Sha256};
+    use std::io::{Cursor, Write};
+    use tower::ServiceExt;
+
+    const DAY: u64 = 86400;
+    let temp = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\ncontent_budget_mb=1024",
+        temp.path().display().to_string()
+    ))?;
+    let p = portal::Platform::open(Arc::new(Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?))?;
+    let (_, token) = p.db.edit(|d| platform::credential(d, "lifecycle", "publish", "test"))?;
+    let router = portal::router(p.clone());
+    let request = |method, path: &str, body| {
+        router.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(body)
+                .unwrap(),
+        )
+    };
+
+    let manifest = json!({"manifest":{"schema_version":1,"app_id":"lifecycle","title":"Lifecycle","play_modes":["solo"],"solo_runtime":"client_only"}});
+    let script = "<script type=module src='/_infuser/sdk.js'></script>";
+    let hash = |bytes: &[u8]| {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("game.exe", zip::write::SimpleFileOptions::default())?;
+    zip.write_all(b"MZfixture")?;
+    let archive = zip.finish()?.into_inner();
+    let native = json!({"version":1,"engine":"godot","native_only":false,"platforms":{"windows-x86_64":{"archive":"infuser-native/windows-x86_64.zip","sha256":hash(&archive),"bytes":archive.len(),"entrypoint":"game.exe","files":{"game.exe":{"sha256":hash(b"MZfixture"),"bytes":9}}}}});
+
+    // All build records and their web/native files go through the publisher API.
+    for build in ["one", "two", "three", "draft"] {
+        let base = format!("/api/publisher/apps/lifecycle/builds/{build}");
+        assert_eq!(
+            request("PUT", &base, Body::from(manifest.to_string()))
+                .await?
+                .status(),
+            200
+        );
+        for (path, body) in [
+            ("index.html", script.as_bytes().to_vec()),
+            ("infuser-native/v1.json", serde_json::to_vec(&native)?),
+            ("infuser-native/windows-x86_64.zip", archive.clone()),
+        ] {
+            assert_eq!(
+                request("PUT", &format!("{base}/files/{path}"), Body::from(body))
+                    .await?
+                    .status(),
+                200
+            );
+        }
+        if build != "draft" {
+            assert_eq!(
+                request("POST", &format!("{base}/publish"), Body::empty())
+                    .await?
+                    .status(),
+                200
+            );
+        }
+    }
+    let content = temp.path().join("content/lifecycle");
+    let mode = temp.path().join("storage-cleanup.mode");
+    let saved = json!({"stars":7});
+    assert_eq!(
+        p.db.save_write("owner", "lifecycle", "progress", 0, &saved)?,
+        1
+    );
+    let first = infuser::controller::now() + 1;
+
+    // No opt-in: even very old artifacts must be left alone.
+    p.cleanup_storage_at(first + 8 * DAY)?;
+    assert!(content.join("one/index.html").is_file());
+    assert!(content.join("draft/index.html").is_file());
+
+    std::fs::write(&mode, "delete\n")?;
+    p.cleanup_storage_at(first)?;
+    assert!(content.join("one/index.html").is_file());
+    assert!(content.join("draft/index.html").is_file());
+
+    // Once the superseded build is eligible, report mode must not remove it.
+    std::fs::write(&mode, "report\n")?;
+    p.cleanup_storage_at(first + DAY + 1)?;
+    assert!(content.join("one/index.html").is_file());
+    assert!(p.db.catalog()?.builds.contains_key("lifecycle/one"));
+
+    std::fs::write(&mode, "delete\n")?;
+    p.cleanup_storage_at(first + DAY + 1)?;
+    assert!(!content.join("one").exists());
+    assert!(!p.db.catalog()?.builds.contains_key("lifecycle/one"));
+    assert!(content.join("draft/index.html").is_file());
+
+    // The draft gets a full week after its most recent actual upload.
+    p.cleanup_storage_at(first + 7 * DAY + 1)?;
+    assert!(!content.join("draft").exists());
+    let data = p.db.catalog()?;
+    assert!(!data.builds.contains_key("lifecycle/draft"));
+    assert_eq!(data.apps["lifecycle"].build, "three");
+    for build in ["two", "three"] {
+        assert!(data.builds.contains_key(&format!("lifecycle/{build}")));
+        assert!(content.join(build).join("index.html").is_file());
+        assert_eq!(
+            std::fs::read(content.join(build).join("infuser-native/windows-x86_64.zip"))?,
+            archive
+        );
+    }
+    assert_eq!(
+        p.db.save_read("owner", "lifecycle", "progress")?,
+        (1, saved)
+    );
+    Ok(())
+}
