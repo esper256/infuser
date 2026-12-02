@@ -190,6 +190,13 @@ budget can hold at most four 512 MiB builds before any other recorded content;
 frequent large publications may need a measured higher budget, not indefinite
 retention. The 12-build-per-app limit remains independent.
 
+Report-only mode is an acceptance stage: it exercises the same upload
+reservations, pressure checks and packaging/precompression admission floors
+as delete mode, but does not automatically retire catalog rows or remove
+automatic tombstones. Off mode retains the original admission floors. Verify
+normal large publications and packaging during report mode before enabling
+automatic deletion.
+
 Use free space and allocated bytes on the actual host: check the controller
 state filesystem, Docker root (from `docker info`), and backup staging filesystem
 separately if they are different mounts. Include compressed siblings, two
@@ -200,7 +207,7 @@ allocation. Set the publishing and managed image budgets only after measuring
 these quantities and reserving room for the intended publishing rate.
 Keep `disk_reserve_mb` sufficient for normal operational and backup growth.
 
-With cleanup in delete mode, the file uploader reserves not-yet-written staging bytes across concurrent
+In report or delete mode, the file uploader reserves not-yet-written staging bytes across concurrent
 requests and checks the actual filesystem during staging. Compression is
 serialized and keeps headroom for outstanding uploads. Card-art writes account
 for outstanding staging too. Managed packaging preflights its separate
@@ -211,10 +218,12 @@ not a hard host-wide quota. Docker, external backup processes, and running
 worlds can race or grow independently; separate filesystem quotas
 or dedicated capacity and bounded container storage are required for an
 absolute host-wide reserve. No world or save is automatically deleted to meet
-a storage threshold. Off and report-only modes use the original admission
-floors and do not run pressure cleanup. Off-mode ordinary manual removal does
-not take the storage snapshot lock; any already-pending automatic physical
-retirement remains paused.
+a storage threshold. Off mode uses the original admission floors and does not run pressure
+cleanup. Report mode runs the same admission/pressure checks as delete, but
+only reports candidates. Active modes coordinate ordinary explicit removal
+with snapshot capture. Off-mode ordinary manual removal does not take the
+storage snapshot lock; already-pending automatic physical retirement remains
+paused in both off and report modes.
 
 ## Diagnosing game failures
 
