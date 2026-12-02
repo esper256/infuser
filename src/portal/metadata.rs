@@ -267,12 +267,7 @@ pub(super) async fn put_art(
         total - prior + size <= p.config().controller.content_budget_mb * 1024 * 1024,
         fault(507, "installation content budget is full")
     );
-    let disk = rustix::fs::statvfs(&p.config().controller.state_dir)?;
-    ensure!(
-        disk.f_bavail * disk.f_frsize
-            >= p.config().controller.disk_reserve_mb * 1024 * 1024 + size * 2,
-        fault(507, "host disk reserve would be exhausted")
-    );
+    p.ensure_publish_disk_for(size.saturating_mul(2))?;
     let complete_prompt = h
         .get("x-infuser-art-prompt-revision")
         .map(|v| {

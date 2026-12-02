@@ -64,11 +64,12 @@ impl Platform {
                 .get(&key)
                 .is_some_and(|j| j.state == Phase::Ready);
             self.packager.cleanup(&state.owner, &key, !preserve).await?;
-            self.db.edit(|d| {
+            self.db.edit_transaction(|d, tx| {
                 if let Some(job) = d.server_builds.get_mut(&key) && matches!(job.state,Phase::Packaging|Phase::Checking) {
                         job.state = Phase::Failed;
                         job.error = Some("packaging_interrupted".into());
                         job.log("The controller restarted during packaging. Retry this sealed build or upload a new build.");
+                        platform::storage_lifecycle::touch(tx, &key, now())?;
                 }
                 Ok(())
             })?;
@@ -96,10 +97,37 @@ impl Platform {
         if self.controller.snapshot().build_reservation.is_some() {
             self.recover_packaging().await?;
         }
-        let owner = self.controller.snapshot().owner;
+        let state = self.controller.snapshot();
+        let owner = state.owner.clone();
         let data = self.db.read()?;
         for (key, job) in &data.server_builds {
             if !data.builds.contains_key(key) && !job.active() {
+                let deferred: bool = self.db.connection.lock().unwrap().query_row(
+                    "SELECT EXISTS(SELECT 1 FROM storage_pending_delete WHERE build_key=?1)",
+                    [key],
+                    |r| r.get(0),
+                )?;
+                if deferred {
+                    // The physical retirement queue also protects the paired
+                    // source and image while a retained snapshot needs them.
+                    continue;
+                }
+                // Only remove a managed image whose owning build and every
+                // retained reference are gone. New publishers cannot adopt an
+                // image while its durable orphan job is being retired.
+                if let Some(artifact) = &job.artifact
+                    && (data
+                        .builds
+                        .values()
+                        .any(|b| b.server.as_ref().is_some_and(|s| s.image == artifact.image))
+                        || state.games.values().any(|i| i.spec.image == artifact.image)
+                        || state
+                            .published_games
+                            .values()
+                            .any(|s| s.image == artifact.image))
+                {
+                    continue;
+                }
                 self.packager.cleanup(&owner, key, true).await?;
                 let source = self.server_source(key);
                 if source.exists() {
@@ -130,7 +158,7 @@ impl Platform {
         )? {
             return Ok(());
         }
-        self.db.edit(|d| {
+        self.db.edit_transaction(|d, tx| {
             let job = d
                 .server_builds
                 .get_mut(&key)
@@ -140,19 +168,21 @@ impl Platform {
             job.started = now();
             job.error = None;
             job.log("Packaging started.");
+            platform::storage_lifecycle::touch(tx, &key, now())?;
             Ok(())
         })?;
         tracing::info!(job = %key, attempt = job.attempt + 1, "Server packaging started");
         let db = self.db.clone();
         let progress_key = key.clone();
         let progress: Progress = Arc::new(move |state, line| {
-            db.edit(|d| {
+            db.edit_transaction(|d, tx| {
                 let job = d
                     .server_builds
                     .get_mut(&progress_key)
                     .ok_or_else(|| fault(404, "server build disappeared"))?;
                 job.state = state;
                 job.log(line);
+                platform::storage_lifecycle::touch(tx, &progress_key, now())?;
                 Ok(())
             })
         });
@@ -185,7 +215,7 @@ impl Platform {
         }
         // Even an engine failure must prove cleanup before releasing capacity.
         self.packager.cleanup(&owner, &key, result.is_err()).await?;
-        self.db.edit(|d| {
+        self.db.edit_transaction(|d, tx| {
             let job = d.server_builds.get_mut(&key).ok_or_else(|| fault(404,"server build disappeared"))?;
             match result {
                 Ok(artifact) => {
@@ -201,6 +231,7 @@ impl Platform {
                     job.log(&format!("{error:#}"));
                 }
             }
+            platform::storage_lifecycle::touch(tx, &key, now())?;
             Ok(())
         })?;
         self.controller.release_build(&key)?;
@@ -284,14 +315,9 @@ pub(super) async fn upload(
         ensure!(
             content_bytes(&data) - prior + size
                 <= p.config().controller.content_budget_mb * 1024 * 1024,
-            fault(507, "installation content budget is full")
+            fault(507, "installation content budget is full; remove an unused build or wait for eligible storage cleanup")
         );
-        let disk = rustix::fs::statvfs(&p.config().controller.state_dir)?;
-        ensure!(
-            disk.f_bavail.saturating_mul(disk.f_frsize)
-                >= p.config().controller.disk_reserve_mb * 1024 * 1024 + size * 2,
-            fault(507, "host disk reserve would be exhausted")
-        );
+        p.ensure_publish_disk(size.saturating_mul(2))?;
         std::fs::rename(staged.file.path(), &target)?;
         std::fs::File::open(target.parent().unwrap())?.sync_all()?;
         p.db.record_server_build_file(&key, path.clone(), size)?;
@@ -346,12 +372,13 @@ pub(super) async fn start(
                 )
             );
             let _guard = p.publishing.lock().unwrap();
-            p.db.edit(|d| {
+            p.db.edit_transaction(|d, tx| {
                 let job = d.server_builds.get_mut(&key).unwrap();
                 job.state = Phase::Queued;
                 job.error = None;
                 job.logs.clear();
                 job.log("Queued; packaging starts when host capacity is available.");
+                platform::storage_lifecycle::touch(tx, &key, now())?;
                 Ok(())
             })?;
         }

@@ -164,3 +164,64 @@ after a deletion you want to keep. This does not keep the deleted game's files.
 
 References: [SQLite backup API](https://sqlite.org/backup.html),
 [automatic updates](deployment.md), [encrypted backups](backup-operations.md).
+
+
+## Automatic storage expiration
+
+The pre-update snapshot contains the database, not the published artifacts.
+Automatic storage expiration therefore requires the updated, separately adopted
+updater helper to produce a small storage pin record in the private controller
+state directory. It contains only the exact build keys in the sealed rollback
+catalog, its release, database checksum and capture time; the root-owned
+rollback directory and its permissions are unchanged. The helper and cleanup
+share an exclusive lock when cleanup is enabled or in report mode. The helper
+tries for at most 250 milliseconds, invalidates old pins before capturing, and
+publishes new pins only if it acquired the lock and a verified snapshot is in
+place. If the daemon-owned lock is busy or unavailable, snapshot/restore still
+proceeds with automatic deletion held; an already-started physical retirement
+has removed its catalog row before this snapshot. A failed capture or
+missing/invalid/mismatched pin record leaves automatic deletion disabled.
+The next ordinary updater invocation attempts recovery using its existing
+update lock, independently of whether a new release is available. It checks
+the retained snapshot record against the current/previous release links,
+requires the matching running daemon to be healthy and accepting writes, and
+verifies the retained snapshot checksum before publishing new pins. Existing
+matching pins require only a metadata check, not repeated database hashing.
+The daemon never reads the root-only snapshot. Missing or uncertain lineage,
+probation, or contention holds automatic deletion; the helper records
+rate-limited held/recovered messages in the service journal. If lineage
+cannot be established, take a deliberate verified snapshot in report mode.
+New release activation binds the pins to that candidate and the trial probation
+holds deletion until promotion. A compatible restore regenerates the pin
+record for the restored release.
+
+On an existing or fresh host, leave automatic expiration off until adopting the
+matching updater helper (see [helper adoption](deployment.md#separately-installed-helpers))
+and taking a new verified snapshot with it while report-only mode is enabled.
+Report mode exercises the same storage admission floors as delete mode,
+without automatic catalog or physical retirement. Off-mode snapshots
+invalidate any old pin set and do not create a lock or pin record. Verify
+a full matching restorable backup of database, artifacts and worlds before
+arming deletion. A named release binding is required; a bootstrap install's
+snapshot is bound only if the adopted helper matches the running build. Do not
+use an older manual snapshot helper on an enabled installation; disable
+expiration first if changing helpers. An old helper performing a normal release
+switch leaves a mismatched binding and blocks deletion, but an old helper
+taking a manual snapshot of the same running release cannot advertise that
+replacement. Restore tests must also verify the marker before enabling cleanup.
+
+All artifact bytes for catalog rows in the retained rollback snapshot are
+conservatively pinned until a newer verified snapshot replaces it. Expired,
+unused catalog rows are retired on schedule and recorded in the durable
+cleanup queue; pinned web/native files and managed server source/images remain
+until the newer snapshot no longer contains their rows. Restoring the older
+snapshot therefore restores the catalog rows while their bytes still exist.
+This protects database-only rollback without perpetually re-pinning old
+catalog rows. It is explicit rollback protection, not storage-pressure retention.
+If a direct binary-only downgrade bypasses the matching SQLite restore, the
+older packaging worker does not understand the new queue; use the documented
+updater rollback rather than running mixed versions or replacing only the
+binary while automatic retirements are pending. Existing direct, intentional
+publisher removals and admin game deletion remain distinct operator actions;
+they can invalidate an older snapshot, as described above. Take a new snapshot
+after them or use a full matching backup.

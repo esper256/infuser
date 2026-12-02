@@ -1241,3 +1241,654 @@ async fn web_upload_accepts_exact_limits_and_rejects_one_over() -> Result<()> {
     assert_eq!(p.db.catalog()?.builds["boundary/one"].files.len(), 8192);
     Ok(())
 }
+
+fn write_storage_rollback_pins(root: &std::path::Path, keys: &[&str]) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let pins = json!({
+        "version": 1,
+        "snapshot_release": "bootstrap",
+        "snapshot_sha256": "0".repeat(64),
+        "captured_at": infuser::controller::now(),
+        "daemon_release": infuser::BUILD_SHA,
+        "build_keys": keys,
+    });
+    let path = root.join("storage-rollback-pins.json");
+    std::fs::write(&path, serde_json::to_vec(&pins)?)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn storage_cleanup_preserves_current_previous_and_saves() -> Result<()> {
+    use axum::body::Body;
+    use axum::http::Request;
+    use sha2::{Digest, Sha256};
+    use std::io::{Cursor, Write};
+    use tower::ServiceExt;
+
+    const DAY: u64 = 86400;
+    let temp = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\ncontent_budget_mb=1024",
+        temp.path().display().to_string()
+    ))?;
+    let p = portal::Platform::open(Arc::new(Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?))?;
+    let (_, token) =
+        p.db.edit(|d| platform::credential(d, "lifecycle", "publish", "test"))?;
+    let router = portal::router(p.clone());
+    let request = |method, path: &str, body| {
+        router.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(body)
+                .unwrap(),
+        )
+    };
+
+    let manifest = json!({"manifest":{"schema_version":1,"app_id":"lifecycle","title":"Lifecycle","play_modes":["solo"],"solo_runtime":"client_only"}});
+    let script = "<script type=module src='/_infuser/sdk.js'></script>";
+    let hash = |bytes: &[u8]| {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("game.exe", zip::write::SimpleFileOptions::default())?;
+    zip.write_all(b"MZfixture")?;
+    let archive = zip.finish()?.into_inner();
+    let native = json!({"version":1,"engine":"godot","native_only":false,"platforms":{"windows-x86_64":{"archive":"infuser-native/windows-x86_64.zip","sha256":hash(&archive),"bytes":archive.len(),"entrypoint":"game.exe","files":{"game.exe":{"sha256":hash(b"MZfixture"),"bytes":9}}}}});
+
+    // All build records and their web/native files go through the publisher API.
+    for build in ["one", "two", "three", "draft"] {
+        let base = format!("/api/publisher/apps/lifecycle/builds/{build}");
+        assert_eq!(
+            request("PUT", &base, Body::from(manifest.to_string()))
+                .await?
+                .status(),
+            200
+        );
+        for (path, body) in [
+            ("index.html", script.as_bytes().to_vec()),
+            ("infuser-native/v1.json", serde_json::to_vec(&native)?),
+            ("infuser-native/windows-x86_64.zip", archive.clone()),
+        ] {
+            assert_eq!(
+                request("PUT", &format!("{base}/files/{path}"), Body::from(body))
+                    .await?
+                    .status(),
+                200
+            );
+        }
+        if build != "draft" {
+            assert_eq!(
+                request(
+                    "POST",
+                    &format!("{base}/publish"),
+                    Body::from(r#"{"listed":false}"#)
+                )
+                .await?
+                .status(),
+                200
+            );
+        }
+    }
+    let content = temp.path().join("content/lifecycle");
+    let mode = temp.path().join("storage-cleanup.mode");
+    let saved = json!({"stars":7});
+    assert_eq!(
+        p.db.save_write("owner", "lifecycle", "progress", 0, &saved)?,
+        1
+    );
+    let first = infuser::controller::now() + 1;
+
+    // No opt-in: even very old artifacts must be left alone.
+    p.cleanup_storage_at(first + 8 * DAY)?;
+    assert!(content.join("one/index.html").is_file());
+    assert!(content.join("draft/index.html").is_file());
+
+    std::fs::write(&mode, "delete\n")?;
+    // Missing rollback pins must fail closed, including for expired drafts.
+    let _ = p.cleanup_storage_at(first + 8 * DAY);
+    assert!(content.join("one/index.html").is_file());
+    assert!(content.join("draft/index.html").is_file());
+
+    write_storage_rollback_pins(temp.path(), &[])?;
+    p.cleanup_storage_at(first)?;
+    assert!(content.join("one/index.html").is_file());
+    assert!(content.join("draft/index.html").is_file());
+
+    // Once the superseded build is eligible, report mode must not remove it.
+    std::fs::write(&mode, "report\n")?;
+    p.cleanup_storage_at(first + DAY + 1)?;
+    assert!(content.join("one/index.html").is_file());
+    assert!(p.db.catalog()?.builds.contains_key("lifecycle/one"));
+
+    std::fs::write(&mode, "delete\n")?;
+    // Retire the catalog row, but preserve files for a retained rollback
+    // snapshot. A later snapshot of the new catalog can release the pin.
+    write_storage_rollback_pins(temp.path(), &["lifecycle/one"])?;
+    p.cleanup_storage_at(first + DAY + 1)?;
+    assert!(content.join("one/index.html").is_file());
+    assert!(!p.db.catalog()?.builds.contains_key("lifecycle/one"));
+    {
+        let conn = p.db.connection.lock().unwrap();
+        let pending: u64 = conn.query_row(
+            "SELECT count(*) FROM storage_pending_delete WHERE build_key=?1",
+            ["lifecycle/one"],
+            |r| r.get(0),
+        )?;
+        assert_eq!(pending, 1);
+    }
+
+    write_storage_rollback_pins(temp.path(), &[])?;
+    // No opt-in or report mode must suppress automatic physical deletion,
+    // even though the retirement transaction committed earlier.
+    std::fs::remove_file(&mode)?;
+    p.cleanup_storage_at(first + DAY + 1)?;
+    assert!(content.join("one/index.html").is_file());
+    std::fs::write(&mode, "report\n")?;
+    p.cleanup_storage_at(first + DAY + 1)?;
+    assert!(content.join("one/index.html").is_file());
+
+    std::fs::write(&mode, "delete\n")?;
+    let probation = temp.path().join("update-probation.json");
+    std::fs::write(
+        &probation,
+        serde_json::to_vec(&json!({"version":1,"release":infuser::BUILD_SHA}))?,
+    )?;
+    let _ = p.cleanup_storage_at(first + DAY + 1);
+    assert!(content.join("one/index.html").is_file());
+    std::fs::remove_file(probation)?;
+    p.cleanup_storage_at(first + DAY + 1)?;
+    assert!(!content.join("one").exists());
+    assert!(!p.db.catalog()?.builds.contains_key("lifecycle/one"));
+    assert!(content.join("draft/index.html").is_file());
+
+    // The draft gets a full week after its most recent actual upload.
+    p.cleanup_storage_at(first + 7 * DAY + 1)?;
+    assert!(!content.join("draft").exists());
+    let data = p.db.catalog()?;
+    assert!(!data.builds.contains_key("lifecycle/draft"));
+    assert_eq!(data.apps["lifecycle"].build, "three");
+    for build in ["two", "three"] {
+        assert!(data.builds.contains_key(&format!("lifecycle/{build}")));
+        assert!(content.join(build).join("index.html").is_file());
+        assert_eq!(
+            std::fs::read(
+                content
+                    .join(build)
+                    .join("infuser-native/windows-x86_64.zip")
+            )?,
+            archive
+        );
+    }
+    assert_eq!(
+        p.db.save_read("owner", "lifecycle", "progress")?,
+        (1, saved)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn storage_cleanup_retries_retirement_and_skips_an_active_upload() -> Result<()> {
+    use axum::body::{Body, Bytes};
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\ncontent_budget_mb=1024",
+        temp.path().display().to_string()
+    ))?;
+    let p = portal::Platform::open(Arc::new(Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?))?;
+    let (_, token) =
+        p.db.edit(|d| platform::credential(d, "retirement", "publish", "test"))?;
+    let router = portal::router(p.clone());
+    let request = |method, path: &str, body| {
+        router.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(body)
+                .unwrap(),
+        )
+    };
+    let base = "/api/publisher/apps/retirement/builds/live";
+    let file = format!("{base}/files/index.html");
+    let manifest = json!({"manifest":{"schema_version":1,"app_id":"retirement","title":"Retirement","play_modes":["solo"],"solo_runtime":"client_only"}});
+    assert_eq!(
+        request("PUT", base, Body::from(manifest.to_string()))
+            .await?
+            .status(),
+        200
+    );
+    assert_eq!(
+        request("PUT", &file, Body::from("before")).await?.status(),
+        200
+    );
+
+    // Simulate a restart after catalog retirement committed but before artifact
+    // deletion, alongside a stale queue row for an ID that now exists again.
+    let content = temp.path().join("content/retirement");
+    let retired = content.join("retired");
+    std::fs::create_dir_all(&retired)?;
+    std::fs::write(retired.join("old.txt"), "retired")?;
+    {
+        let conn = p.db.connection.lock().unwrap();
+        for key in ["retirement/retired", "retirement/live"] {
+            conn.execute(
+                "INSERT INTO storage_pending_delete(build_key) VALUES(?1)",
+                [key],
+            )?;
+        }
+    }
+
+    // Mode is off, but a previously committed retirement still needs completion.
+    p.cleanup_storage_at(infuser::controller::now())?;
+    assert!(!retired.exists());
+    assert!(p.db.catalog()?.builds.contains_key("retirement/live"));
+    assert_eq!(
+        std::fs::read_to_string(content.join("live/index.html"))?,
+        "before"
+    );
+    {
+        let conn = p.db.connection.lock().unwrap();
+        let pending: u64 =
+            conn.query_row("SELECT count(*) FROM storage_pending_delete", [], |r| {
+                r.get(0)
+            })?;
+        assert_eq!(pending, 0);
+    }
+
+    // Hold a genuine publisher upload open while the periodic collector runs
+    // with an otherwise expired draft. It must skip the active app, not wait
+    // for or remove it.
+    write_storage_rollback_pins(temp.path(), &[])?;
+    std::fs::write(temp.path().join("storage-cleanup.mode"), "delete\n")?;
+    let (entered, entered_rx) = tokio::sync::oneshot::channel();
+    let (finish, finish_rx) = tokio::sync::oneshot::channel();
+    let body = Body::from_stream(futures_util::stream::once(async move {
+        entered.send(()).unwrap();
+        finish_rx.await.unwrap();
+        Ok::<_, std::io::Error>(Bytes::from_static(b"after"))
+    }));
+    let upload = tokio::spawn(request("PUT", &file, body));
+    tokio::time::timeout(std::time::Duration::from_secs(10), entered_rx).await??;
+    let cleanup = p.clone();
+    let task = tokio::task::spawn_blocking(move || {
+        cleanup.cleanup_storage_at(infuser::controller::now() + 8 * 86400)
+    });
+    let collected = tokio::time::timeout(std::time::Duration::from_secs(10), task).await;
+    finish.send(()).unwrap();
+    collected???;
+    assert_eq!(upload.await??.status(), 200);
+    assert!(p.db.catalog()?.builds.contains_key("retirement/live"));
+    assert_eq!(
+        std::fs::read_to_string(content.join("live/index.html"))?,
+        "after"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn storage_lock_does_not_change_off_mode_manual_removal() -> Result<()> {
+    use axum::body::Body;
+    use axum::http::Request;
+    use std::os::unix::fs::OpenOptionsExt;
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\ncontent_budget_mb=1024",
+        temp.path().display().to_string()
+    ))?;
+    let p = portal::Platform::open(Arc::new(Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?))?;
+    let (_, token) =
+        p.db.edit(|d| platform::credential(d, "locking", "publish", "test"))?;
+    let router = portal::router(p.clone());
+    let request = |method, path: &str, body| {
+        router.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(body)
+                .unwrap(),
+        )
+    };
+    let manifest = json!({"manifest":{"schema_version":1,"app_id":"locking","title":"Locking","play_modes":["solo"],"solo_runtime":"client_only"}});
+    for build in ["manual", "expired"] {
+        let base = format!("/api/publisher/apps/locking/builds/{build}");
+        assert_eq!(
+            request("PUT", &base, Body::from(manifest.to_string()))
+                .await?
+                .status(),
+            200
+        );
+        assert_eq!(
+            request(
+                "PUT",
+                &format!("{base}/files/index.html"),
+                Body::from("draft")
+            )
+            .await?
+            .status(),
+            200
+        );
+    }
+    let state = temp.path();
+    let content = state.join("content/locking");
+    let lock_path = state.join("storage-rollback.lock");
+    let later = infuser::controller::now() + 8 * 86400;
+    p.cleanup_storage_at(later)?;
+    assert!(
+        !lock_path.exists(),
+        "off mode must not create a snapshot lock"
+    );
+    let automatic = content.join("automatic");
+    std::fs::create_dir_all(&automatic)?;
+    std::fs::write(automatic.join("index.html"), "retired")?;
+    p.db.connection.lock().unwrap().execute(
+        "INSERT INTO storage_pending_delete(build_key,automatic) VALUES(?1,1)",
+        ["locking/automatic"],
+    )?;
+    let lock = std::fs::OpenOptions::new()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open(&lock_path)?;
+    lock.lock()?;
+
+    // The opt-in collector's lock should not gate baseline publisher deletes.
+    assert_eq!(
+        request(
+            "DELETE",
+            "/api/publisher/apps/locking/builds/manual",
+            Body::empty()
+        )
+        .await?
+        .status(),
+        200
+    );
+    assert!(!content.join("manual").exists());
+    assert!(automatic.join("index.html").is_file());
+    assert_eq!(p.cleanup_storage_at(later)?, 0);
+    assert!(automatic.join("index.html").is_file());
+    assert!(content.join("expired/index.html").is_file());
+
+    // A collector in an enabled mode must defer to a competing snapshot.
+    write_storage_rollback_pins(state, &[])?;
+    let mode = state.join("storage-cleanup.mode");
+    for value in ["report\n", "delete\n"] {
+        std::fs::write(&mode, value)?;
+        assert_eq!(p.cleanup_storage_at(later)?, 0);
+        assert!(automatic.join("index.html").is_file());
+        assert!(content.join("expired/index.html").is_file());
+        assert!(p.db.catalog()?.builds.contains_key("locking/expired"));
+    }
+    // With deletion enabled, an explicit publisher removal also defers to
+    // the snapshot lock, without retiring the catalog or touching content.
+    assert_eq!(
+        request(
+            "DELETE",
+            "/api/publisher/apps/locking/builds/expired",
+            Body::empty()
+        )
+        .await?
+        .status(),
+        503
+    );
+    assert!(p.db.catalog()?.builds.contains_key("locking/expired"));
+    assert!(content.join("expired/index.html").is_file());
+    drop(lock);
+    p.cleanup_storage_at(later)?;
+    assert!(!automatic.exists());
+    assert!(!content.join("expired").exists());
+    assert!(!p.db.catalog()?.builds.contains_key("locking/expired"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn storage_cleanup_respects_independent_build_references() -> Result<()> {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\ncontent_budget_mb=1024",
+        temp.path().display().to_string()
+    ))?;
+    let p = portal::Platform::open(Arc::new(Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?))?;
+    let (_, token) =
+        p.db.edit(|d| platform::credential(d, "references", "publish", "test"))?;
+    let router = portal::router(p.clone());
+    let request = |method, path: &str, body| {
+        router.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(body)
+                .unwrap(),
+        )
+    };
+    let manifest = json!({"manifest":{"schema_version":1,"app_id":"references","title":"References","play_modes":["solo"],"solo_runtime":"client_only"}});
+    let script = "<script type=module src='/_infuser/sdk.js'></script>";
+    for build in [
+        "live",
+        "native",
+        "queued",
+        "shared",
+        "disposable",
+        "previous",
+        "current",
+        "packaging",
+    ] {
+        let base = format!("/api/publisher/apps/references/builds/{build}");
+        assert_eq!(
+            request("PUT", &base, Body::from(manifest.to_string()))
+                .await?
+                .status(),
+            200
+        );
+        assert_eq!(
+            request(
+                "PUT",
+                &format!("{base}/files/index.html"),
+                Body::from(script)
+            )
+            .await?
+            .status(),
+            200
+        );
+        if build != "packaging" {
+            assert_eq!(
+                request(
+                    "POST",
+                    &format!("{base}/publish"),
+                    Body::from(r#"{"listed":false}"#)
+                )
+                .await?
+                .status(),
+                200
+            );
+        }
+    }
+    let time = infuser::controller::now() + 8 * 86400;
+    // Inject persisted reference records to control time without a real
+    // browser, device, or Docker daemon. They refer to distinct historical
+    // publications, none of which are current or the latest predecessor.
+    p.db.edit(|d| {
+        d.launches.insert(
+            "live-session".into(),
+            serde_json::from_value(json!({
+                "app":"references","build":"live","email":"user@example.com",
+                "guest":false,"host":"game.example.com","token_hash":"fixture",
+                "exchanged":true,"expires":time+3*86400,"ended":false,
+                "grant_expires":time+3*86400,"seen":time,"lease_id":null,"lease_token":null
+            }))?,
+        );
+        d.pending_promotions.insert(
+            "references".into(),
+            platform::PendingPromotion {
+                build: "queued".into(),
+                listed: false,
+                queued_at: infuser::controller::now(),
+            },
+        );
+        // A group-local deployment may still play an older publication
+        // even while the source game's active publication advances.
+        d.groups.names.insert("other".into(), "Other group".into());
+        let shared = d.ensure_deployment("references", "other")?;
+        d.deployments.get_mut(&shared).unwrap().active.build = "shared".into();
+        let mut job = infuser::server_package::Job::new(serde_json::from_value(json!({
+            "runtime":"node","node_major":22,"entry":"main.js"
+        }))?);
+        job.state = infuser::server_package::Phase::Queued;
+        d.server_builds.insert("references/packaging".into(), job);
+        Ok(())
+    })?;
+    p.db.native_edit(|_, native| {
+        native.requests.insert(
+            "handoff".into(),
+            serde_json::from_value(json!({
+                "email":"user@example.com","app":"references","build":"native",
+                "platform":"windows-x86_64","guest":false,"expires":time+3*86400
+            }))?,
+        );
+        Ok(())
+    })?;
+    let content = temp.path().join("content/references");
+    write_storage_rollback_pins(temp.path(), &[])?;
+    std::fs::write(temp.path().join("storage-cleanup.mode"), "delete\n")?;
+    p.cleanup_storage_at(time)?;
+    p.cleanup_storage_at(time + 86401)?;
+    let data = p.db.catalog()?;
+    assert!(!data.builds.contains_key("references/disposable"));
+    assert!(!content.join("disposable").exists());
+    assert!(data.deployments.values().any(|deployment| {
+        deployment.app == "references" && deployment.active.build == "shared"
+    }));
+    for build in [
+        "live",
+        "native",
+        "queued",
+        "shared",
+        "packaging",
+        "previous",
+        "current",
+    ] {
+        assert!(data.builds.contains_key(&format!("references/{build}")));
+        assert!(content.join(build).join("index.html").is_file());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn publisher_build_limit_reclaims_expired_drafts_with_throttling() -> Result<()> {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\ncontent_budget_mb=1024",
+        temp.path().display().to_string()
+    ))?;
+    let p = portal::Platform::open(Arc::new(Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?))?;
+    let (_, token) =
+        p.db.edit(|d| platform::credential(d, "pressure", "publish", "test"))?;
+    let router = portal::router(p.clone());
+    let manifest = json!({"manifest":{"schema_version":1,"app_id":"pressure","title":"Pressure","play_modes":["solo"],"solo_runtime":"client_only"}});
+    let create = |build: &str| {
+        router.clone().oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/publisher/apps/pressure/builds/{build}"))
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(manifest.to_string()))
+                .unwrap(),
+        )
+    };
+    for n in 0..12 {
+        assert_eq!(create(&format!("draft-{n}")).await?.status(), 200);
+    }
+    assert_eq!(p.db.catalog()?.builds.len(), 12);
+
+    // Move only the fixture's persisted lifecycle clock back by eight days;
+    // this makes a real draft eligible without large files or sleeps.
+    let stale = |key: &str| -> Result<()> {
+        let time = infuser::controller::now() - 8 * 86400;
+        assert_eq!(
+            p.db.connection.lock().unwrap().execute(
+                "UPDATE build_storage_lifecycle SET first_seen=?2,last_activity=?2 WHERE build_key=?1",
+                rusqlite::params![key, time],
+            )?,
+            1
+        );
+        Ok(())
+    };
+    stale("pressure/draft-0")?;
+    write_storage_rollback_pins(temp.path(), &[])?;
+    std::fs::write(temp.path().join("storage-cleanup.mode"), "delete\n")?;
+
+    // Creating the thirteenth build runs reclaim before acquiring the game's
+    // mutation lock. Reclaim frees the expired slot; creation still uses the
+    // normal 12-build admission path.
+    assert_eq!(create("new").await?.status(), 200);
+    let data = p.db.catalog()?;
+    assert_eq!(data.builds.len(), 12);
+    assert!(!data.builds.contains_key("pressure/draft-0"));
+    assert!(data.builds.contains_key("pressure/new"));
+
+    // A second immediate pressure request must not trigger another scan.
+    stale("pressure/draft-1")?;
+    assert_eq!(create("next").await?.status(), 413);
+    let data = p.db.catalog()?;
+    assert_eq!(data.builds.len(), 12);
+    assert!(data.builds.contains_key("pressure/draft-1"));
+    assert!(!data.builds.contains_key("pressure/next"));
+    Ok(())
+}
