@@ -1243,6 +1243,8 @@ async fn web_upload_accepts_exact_limits_and_rejects_one_over() -> Result<()> {
 }
 
 fn write_storage_rollback_pins(root: &std::path::Path, keys: &[&str]) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
     let pins = json!({
         "version": 1,
         "snapshot_release": "bootstrap",
@@ -1251,10 +1253,9 @@ fn write_storage_rollback_pins(root: &std::path::Path, keys: &[&str]) -> Result<
         "daemon_release": infuser::BUILD_SHA,
         "build_keys": keys,
     });
-    std::fs::write(
-        root.join("storage-rollback-pins.json"),
-        serde_json::to_vec(&pins)?,
-    )?;
+    let path = root.join("storage-rollback-pins.json");
+    std::fs::write(&path, serde_json::to_vec(&pins)?)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     Ok(())
 }
 
@@ -1369,13 +1370,33 @@ async fn storage_cleanup_preserves_current_previous_and_saves() -> Result<()> {
     assert!(p.db.catalog()?.builds.contains_key("lifecycle/one"));
 
     std::fs::write(&mode, "delete\n")?;
-    // A retained rollback snapshot may refer to an otherwise eligible build.
+    // Retire the catalog row, but preserve files for a retained rollback
+    // snapshot. A later snapshot of the new catalog can release the pin.
     write_storage_rollback_pins(temp.path(), &["lifecycle/one"])?;
     p.cleanup_storage_at(first + DAY + 1)?;
     assert!(content.join("one/index.html").is_file());
-    assert!(p.db.catalog()?.builds.contains_key("lifecycle/one"));
+    assert!(!p.db.catalog()?.builds.contains_key("lifecycle/one"));
+    {
+        let conn = p.db.connection.lock().unwrap();
+        let pending: u64 = conn.query_row(
+            "SELECT count(*) FROM storage_pending_delete WHERE build_key=?1",
+            ["lifecycle/one"],
+            |r| r.get(0),
+        )?;
+        assert_eq!(pending, 1);
+    }
 
     write_storage_rollback_pins(temp.path(), &[])?;
+    // No opt-in or report mode must suppress automatic physical deletion,
+    // even though the retirement transaction committed earlier.
+    std::fs::remove_file(&mode)?;
+    p.cleanup_storage_at(first + DAY + 1)?;
+    assert!(content.join("one/index.html").is_file());
+    std::fs::write(&mode, "report\n")?;
+    p.cleanup_storage_at(first + DAY + 1)?;
+    assert!(content.join("one/index.html").is_file());
+
+    std::fs::write(&mode, "delete\n")?;
     let probation = temp.path().join("update-probation.json");
     std::fs::write(
         &probation,
@@ -1385,8 +1406,6 @@ async fn storage_cleanup_preserves_current_previous_and_saves() -> Result<()> {
     assert!(content.join("one/index.html").is_file());
     std::fs::remove_file(probation)?;
     p.cleanup_storage_at(first + DAY + 1)?;
-    // A newly unpinned build receives grace if eligibility was reset.
-    p.cleanup_storage_at(first + 2 * DAY + 2)?;
     assert!(!content.join("one").exists());
     assert!(!p.db.catalog()?.builds.contains_key("lifecycle/one"));
     assert!(content.join("draft/index.html").is_file());
