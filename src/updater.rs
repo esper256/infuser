@@ -332,6 +332,9 @@ impl Service for Systemd {
     }
     async fn arm_probation(&self, release: &str) -> Result<()> {
         let state_dir = platform_state_dir(&self.config.controller_config)?;
+        if let Err(error) = crate::rollback::bind_storage_pins(&state_dir, release) {
+            tracing::warn!(%error, "automatic storage cleanup remains held until rollback pins match");
+        }
         crate::probation::arm(&state_dir, release)
     }
     async fn disarm_probation(&self) -> Result<()> {
@@ -1197,6 +1200,13 @@ pub async fn snapshot_current(config: &Settings, service: &dyn Service) -> Resul
     let name = release_label(&linked_release(&config.install_dir, "current")?)?;
     let state_dir = platform_state_dir(&config.controller_config)?;
     let snapshot = crate::rollback::capture(&state_dir, &config.state_dir.join("rollback"), &name)?;
+    // A freshly adopted helper may be installed on a bootstrap release. Bind
+    // only to this helper's own build; a mismatched daemon remains gated.
+    if name == "bootstrap"
+        && let Err(error) = crate::rollback::bind_storage_pins(&state_dir, crate::BUILD_SHA)
+    {
+        tracing::warn!(%error, "automatic storage cleanup remains held until rollback pins match");
+    }
     Ok(format!(
         "Snapshotted {name} ({} databases, {} files)",
         snapshot.databases.len(),
