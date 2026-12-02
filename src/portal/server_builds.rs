@@ -96,10 +96,22 @@ impl Platform {
         if self.controller.snapshot().build_reservation.is_some() {
             self.recover_packaging().await?;
         }
-        let owner = self.controller.snapshot().owner;
+        let state = self.controller.snapshot();
+        let owner = state.owner.clone();
         let data = self.db.read()?;
         for (key, job) in &data.server_builds {
             if !data.builds.contains_key(key) && !job.active() {
+                // Only remove a managed image whose owning build and every
+                // retained reference are gone. New publishers cannot adopt an
+                // image while its durable orphan job is being retired.
+                if let Some(artifact) = &job.artifact
+                    && (data.builds.values().any(|b| b.server.as_ref().is_some_and(|s| s.image == artifact.image))
+                        || state.games.values().any(|i| i.reserved() && i.spec.image == artifact.image)
+                        || state.published_games.values().any(|s| s.image == artifact.image)
+                        || self.config().games.values().any(|s| s.image == artifact.image))
+                {
+                    continue;
+                }
                 self.packager.cleanup(&owner, key, true).await?;
                 let source = self.server_source(key);
                 if source.exists() {
@@ -284,14 +296,9 @@ pub(super) async fn upload(
         ensure!(
             content_bytes(&data) - prior + size
                 <= p.config().controller.content_budget_mb * 1024 * 1024,
-            fault(507, "installation content budget is full")
+            fault(507, "installation content budget is full; remove an unused build or wait for eligible storage cleanup")
         );
-        let disk = rustix::fs::statvfs(&p.config().controller.state_dir)?;
-        ensure!(
-            disk.f_bavail.saturating_mul(disk.f_frsize)
-                >= p.config().controller.disk_reserve_mb * 1024 * 1024 + size * 2,
-            fault(507, "host disk reserve would be exhausted")
-        );
+        p.ensure_publish_disk()?;
         std::fs::rename(staged.file.path(), &target)?;
         std::fs::File::open(target.parent().unwrap())?.sync_all()?;
         p.db.record_server_build_file(&key, path.clone(), size)?;
