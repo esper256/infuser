@@ -1373,3 +1373,108 @@ async fn storage_cleanup_preserves_current_previous_and_saves() -> Result<()> {
     );
     Ok(())
 }
+
+
+#[tokio::test]
+async fn storage_cleanup_retries_retirement_and_skips_an_active_upload() -> Result<()> {
+    use axum::body::{Body, Bytes};
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\ncontent_budget_mb=1024",
+        temp.path().display().to_string()
+    ))?;
+    let p = portal::Platform::open(Arc::new(Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?))?;
+    let (_, token) = p.db.edit(|d| platform::credential(d, "retirement", "publish", "test"))?;
+    let router = portal::router(p.clone());
+    let request = |method, path: &str, body| {
+        router.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(body)
+                .unwrap(),
+        )
+    };
+    let base = "/api/publisher/apps/retirement/builds/live";
+    let file = format!("{base}/files/index.html");
+    let manifest = json!({"manifest":{"schema_version":1,"app_id":"retirement","title":"Retirement","play_modes":["solo"],"solo_runtime":"client_only"}});
+    assert_eq!(
+        request("PUT", base, Body::from(manifest.to_string()))
+            .await?
+            .status(),
+        200
+    );
+    assert_eq!(
+        request("PUT", &file, Body::from("before")).await?.status(),
+        200
+    );
+
+    // Simulate a restart after catalog retirement committed but before artifact
+    // deletion, alongside a stale queue row for an ID that now exists again.
+    let content = temp.path().join("content/retirement");
+    let retired = content.join("retired");
+    std::fs::create_dir_all(&retired)?;
+    std::fs::write(retired.join("old.txt"), "retired")?;
+    {
+        let conn = p.db.connection.lock().unwrap();
+        for key in ["retirement/retired", "retirement/live"] {
+            conn.execute(
+                "INSERT INTO storage_pending_delete(build_key) VALUES(?1)",
+                [key],
+            )?;
+        }
+    }
+
+    // Mode is off, but a previously committed retirement still needs completion.
+    p.cleanup_storage_at(infuser::controller::now())?;
+    assert!(!retired.exists());
+    assert!(p.db.catalog()?.builds.contains_key("retirement/live"));
+    assert_eq!(
+        std::fs::read(content.join("live/index.html"))?,
+        b"before"
+    );
+    {
+        let conn = p.db.connection.lock().unwrap();
+        let pending: u64 =
+            conn.query_row("SELECT count(*) FROM storage_pending_delete", [], |r| {
+                r.get(0)
+            })?;
+        assert_eq!(pending, 0);
+    }
+
+    // Hold a genuine publisher upload open while the periodic collector runs
+    // with an otherwise expired draft. It must skip the active app, not wait
+    // for or remove it.
+    std::fs::write(temp.path().join("storage-cleanup.mode"), "delete\n")?;
+    let (entered, entered_rx) = tokio::sync::oneshot::channel();
+    let (finish, finish_rx) = tokio::sync::oneshot::channel();
+    let body = Body::from_stream(futures_util::stream::once(async move {
+        entered.send(()).unwrap();
+        finish_rx.await.unwrap();
+        Ok::<_, std::io::Error>(Bytes::from_static(b"after"))
+    }));
+    let upload = tokio::spawn(request("PUT", &file, body));
+    tokio::time::timeout(std::time::Duration::from_secs(10), entered_rx).await??;
+    let cleanup = p.clone();
+    let task = tokio::task::spawn_blocking(move || {
+        cleanup.cleanup_storage_at(infuser::controller::now() + 8 * 86400)
+    });
+    let collected = tokio::time::timeout(std::time::Duration::from_secs(10), task).await;
+    finish.send(()).unwrap();
+    collected???;
+    assert_eq!(upload.await??.status(), 200);
+    assert!(p.db.catalog()?.builds.contains_key("retirement/live"));
+    assert_eq!(std::fs::read(content.join("live/index.html"))?, b"after");
+    Ok(())
+}
