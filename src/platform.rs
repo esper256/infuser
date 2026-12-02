@@ -538,7 +538,7 @@ impl Database {
         )?;
         activity::initialize(&mut c)?;
         storage_lifecycle::initialize(&mut c)?;
-        c.execute_batch("CREATE TABLE IF NOT EXISTS storage_pending_delete(build_key TEXT PRIMARY KEY);")?;
+        c.execute_batch("CREATE TABLE IF NOT EXISTS storage_pending_delete(build_key TEXT PRIMARY KEY, automatic INTEGER NOT NULL DEFAULT 0);")?;
         member_link::initialize(&c)?;
         let db = Self {
             catalog: Mutex::new(None),
