@@ -154,6 +154,7 @@ pub struct Platform {
     staging_reservations: Arc<Mutex<u64>>,
     compression_io: Arc<Mutex<()>>,
     storage_pressure_at: Arc<std::sync::atomic::AtomicU64>,
+    storage_warning_at: Arc<std::sync::atomic::AtomicU64>,
     app_mutations: Arc<Mutex<BTreeMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>>,
     peers: Arc<crate::peers::Rooms>,
     relay: Option<Arc<crate::peers::Relay>>,
@@ -284,6 +285,7 @@ impl Platform {
             staging_reservations: Default::default(),
             compression_io: Default::default(),
             storage_pressure_at: Default::default(),
+            storage_warning_at: Default::default(),
             app_mutations: Default::default(),
             peers: Arc::new(
                 crate::peers::Rooms::recovering(resume_after).observed(controller.timeline.clone()),
