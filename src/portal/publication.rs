@@ -289,17 +289,10 @@ fn claim_interval(clock: &std::sync::atomic::AtomicU64, time: u64, interval: u64
 
 impl Platform {
     pub fn warn_storage_cleanup(&self, error: &anyhow::Error) {
-        let time = now();
-        let message: String = error.to_string().chars().take(512).collect();
-        let mut warnings = self.storage_warnings.lock().unwrap();
-        warnings.retain(|_, at| time.saturating_sub(*at) < 15 * 60);
-        // Per-error throttling with an overall bound on distinct warnings.
-        if warnings.len() < 32 && !warnings.contains_key(&message) {
-            warnings.insert(message, time);
+        if claim_interval(&self.storage_warning_at, now(), 15 * 60) {
             tracing::warn!(%error, "storage lifecycle cleanup paused; will retry");
         }
     }
-
 }
 
 fn upload_io_error(error: std::io::Error) -> anyhow::Error {
