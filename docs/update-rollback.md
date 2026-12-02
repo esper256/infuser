@@ -174,16 +174,22 @@ updater helper to produce a small storage pin record in the private controller
 state directory. It contains only the exact build keys in the sealed rollback
 catalog, its release, database checksum and capture time; the root-owned
 rollback directory and its permissions are unchanged. The helper and cleanup
-share an exclusive lock; the helper invalidates old pins before capturing and
-publishes new pins only after a verified snapshot is in place. A failed capture
-or missing/invalid/mismatched pin record leaves automatic deletion disabled.
+share an exclusive lock when cleanup is enabled or in report mode. The helper
+tries for at most 250 milliseconds, invalidates old pins before capturing, and
+publishes new pins only if it acquired the lock and a verified snapshot is in
+place. If the daemon-owned lock is busy or unavailable, snapshot/restore still
+proceeds with automatic deletion held; an already-started physical retirement
+has removed its catalog row before this snapshot. A failed capture or
+missing/invalid/mismatched pin record leaves automatic deletion disabled.
 New release activation binds the pins to that candidate and the trial probation
 holds deletion until promotion. A compatible restore regenerates the pin
 record for the restored release.
 
 On an existing or fresh host, leave automatic expiration off until adopting the
 matching updater helper (see [helper adoption](deployment.md#separately-installed-helpers))
-and taking a new verified snapshot with it. Use report-only mode first; verify
+and taking a new verified snapshot with it while report-only mode is enabled.
+Off-mode snapshots invalidate any old pin set and do not create a lock or pin
+record. Verify
 a full matching restorable backup of database, artifacts and worlds before
 arming deletion. A named release binding is required; a bootstrap install's
 snapshot is bound only if the adopted helper matches the running build. Do not
