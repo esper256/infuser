@@ -1769,3 +1769,78 @@ async fn storage_cleanup_respects_independent_build_references() -> Result<()> {
     }
     Ok(())
 }
+
+
+#[tokio::test]
+async fn publisher_build_limit_reclaims_expired_drafts_with_throttling() -> Result<()> {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\ncontent_budget_mb=1024",
+        temp.path().display().to_string()
+    ))?;
+    let p = portal::Platform::open(Arc::new(Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?))?;
+    let (_, token) =
+        p.db.edit(|d| platform::credential(d, "pressure", "publish", "test"))?;
+    let router = portal::router(p.clone());
+    let manifest = json!({"manifest":{"schema_version":1,"app_id":"pressure","title":"Pressure","play_modes":["solo"],"solo_runtime":"client_only"}});
+    let create = |build: &str| {
+        router.clone().oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/publisher/apps/pressure/builds/{build}"))
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(manifest.to_string()))
+                .unwrap(),
+        )
+    };
+    for n in 0..12 {
+        assert_eq!(create(&format!("draft-{n}")).await?.status(), 200);
+    }
+    assert_eq!(p.db.catalog()?.builds.len(), 12);
+
+    // Move only the fixture's persisted lifecycle clock back by eight days;
+    // this makes a real draft eligible without large files or sleeps.
+    let stale = |key: &str| -> Result<()> {
+        let time = infuser::controller::now() - 8 * 86400;
+        assert_eq!(
+            p.db.connection.lock().unwrap().execute(
+                "UPDATE build_storage_lifecycle SET first_seen=?2,last_activity=?2 WHERE build_key=?1",
+                rusqlite::params![key, time],
+            )?,
+            1
+        );
+        Ok(())
+    };
+    stale("pressure/draft-0")?;
+    write_storage_rollback_pins(temp.path(), &[])?;
+    std::fs::write(temp.path().join("storage-cleanup.mode"), "delete\n")?;
+
+    // Creating the thirteenth build runs reclaim before acquiring the game's
+    // mutation lock. Reclaim frees the expired slot; creation still uses the
+    // normal 12-build admission path.
+    assert_eq!(create("new").await?.status(), 200);
+    let data = p.db.catalog()?;
+    assert_eq!(data.builds.len(), 12);
+    assert!(!data.builds.contains_key("pressure/draft-0"));
+    assert!(data.builds.contains_key("pressure/new"));
+
+    // A second immediate pressure request must not trigger another scan.
+    stale("pressure/draft-1")?;
+    assert_eq!(create("next").await?.status(), 413);
+    let data = p.db.catalog()?;
+    assert_eq!(data.builds.len(), 12);
+    assert!(data.builds.contains_key("pressure/draft-1"));
+    assert!(!data.builds.contains_key("pressure/next"));
+    Ok(())
+}
