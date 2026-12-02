@@ -63,15 +63,18 @@ pub(super) fn visible(
 ) -> bool {
     let owned = d.groups.app(app) == group;
     let entitled = d.deployment_entitled(group, app, time);
+    let home = d.groups.member(email) == group;
+    // A gift is for this group's members. Visitors keep seeing visit games only.
     // An unlisted source stays hidden for a gift, including during inspection.
-    // A visit for the same game keeps today's preview rules.
     let gift = matches!(entitled, Some(platform::gifts::Entitlement::Gift { .. }));
-    (owned || entitled.is_some())
+    let shown = match entitled {
+        Some(platform::gifts::Entitlement::Visit { .. }) => true,
+        Some(platform::gifts::Entitlement::Gift { .. }) => home || inspecting,
+        None => owned,
+    };
+    shown
         && d.apps.get(app).is_some_and(|game| {
-            game.listed
-                || (!gift
-                    && (inspecting
-                        || (owned && d.groups.member(email) == group && d.members[email].admin)))
+            game.listed || (!gift && (inspecting || (owned && home && d.members[email].admin)))
         })
 }
 

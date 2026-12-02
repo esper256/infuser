@@ -157,6 +157,12 @@ async function refresh(afterWrite = false) {
     }
     library=nextLibrary;
     updateVisit(library.visit);
+    const giftButton=$('open-admin');
+    if(giftButton&&me?.admin){
+      const waiting=(library.pending_gifts||[]).length;
+      const label=waiting?`Admin tools · ${waiting} ${waiting===1?'gift':'gifts'} waiting`:'Admin tools';
+      if(giftButton.textContent!==label)giftButton.textContent=label;
+    }
     const self=(library.friends||[]).find(person=>person.id===me.player_id);
     if(self&&self.name!==me.name){me.name=self.name;renderAccount();}
     if(entrySlug && !entryGame){entryGame=await api('/api/games/'+encodeURIComponent(entrySlug));history.replaceState(null,'',new URL(entryGame.url).pathname);document.title=entryGame.title+' · Infuser';}

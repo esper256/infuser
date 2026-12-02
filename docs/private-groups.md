@@ -162,14 +162,19 @@ An accepted game appears in that group's Library as authored by **Infuser
 Community**, with a bundled picture. Reactions, saves, and servers for that
 copy start empty. The source group keeps its real authors, reactions, and
 saves. Withdrawing a gift, or a group removing one it accepted, hides the game
-there and leaves those reactions and saves in place. Deleting or unlisting the
-source game hides the gift everywhere.
+there and leaves those reactions and saves in place. Dismiss and remove stay
+in effect for that gift. The admin cannot undo them. The operator withdraws
+the gift and gifts the game again; every group is asked once more, and an
+accept reuses the saved copy. Deleting or unlisting the source game hides the
+gift everywhere, including when an operator is inspecting the receiving group.
 
-If the same game is also part of an active visit, the visit wins: players see
-the visit's authors and the visit's usual rules. Ending the visit leaves an
-accepted gift in place. Legacy direct-port server games cannot be gifted; a
-game that later needs that adapter is shown as unavailable instead of offering
-Accept.
+If the same game is also part of an active visit, the visit wins for what
+people see and for new play. Members of the receiving group keep a game they
+already opened. Visitors still need the visit. Ending the visit leaves an
+accepted gift in place. Updated Infuser Play is required before a desktop
+launch of a gifted game, the same as for a visit. Legacy direct-port server
+games cannot be gifted; a game that later needs that adapter is shown as
+unavailable instead of offering Accept.
 
 Gift API routes:
 

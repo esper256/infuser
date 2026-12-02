@@ -264,7 +264,12 @@ async fn claim(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Claim>)
         let request = n.requests.get(&hash(&body.request_id)).ok_or_else(|| fault(410, "press Play again in the Library"))?.clone();
         ensure!(request.email == device.email, fault(403, "this computer is connected to a different player; switch account in Infuser"));
         ensure!(request.platform == body.platform, fault(409, "open this game on the computer that requested it"));
-        if request.visit.is_some(){ensure!(h.get("x-infuser-play-capabilities").is_some_and(|v|v=="visits.v1"),fault(409,"Update Infuser Play before joining a visit."));}
+        if request.visit.is_some() || request.deployment.is_some() {
+            ensure!(
+                h.get("x-infuser-play-capabilities").is_some_and(|v| v == "visits.v1"),
+                fault(409, "Update Infuser Play before playing this game.")
+            );
+        }
         let runtime=request.deployment.as_deref().unwrap_or(&request.app);
         let active = d.deployed(runtime).ok_or_else(|| fault(410, "game was removed"))?;
         ensure!(d.apps.get(&request.app).is_some_and(|a|a.listed) || (request.visit.is_none() && d.members[&device.email].admin), fault(404, "game not found"));

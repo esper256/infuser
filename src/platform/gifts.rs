@@ -67,6 +67,19 @@ impl Data {
             .then_some(Entitlement::Gift { id })
     }
 
+    /// One pass over apps and groups. Callers reuse this instead of scanning again.
+    pub fn entitled_deployments(&self, time: u64) -> Vec<(String, String)> {
+        let mut pairs = Vec::new();
+        for app in self.apps.keys() {
+            for group in self.groups.names.keys() {
+                if self.deployment_entitled(group, app, time).is_some() {
+                    pairs.push((app.clone(), group.clone()));
+                }
+            }
+        }
+        pairs
+    }
+
     pub fn accepted_gift<'a>(&'a self, group: &str, app: &str) -> Option<(&'a str, &'a Gift)> {
         self.gifts.gifts.iter().find_map(|(id, gift)| {
             (gift.app == app

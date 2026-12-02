@@ -70,14 +70,16 @@ export function initGroups({me,api,onRename}) {
       const form=el('form'),games=el('fieldset'),submit=el('button','Gift to every group');
       form.className='group-form';games.append(el('legend','Games'));submit.type='submit';
       const gifted=new Set(gifts.gifts.map(gift=>gift.app));
+      const blocked=[];
       for(const game of gifts.games){
-        if(game.unavailable){giftBody.append(el('p',game.title+' · '+game.unavailable));continue;}
+        if(game.unavailable){blocked.push(game);continue;}
         if(gifted.has(game.id))continue;
         const label=el('label'),box=el('input');
         box.type='checkbox';box.value=game.id;
         label.append(box,document.createTextNode(game.title+' · '+(gifts.groups[game.group]||game.group)));
         games.append(label);
       }
+      for(const game of blocked)games.append(el('p',game.title+' · '+game.unavailable));
       if(!games.querySelector('input'))games.append(el('p','No other published games are ready to gift.'));
       form.append(games,submit);
       form.onsubmit=async event=>{

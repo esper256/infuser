@@ -210,12 +210,10 @@ impl Platform {
         let _guard = self.publishing.lock().unwrap();
         let state = self.controller.snapshot();
         let data = self.db.read()?;
-        let missing = data.apps.keys().any(|app| {
-            data.groups.names.keys().any(|group| {
-                data.deployment_entitled(group, app, now()).is_some()
-                    && data.deployment_for(app, group).is_none()
-            })
-        });
+        let entitled = data.entitled_deployments(now());
+        let missing = entitled
+            .iter()
+            .any(|(app, group)| data.deployment_for(app, group).is_none());
         let changed = data.deployments.iter().any(|(id, dep)| {
             data.apps.get(&dep.app).is_some_and(|a| {
                 if a.build == dep.active.build {
@@ -232,14 +230,7 @@ impl Platform {
             return Ok(());
         }
         self.db.edit(|d| {
-            let mut pairs = Vec::new();
-            for app in d.apps.keys() {
-                for group in d.groups.names.keys() {
-                    if d.deployment_entitled(group, app, now()).is_some() {
-                        pairs.push((app.clone(), group.clone()));
-                    }
-                }
-            }
+            let pairs = d.entitled_deployments(now());
             for (app, group) in pairs {
                 d.ensure_deployment(&app, &group)?;
             }
@@ -277,7 +268,7 @@ impl Platform {
         let d = self.db.read()?;
         let mut expired = Vec::new();
         for (id, l) in &d.launches {
-            if l.visit.is_some()
+            if (l.visit.is_some() || l.deployment.is_some())
                 && let Err(reason) = d.launch_access(l, now())
             {
                 if !l.ended {
