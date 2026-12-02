@@ -15,6 +15,7 @@ use std::{
     sync::Mutex,
 };
 mod activity;
+pub(crate) mod storage_lifecycle;
 pub(crate) use activity::{SessionEnded, denied};
 pub(crate) mod channels;
 mod chat;
@@ -536,6 +537,8 @@ impl Database {
             [serde_json::to_string(&Data::default())?],
         )?;
         activity::initialize(&mut c)?;
+        storage_lifecycle::initialize(&mut c)?;
+        c.execute_batch("CREATE TABLE IF NOT EXISTS storage_pending_delete(build_key TEXT PRIMARY KEY);")?;
         member_link::initialize(&c)?;
         let db = Self {
             catalog: Mutex::new(None),
@@ -733,6 +736,7 @@ impl Database {
             "UPDATE platform_catalog SET data=json_set(data,?1,json(?2)) WHERE id=1",
             params![format!("$.builds.\"{key}\".files"), files],
         )?;
+        storage_lifecycle::touch(&tx, key, now())?;
         let revision: u64 = tx.query_row(
             "SELECT revision FROM catalog_revision WHERE id=1",
             [],
@@ -757,6 +761,7 @@ impl Database {
             "UPDATE server_builds SET declaration=?2 WHERE build_key=?1",
             params![key, declaration],
         )?;
+        storage_lifecycle::touch(&tx, key, now())?;
         let revision: u64 = tx.query_row(
             "SELECT revision FROM catalog_revision WHERE id=1",
             [],
