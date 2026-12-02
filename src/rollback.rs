@@ -281,9 +281,11 @@ fn retained_snapshot(snapshot_dir: &Path, expected_snapshot_release: &str) -> Re
                     .sha256
                     .bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
-            && databases.next().is_none()
-            && latest.databases.iter().all(|record| allowed_database(&record.path))
+        }) && databases.next().is_none()
+            && latest
+                .databases
+                .iter()
+                .all(|record| allowed_database(&record.path))
             && latest.files.iter().all(|record| allowed_file(&record.path)),
         "retained snapshot has no valid platform database record"
     );
@@ -1449,7 +1451,12 @@ mod tests {
         let incoming = "b".repeat(40);
         let snapshot_dir = root.join(&outgoing);
         // Off mode needs neither a lock nor a rollback snapshot.
-        assert!(!refresh_bound_storage_pins(&state, &snapshot_dir, &outgoing, &incoming)?);
+        assert!(!refresh_bound_storage_pins(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
         assert!(!state.join(STORAGE_LOCK).exists());
         fs::write(state.join("storage-cleanup.mode"), "report\n")?;
         let db = Connection::open(state.join("platform.sqlite"))?;
@@ -1458,7 +1465,12 @@ mod tests {
              INSERT INTO platform_catalog VALUES(1,'{\"builds\":{\"game/one\":{}}}');",
         )?;
         capture(&state, &root, &outgoing)?;
-        assert!(!storage_pins_match_retained(&state, &snapshot_dir, &outgoing, &incoming)?);
+        assert!(!storage_pins_match_retained(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
 
         fs::write(crate::probation::marker_path(&state), "malformed marker")?;
         assert!(refresh_bound_storage_pins(&state, &snapshot_dir, &outgoing, &incoming).is_err());
@@ -1467,9 +1479,24 @@ mod tests {
         assert!(refresh_bound_storage_pins(&state, &snapshot_dir, &outgoing, &incoming).is_err());
         drop(lock);
 
-        assert!(refresh_bound_storage_pins(&state, &snapshot_dir, &outgoing, &incoming)?);
-        assert!(storage_pins_match_retained(&state, &snapshot_dir, &outgoing, &incoming)?);
-        assert!(!refresh_bound_storage_pins(&state, &snapshot_dir, &outgoing, &incoming)?);
+        assert!(refresh_bound_storage_pins(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
+        assert!(storage_pins_match_retained(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
+        assert!(!refresh_bound_storage_pins(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
         let expected = BTreeSet::from(["game/one".to_owned()]);
         assert_eq!(storage_pins(&state, &incoming)?, expected);
 
@@ -1483,8 +1510,18 @@ mod tests {
         let newer = capture(&state, &root, &outgoing)?;
         assert_ne!(newer.databases[0].sha256, stale.snapshot_sha256);
         write_storage_pins(&state, &stale)?;
-        assert!(!storage_pins_match_retained(&state, &snapshot_dir, &outgoing, &incoming)?);
-        assert!(refresh_bound_storage_pins(&state, &snapshot_dir, &outgoing, &incoming)?);
+        assert!(!storage_pins_match_retained(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
+        assert!(refresh_bound_storage_pins(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
         assert_eq!(
             storage_pins(&state, &incoming)?,
             BTreeSet::from(["game/two".to_owned()])
@@ -1515,7 +1552,12 @@ mod tests {
         )?;
         capture(&state, &root, &outgoing)?;
         invalidate_storage_pins(&state)?;
-        assert!(!storage_pins_match_retained(&state, &snapshot_dir, &outgoing, &incoming)?);
+        assert!(!storage_pins_match_retained(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
         fs::write(snapshot_dir.join("platform.sqlite"), b"corrupt")?;
         assert!(refresh_bound_storage_pins(&state, &snapshot_dir, &outgoing, &incoming).is_err());
         assert!(!state.join(STORAGE_PINS).exists());

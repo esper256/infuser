@@ -177,11 +177,17 @@ impl UploadReservation {
             };
             anyhow::ensure!(
                 available()? >= reserve.saturating_add(required),
-                fault(507, "host disk reserve cannot accommodate this upload and outstanding uploads")
+                fault(
+                    507,
+                    "host disk reserve cannot accommodate this upload and outstanding uploads"
+                )
             );
             *reserved = (*reserved).saturating_add(limit);
         }
-        Ok(Self { total, remaining: limit })
+        Ok(Self {
+            total,
+            remaining: limit,
+        })
     }
     fn check(&self, p: &Platform, root: &std::path::Path) -> Result<()> {
         let reserved = self.total.lock().unwrap();
@@ -491,7 +497,10 @@ pub(super) async fn create_build(
                         // matching, actually recorded image can be retired.
                         && job.artifact.as_ref().is_some_and(|image| image.image == server.image)
                 }),
-                fault(409, "this image still belongs to a retired managed server build")
+                fault(
+                    409,
+                    "this image still belongs to a retired managed server build"
+                )
             );
         }
         platform::storage_lifecycle::forget(tx, &key)?;
@@ -1392,17 +1401,18 @@ mod storage_tests {
     #[test]
     fn reservation_acquire_rejects_507_without_leaking_capacity() {
         let total = Arc::new(Mutex::new(20));
-        let error = match UploadReservation::acquire_with_available(
-            total.clone(), 100, 30, true, || Ok(149)
-        ) {
-            Ok(_) => panic!("accepted a reservation below the reserve floor"),
-            Err(error) => error,
-        };
+        let error =
+            match UploadReservation::acquire_with_available(total.clone(), 100, 30, true, || {
+                Ok(149)
+            }) {
+                Ok(_) => panic!("accepted a reservation below the reserve floor"),
+                Err(error) => error,
+            };
         assert_eq!(error.downcast_ref::<Fault>().unwrap().status, 507);
         assert_eq!(*total.lock().unwrap(), 20);
-        let reservation = UploadReservation::acquire_with_available(
-            total.clone(), 100, 30, true, || Ok(150)
-        ).unwrap();
+        let reservation =
+            UploadReservation::acquire_with_available(total.clone(), 100, 30, true, || Ok(150))
+                .unwrap();
         assert_eq!(*total.lock().unwrap(), 50);
         drop(reservation);
         assert_eq!(*total.lock().unwrap(), 20);

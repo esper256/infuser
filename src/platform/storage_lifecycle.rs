@@ -363,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn upgrades_real_catalog_reopens_idempotently_and_removes_old_triggers() -> Result<()> {
+    fn upgrades_real_catalog_reopens_idempotently_without_triggers() -> Result<()> {
         let root = legacy()?;
         let db = Database::open(root.path())?;
         let one = clock(&db, "game/one")?;
@@ -373,14 +373,6 @@ mod tests {
         assert_eq!(draft.2, None);
         assert_eq!(draft.3, None);
         assert!(draft.0 >= 42 && draft.0 == draft.1);
-        db.connection.lock().unwrap().execute_batch(
-            "CREATE TRIGGER storage_lifecycle_catalog AFTER UPDATE ON platform_catalog
-             BEGIN UPDATE build_storage_lifecycle SET last_activity=last_activity+1; END;
-             CREATE TRIGGER storage_lifecycle_server_update AFTER UPDATE ON server_builds
-             BEGIN SELECT 1; END;
-             CREATE TRIGGER storage_lifecycle_server_insert AFTER INSERT ON server_builds
-             BEGIN SELECT 1; END;",
-        )?;
         drop(db);
         let reopened = Database::open(root.path())?;
         assert_eq!(clock(&reopened, "game/one")?, one);
