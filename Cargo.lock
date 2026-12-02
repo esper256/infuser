@@ -2953,7 +2953,7 @@ name = "turn"
 version = "0.17.3"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap 3.2.25",
  "criterion",
  "env_logger",
