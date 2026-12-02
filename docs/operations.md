@@ -151,15 +151,25 @@ still return 507 when protected and in-grace builds fill the budget.
 **Activation is deliberate.** The absence of `storage-cleanup.mode` in the
 controller state directory disables automatic retirement. Set its contents to
 `report` for an age-eligible candidate dry run (see the service journal;
-final runtime/image guards still apply). Only after checking those candidates
-and verifying a restorable, matching content/catalog/world backup should an
-operator set it to `delete`. Set it to `off` or remove it to stop new automatic
+final runtime/image guards still apply). Only after checking those candidates,
+adopting the updated updater helper, taking a verified rollback snapshot whose
+private storage pins match the running release, and verifying a restorable,
+matching content/catalog/world backup should an operator set it to `delete`.
+See [rollback storage pins](update-rollback.md#automatic-storage-expiration). Set it to `off` or remove it to stop new automatic
 retirements. An invalid mode fails closed. Older binaries ignore this marker,
 so it does not make their strict TOML configuration unreadable. Check the
-marker before starting a restored backup or enabling a rollback. Catalog
-retirement and a filesystem-cleanup intent commit together; confirmed prior
-retirements are retried even when automatic expiration is off. Incomplete
-cleanup cannot erase a newly recreated build ID. The existing staging recovery
+marker before starting a restored backup or enabling a rollback. Missing,
+invalid or release-mismatched rollback pins block automatic deletion. The trial
+release's probation marker also holds cleanup. Do not use an older manual
+snapshot helper against the same running release after enabling deletion.
+Catalog
+retirement and a filesystem-cleanup intent commit together. A snapshot-pinned
+unused catalog row can retire on schedule, but its paired artifact and managed
+job bytes stay on disk until a newer verified snapshot no longer references
+that build. This avoids permanently pinning every legacy row through repeated
+snapshots. Turning expiration off/report-only also pauses previously queued
+automatic physical deletion; explicit manual removal retries remain enabled.
+Incomplete cleanup cannot erase a newly recreated build ID. The existing staging recovery
 clears only owned upload/packaging work after prior workers are gone; managed
 server packaging cleans its own orphaned jobs. Arbitrary untracked directories
 or operator images are not blindly pruned.
