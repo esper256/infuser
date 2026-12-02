@@ -36,6 +36,7 @@ struct StoragePins {
     snapshot_sha256: String,
     captured_at: u64,
     daemon_release: String,
+    #[serde(rename = "build_keys")]
     builds: BTreeSet<String>,
 }
 
@@ -45,10 +46,13 @@ fn valid_build_key(key: &str) -> bool {
     })
 }
 
+fn valid_daemon_release(value: &str) -> bool {
+    valid_release(value) || (value == "development" && crate::BUILD_SHA == "development")
+}
 fn validate_pins(pins: &StoragePins) -> Result<()> {
     ensure!(pins.version == 1, "unsupported storage rollback pins");
     ensure!(
-        valid_release(&pins.snapshot_release) && valid_release(&pins.daemon_release),
+        valid_release(&pins.snapshot_release) && valid_daemon_release(&pins.daemon_release),
         "invalid storage rollback release"
     );
     ensure!(
@@ -157,7 +161,7 @@ fn read_storage_pins(state_dir: &Path) -> Result<Option<StoragePins>> {
 pub(crate) fn storage_pins(state_dir: &Path, daemon_release: &str) -> Result<BTreeSet<String>> {
     let pins = read_storage_pins(state_dir)?.context("storage rollback pins are missing")?;
     ensure!(
-        valid_release(daemon_release) && pins.daemon_release == daemon_release,
+        valid_daemon_release(daemon_release) && pins.daemon_release == daemon_release,
         "storage rollback pins belong to a different daemon release"
     );
     Ok(pins.builds)
@@ -190,7 +194,7 @@ fn write_storage_pins(state_dir: &Path, pins: &StoragePins) -> Result<()> {
 
 /// Updater binding happens only after capture and before incoming daemon startup.
 pub(crate) fn bind_storage_pins(state_dir: &Path, daemon_release: &str) -> Result<()> {
-    ensure!(valid_release(daemon_release), "invalid storage rollback daemon release");
+    ensure!(valid_daemon_release(daemon_release), "invalid storage rollback daemon release");
     let _lock = storage_lock(state_dir, true)?.context("storage rollback lock unavailable")?;
     let Some(mut pins) = read_storage_pins(state_dir)? else {
         return Ok(());
