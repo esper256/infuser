@@ -1,6 +1,15 @@
 //! Display authorship is independent of the publishing owner and credentials.
 use super::*;
 
+/// Display-only credit for a gifted game. The picture is one of the bundled avatars.
+pub(super) fn community() -> Value {
+    json!({
+        "id": "infuser-community",
+        "name": "Infuser Community",
+        "avatar": "pocket-arcade",
+    })
+}
+
 pub(super) fn credits(data: &platform::Data, app: &str) -> Vec<Value> {
     let keys: Vec<_> = data.author_credits.get(app).map_or_else(
         || data.owners.get(app).into_iter().collect(),

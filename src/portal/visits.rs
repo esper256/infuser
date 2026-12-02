@@ -210,10 +210,11 @@ impl Platform {
         let _guard = self.publishing.lock().unwrap();
         let state = self.controller.snapshot();
         let data = self.db.read()?;
-        let missing = data.visits.values().filter(|v| v.active(now())).any(|v| {
-            v.games
-                .iter()
-                .any(|a| data.apps.contains_key(a) && data.deployment_for(a, &v.host).is_none())
+        let missing = data.apps.keys().any(|app| {
+            data.groups.names.keys().any(|group| {
+                data.deployment_entitled(group, app, now()).is_some()
+                    && data.deployment_for(app, group).is_none()
+            })
         });
         let changed = data.deployments.iter().any(|(id, dep)| {
             data.apps.get(&dep.app).is_some_and(|a| {
@@ -231,16 +232,16 @@ impl Platform {
             return Ok(());
         }
         self.db.edit(|d| {
-            let pairs: Vec<_> = d
-                .visits
-                .values()
-                .filter(|v| v.active(now()))
-                .flat_map(|v| v.games.iter().map(|a| (a.clone(), v.host.clone())))
-                .collect();
-            for (app, group) in pairs {
-                if d.apps.contains_key(&app) {
-                    d.ensure_deployment(&app, &group)?;
+            let mut pairs = Vec::new();
+            for app in d.apps.keys() {
+                for group in d.groups.names.keys() {
+                    if d.deployment_entitled(group, app, now()).is_some() {
+                        pairs.push((app.clone(), group.clone()));
+                    }
                 }
+            }
+            for (app, group) in pairs {
+                d.ensure_deployment(&app, &group)?;
             }
             for (id, dep) in &mut d.deployments {
                 let Some(latest) = d.apps.get(&dep.app) else {
@@ -301,16 +302,15 @@ impl Platform {
             })?;
         }
         for (id, dep) in &d.deployments {
-            if (!d.apps.get(&dep.app).is_some_and(|a| a.listed)
-                || !d
-                    .active_visit(&dep.group, now())
-                    .is_some_and(|(_, v)| v.games.contains(&dep.app)))
+            let keep = d.apps.get(&dep.app).is_some_and(|game| game.listed)
+                && d.deployment_entitled(&dep.group, &dep.app, now()).is_some();
+            if !keep
                 && self
                     .controller
                     .snapshot()
                     .games
                     .get(id)
-                    .is_some_and(|i| i.reserved())
+                    .is_some_and(|instance| instance.reserved())
             {
                 self.controller.stop(id)?;
             }

@@ -61,7 +61,17 @@ impl Data {
                     && (self.groups.app(&launch.app) == visit.host
                         || visit.games.contains(&launch.app))
             }
-            None => launch.deployment.is_none() && self.groups.allows(&launch.email, &launch.app),
+            None => match launch.deployment.as_deref() {
+                Some(runtime) => {
+                    let group = self.deployment_group(runtime);
+                    self.groups.member(&launch.email) == group
+                        && matches!(
+                            self.deployment_entitled(group, &launch.app, time),
+                            Some(gifts::Entitlement::Gift { .. })
+                        )
+                }
+                None => self.groups.allows(&launch.email, &launch.app),
+            },
         };
         allowed.then_some(()).ok_or(LaunchEnd::AccessRevoked)
     }

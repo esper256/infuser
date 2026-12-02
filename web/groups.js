@@ -24,6 +24,7 @@ export function initGroups({me,api,onRename}) {
   const close=el('button','×');close.className='close';close.setAttribute('aria-label','Close groups');close.onclick=()=>dialog.close();heading.append(title,close);
   const list=el('div');list.className='group-list';const error=el('p');error.setAttribute('role','status');
   dialog.append(heading,list,error);
+  let giftBody=null;
   const health=el('details'),healthBody=el('div');health.id='operator-health';health.append(el('summary','Host health'),healthBody);dialog.append(health);
   health.addEventListener('toggle',async()=>{
     if(!health.open)return;
@@ -54,6 +55,42 @@ export function initGroups({me,api,onRename}) {
       }
       list.append(row);
     }
+    if(!giftBody)return;
+    giftBody.replaceChildren(el('p','Loading gifts…'));
+    try{
+      const gifts=await api('/api/operator/gifts');
+      giftBody.replaceChildren();
+      if(!gifts.enabled){giftBody.append(el('p','Enable gifts in the host configuration to share a game with every group.'));return;}
+      for(const gift of gifts.gifts){
+        const row=el('div'),label=el('span',gift.title),withdraw=el('button','Withdraw');
+        row.className='group-row';withdraw.type='button';withdraw.setAttribute('aria-label','Withdraw '+gift.title);
+        withdraw.onclick=async()=>{try{await api('/api/operator/gifts/'+encodeURIComponent(gift.id),{method:'DELETE'});await load();}catch(problem){error.textContent=problem.message;}};
+        row.append(label,withdraw);giftBody.append(row);
+      }
+      const form=el('form'),games=el('fieldset'),submit=el('button','Gift to every group');
+      form.className='group-form';games.append(el('legend','Games'));submit.type='submit';
+      const gifted=new Set(gifts.gifts.map(gift=>gift.app));
+      for(const game of gifts.games){
+        if(game.unavailable){giftBody.append(el('p',game.title+' · '+game.unavailable));continue;}
+        if(gifted.has(game.id))continue;
+        const label=el('label'),box=el('input');
+        box.type='checkbox';box.value=game.id;
+        label.append(box,document.createTextNode(game.title+' · '+(gifts.groups[game.group]||game.group)));
+        games.append(label);
+      }
+      if(!games.querySelector('input'))games.append(el('p','No other published games are ready to gift.'));
+      form.append(games,submit);
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        const chosen=[...games.querySelectorAll('input:checked')].map(input=>input.value);
+        if(!chosen.length){error.textContent='Choose a game to gift.';return;}
+        submit.disabled=true;error.textContent='';
+        try{for(const app of chosen)await api('/api/operator/gifts',{method:'POST',body:JSON.stringify({app})});await load();}
+        catch(problem){error.textContent=problem.message;}
+        finally{submit.disabled=false;}
+      };
+      giftBody.append(form);
+    }catch(problem){giftBody.replaceChildren(el('p',problem.message));}
   }
   function editName(group,row,label,view,rename){
     const form=el('form'),input=el('input'),save=el('button','Save'),cancel=el('button','Cancel');
@@ -78,6 +115,8 @@ export function initGroups({me,api,onRename}) {
     for(const [name,label,type,max] of [['name','Group name','text'],['admin_email',"Admin’s Google email",'email',253],['admin_name',"Admin’s display name",'text',40]]){
       const field=el('label',label),input=el('input');input.name=name;input.type=type;input.required=true;if(max)input.maxLength=max;field.append(input);form.append(field);}
     const create=el('button','Create group');form.append(create);details.append(form);dialog.append(details);
+    const giftDetails=el('details'),giftSummary=el('summary','Gift a game');
+    giftBody=el('div');giftDetails.append(giftSummary,giftBody);dialog.append(giftDetails);
     form.onsubmit=async event=>{event.preventDefault();create.disabled=true;error.textContent='';
       try{await api('/api/operator/groups',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(form)))});form.reset();details.open=false;await load();error.textContent='Created. Their admin can sign in with that Google account. No email is sent.';}
       catch(problem){error.textContent=problem.message;}finally{create.disabled=false;}};

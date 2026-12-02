@@ -105,6 +105,7 @@ pub(super) fn initialize(c: &mut Connection) -> Result<()> {
         ("private_groups", "data"),
         ("deployments", "data"),
         ("visits", "data"),
+        ("gifts", "data"),
         ("server_builds", "declaration"),
         ("game_urls", "declaration"),
         ("sdk_manifests", "declaration"),

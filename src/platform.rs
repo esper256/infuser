@@ -19,6 +19,7 @@ pub(crate) use activity::{SessionEnded, denied};
 pub(crate) mod channels;
 mod chat;
 pub mod deployments;
+pub mod gifts;
 pub mod groups;
 pub mod house_calls;
 pub mod identity;
@@ -196,6 +197,8 @@ pub struct Data {
     #[serde(skip)]
     pub visits: BTreeMap<String, visits::Visit>,
     #[serde(skip)]
+    pub gifts: gifts::Records,
+    #[serde(skip)]
     pub server_builds: BTreeMap<String, crate::server_package::Job>,
     #[serde(skip)]
     pub groups: groups::Groups,
@@ -264,6 +267,8 @@ pub(crate) fn decode_catalog(c: &Connection, raw: &str) -> Result<Data> {
     data.deployments = serde_json::from_str(&raw)?;
     let raw: String = c.query_row("SELECT data FROM visits WHERE id=1", [], |r| r.get(0))?;
     data.visits = serde_json::from_str(&raw)?;
+    let raw: String = c.query_row("SELECT data FROM gifts WHERE id=1", [], |r| r.get(0))?;
+    data.gifts = serde_json::from_str(&raw)?;
     let mut statement = c.prepare("SELECT app,declaration FROM game_urls")?;
     for row in statement.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (app, declaration) = row?;
@@ -333,6 +338,10 @@ fn encode_catalog(tx: &Transaction<'_>, data: &mut Data) -> Result<String> {
     tx.execute(
         "UPDATE visits SET data=?1 WHERE id=1",
         [serde_json::to_string(&data.visits)?],
+    )?;
+    tx.execute(
+        "UPDATE gifts SET data=?1 WHERE id=1",
+        [serde_json::to_string(&data.gifts)?],
     )?;
     for (key, job) in &data.server_builds {
         tx.execute("INSERT INTO server_builds(build_key,declaration) VALUES(?1,?2) ON CONFLICT(build_key) DO UPDATE SET declaration=excluded.declaration WHERE declaration!=excluded.declaration",params![key,serde_json::to_string(job)?])?;
@@ -512,6 +521,14 @@ impl Database {
         metadata::initialize(&c)?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS deployments(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL); INSERT OR IGNORE INTO deployments VALUES(1,'{}');")?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS visits(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL); INSERT OR IGNORE INTO visits VALUES(1,'{}');")?;
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS gifts(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)",
+            [],
+        )?;
+        c.execute(
+            "INSERT OR IGNORE INTO gifts(id,data) VALUES(1,?1)",
+            [serde_json::to_string(&gifts::Records::default())?],
+        )?;
         channels::initialize(&mut c)?;
         screenshots::initialize(&c)?;
         house_calls::initialize(&c)?;
