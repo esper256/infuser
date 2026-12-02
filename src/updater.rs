@@ -1296,6 +1296,96 @@ pub async fn rollback(config: &Settings, service: &dyn Service) -> Result<String
     ))
 }
 
+// The updater owns the private rollback directory and is already serialized
+// by update.lock. Recovery is independent of whether GitHub has a new release.
+async fn repair_retained_storage_pins(
+    config: &Settings,
+    service: &dyn Service,
+    state_dir: &Path,
+) -> Result<bool> {
+    ensure!(
+        !config.state_dir.join("pending.json").exists(),
+        "storage rollback pins held during interrupted update recovery"
+    );
+    match fs::symlink_metadata(crate::probation::marker_path(state_dir)) {
+        Ok(_) => bail!("storage rollback pins held during update probation"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let current = linked_release(&config.install_dir, "current")?;
+    let current_name = release_label(&current)?;
+    let running = build_id(&current)?;
+    let rollback_root = config.state_dir.join("rollback");
+    let latest: crate::rollback::Snapshot =
+        serde_json::from_slice(&fs::read(rollback_root.join("latest.json"))?)?;
+    ensure!(
+        latest.version == 1 && latest.verified
+            && crate::rollback::valid_release(&latest.release),
+        "invalid retained rollback snapshot record"
+    );
+    // A manual snapshot names current; a pre-update snapshot names previous.
+    ensure!(
+        latest.release == current_name
+            || linked_release(&config.install_dir, "previous")
+                .and_then(|path| release_label(&path))
+                .is_ok_and(|previous| previous == latest.release),
+        "retained rollback snapshot does not match current or previous release"
+    );
+    let directory = rollback_root.join(&latest.release);
+    if crate::rollback::storage_pins_match_retained(
+        state_dir, &directory, &latest.release, &running,
+    )? {
+        return Ok(false);
+    }
+    // Hold deletion before health verification or database rehash.
+    crate::rollback::invalidate_storage_pins(state_dir)?;
+    ensure!(
+        tokio::time::timeout(Duration::from_secs(3), service.trial(&running)).await??
+            == Trial::ServingWrites,
+        "storage rollback pins require a healthy matching daemon accepting writes"
+    );
+    crate::rollback::refresh_bound_storage_pins(
+        state_dir, &directory, &latest.release, &running,
+    )
+}
+
+async fn maintain_storage_pins(config: &Settings, service: &dyn Service) {
+    let Ok(state_dir) = platform_state_dir(&config.controller_config) else {
+        return;
+    };
+    if !crate::platform::storage_lifecycle::enabled(&state_dir) {
+        return;
+    }
+    let warning_file = config.state_dir.join("storage-pin-warnings.json");
+    match repair_retained_storage_pins(config, service, &state_dir).await {
+        Ok(repaired) => {
+            let had_warning = fs::remove_file(&warning_file).is_ok();
+            if repaired || had_warning {
+                tracing::info!("verified rollback artifact pins recovered; storage cleanup may resume");
+            }
+        }
+        Err(error) => {
+            let invalidation = crate::rollback::invalidate_storage_pins(&state_dir);
+            let message: String = match invalidation {
+                Ok(()) => error.to_string(),
+                Err(failure) => format!("{error}; could not invalidate pins: {failure}"),
+            }.chars().take(512).collect();
+            let time = crate::controller::now();
+            // Updater timer runs a new process. Throttle private journal warnings.
+            let mut warnings: BTreeMap<String, u64> = fs::read(&warning_file)
+                .ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
+            warnings.retain(|_, at| time.saturating_sub(*at) < 15 * 60);
+            if warnings.len() < 32 && !warnings.contains_key(&message) {
+                tracing::warn!(reason = %message, "storage cleanup held; updater will retry verified pin recovery");
+                warnings.insert(message, time);
+                if let Ok(bytes) = serde_json::to_vec(&warnings) {
+                    let _ = write_atomic(&warning_file, &bytes);
+                }
+            }
+        }
+    }
+}
+
 /// `source` and `service` are injectable so the entire update/rollback journey can run locally.
 pub async fn update(
     config: &Settings,
@@ -1389,6 +1479,7 @@ pub async fn update(
     if let Some(message) = resume_held_current(config, service).await? {
         return Ok(message);
     }
+    maintain_storage_pins(config, service).await;
     service
         .report(Report {
             release: None,
@@ -1701,6 +1792,62 @@ pub async fn update(
 mod trial_tests {
     use super::*;
     use std::{path::PathBuf, sync::Mutex, time::Duration};
+
+    struct PinService(Trial);
+    #[async_trait]
+    impl Service for PinService {
+        async fn check(&self, _: &Path) -> Result<()> { Ok(()) }
+        async fn restart(&self) -> Result<()> { Ok(()) }
+        async fn healthy(&self, _: &str) -> Result<bool> { Ok(self.0 != Trial::Unreachable) }
+        async fn trial(&self, _: &str) -> Result<Trial> { Ok(self.0) }
+    }
+
+    #[tokio::test]
+    async fn ordinary_updater_recovers_pins_only_for_verified_running_lineage() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = dir.path().join("state");
+        fs::create_dir(&state)?;
+        let old = "a".repeat(40);
+        let current = "b".repeat(40);
+        let install = dir.path().join("install");
+        let releases = install.join("releases");
+        fs::create_dir_all(releases.join(&old))?;
+        fs::create_dir_all(releases.join(&current))?;
+        symlink(releases.join(&old), install.join("previous"))?;
+        symlink(releases.join(&current), install.join("current"))?;
+        let updater = dir.path().join("updater");
+        fs::create_dir(&updater)?;
+        let cfg = dir.path().join("controller.toml");
+        fs::write(&cfg, format!("[controller]\nstate_dir={state:?}\n"))?;
+        fs::write(state.join("storage-cleanup.mode"), "report\n")?;
+        let db = rusqlite::Connection::open(state.join("platform.sqlite"))?;
+        db.execute_batch(
+            "CREATE TABLE platform_catalog(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
+             INSERT INTO platform_catalog VALUES(1,'{\"builds\":{\"game/one\":{}}}');",
+        )?;
+        drop(db);
+        crate::rollback::capture(&state, &updater.join("rollback"), &old)?;
+        let config = Settings {
+            repository: "example/infuser".into(),
+            install_dir: install.clone(),
+            state_dir: updater,
+            controller_config: cfg,
+            service: "infuser.service".into(),
+            health_url: health(),
+        };
+        crate::rollback::invalidate_storage_pins(&state)?;
+        maintain_storage_pins(&config, &PinService(Trial::OnProbation)).await;
+        assert!(crate::rollback::storage_pins(&state, &current).is_err());
+        maintain_storage_pins(&config, &PinService(Trial::ServingWrites)).await;
+        assert_eq!(
+            crate::rollback::storage_pins(&state, &current)?,
+            std::collections::BTreeSet::from(["game/one".into()])
+        );
+        fs::remove_file(install.join("previous"))?;
+        maintain_storage_pins(&config, &PinService(Trial::ServingWrites)).await;
+        assert!(crate::rollback::storage_pins(&state, &current).is_err());
+        Ok(())
+    }
 
     #[test]
     fn health_json_distinguishes_a_held_candidate_from_one_accepting_writes() {
