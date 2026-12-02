@@ -458,7 +458,7 @@ async fn main() -> Result<()> {
                     tracing::warn!("feedback retention cleanup failed");
                 }
                 if let Err(error) = p.cleanup_storage_at(now()) {
-                    tracing::warn!(%error, "storage lifecycle cleanup paused");
+                    p.warn_storage_cleanup(&error);
                 }
                 Ok(())
             })
