@@ -996,10 +996,19 @@ impl Platform {
         let _guard = self.publishing.lock().unwrap();
         let state = self.controller.snapshot();
         let retired = self.db.edit_transaction(|d, tx| {
-            if automatic
-                && !platform::storage_lifecycle::record_candidates(tx, d, time)?.contains(&key)
-            {
-                return Ok(false);
+            if automatic {
+                // The caller holds the cross-process storage lock. Recheck mode
+                // and pins before committing, not just when taking a snapshot.
+                if self.storage_mode()? != "delete" {
+                    return Ok(false);
+                }
+                // Valid snapshot pins gate retirement. Snapshot-pinned bytes
+                // remain on disk after catalog retirement until a newer
+                // snapshot no longer references them.
+                let _pins = crate::rollback::storage_pins(&self.config().controller.state_dir, crate::BUILD_SHA)?;
+                if !platform::storage_lifecycle::record_candidates(tx, d, time)?.contains(&key) {
+                    return Ok(false);
+                }
             }
             let raw: String =
                 tx.query_row("SELECT data FROM native_v1 WHERE id=1", [], |r| r.get(0))?;
@@ -1039,8 +1048,8 @@ impl Platform {
                 l.end(time, platform::LaunchEnd::BuildRemoved);
             }
             tx.execute(
-                "INSERT OR IGNORE INTO storage_pending_delete(build_key) VALUES(?1)",
-                [&key],
+                "INSERT OR IGNORE INTO storage_pending_delete(build_key,automatic) VALUES(?1,?2)",
+                rusqlite::params![&key, automatic],
             )?;
             d.builds.remove(&key);
             Ok(true)
@@ -1055,6 +1064,26 @@ impl Platform {
         // Older compatible binaries do not know about the queue. If one recreated
         // this ID during rollback, never delete the new catalog's artifacts.
         if !self.db.catalog()?.builds.contains_key(key) {
+            let automatic: bool = match self.db.connection.lock().unwrap().query_row(
+                "SELECT automatic FROM storage_pending_delete WHERE build_key=?1",
+                [key],
+                |r| r.get(0),
+            ) {
+                Ok(automatic) => automatic,
+                Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(()),
+                Err(error) => return Err(error.into()),
+            };
+            if automatic {
+                if self.storage_mode()? != "delete" {
+                    return Ok(());
+                }
+                if crate::rollback::storage_pins(&self.config().controller.state_dir, crate::BUILD_SHA)?.contains(key) {
+                    // The logical row is retired, allowing the next snapshot
+                    // to stop pinning it. The old snapshot can still restore
+                    // it because the artifact and managed job remain intact.
+                    return Ok(());
+                }
+            }
             let path = self.root().join(key);
             match std::fs::remove_dir_all(&path) {
                 Ok(()) => {}
@@ -1081,13 +1110,31 @@ impl Platform {
         self.cleanup_storage_excluding(time, None)
     }
 
-    fn cleanup_storage_excluding(&self, time: u64, excluded: Option<&str>) -> Result<usize> {
-        let mode = match std::fs::read_to_string(self.config().controller.state_dir.join("storage-cleanup.mode")) {
-            Ok(raw) => raw.trim().to_owned(),
+    fn storage_mode(&self) -> Result<String> {
+        let path = self.config().controller.state_dir.join("storage-cleanup.mode");
+        let mode = match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() && meta.len() <= 64 => std::fs::read_to_string(&path)?.trim().to_owned(),
+            Ok(_) => anyhow::bail!("invalid storage-cleanup.mode file"),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => "off".to_owned(),
             Err(error) => return Err(error.into()),
         };
-        ensure!(matches!(mode.as_str(), "off" | "report" | "delete"), "invalid storage-cleanup.mode");
+        anyhow::ensure!(matches!(mode.as_str(), "off" | "report" | "delete"), "invalid storage-cleanup.mode");
+        Ok(mode)
+    }
+
+    fn cleanup_storage_excluding(&self, time: u64, excluded: Option<&str>) -> Result<usize> {
+        let state = &self.config().controller.state_dir;
+        // The automatic updater's candidate must not retire files while its
+        // database trial is held; a rollback could restore the old catalog.
+        match std::fs::symlink_metadata(crate::probation::marker_path(state)) {
+            Ok(_) => return Ok(0),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        let Some(_storage_lock) = crate::rollback::storage_lock(state, false)? else {
+            return Ok(0);
+        };
+        let mode = self.storage_mode()?;
 
         // Retry only explicit, durable previous retirements; never scan arbitrary
         // directories, and never remove files for a newly recreated build ID.
@@ -1108,12 +1155,21 @@ impl Platform {
         if mode == "off" {
             return Ok(0);
         }
+        let pins = match crate::rollback::storage_pins(state, crate::BUILD_SHA) {
+            Ok(pins) => Some(pins),
+            Err(error) if mode == "report" => {
+                tracing::warn!(%error, "rollback pins unavailable; delete mode would be blocked");
+                None
+            }
+            Err(error) => return Err(error),
+        };
         let candidates = self.db.edit_transaction(|d, tx| {
             platform::storage_lifecycle::record_candidates(tx, d, time)
         })?;
         if mode == "report" {
             for key in &candidates {
-                tracing::info!(build = %key, "storage expiration candidate (report only; final guards still apply)");
+                let snapshot_pinned = pins.as_ref().is_some_and(|p| p.contains(key));
+                tracing::info!(build = %key, snapshot_pinned, "storage expiration candidate (report only; final guards still apply)");
             }
             return Ok(0);
         }
@@ -1147,6 +1203,9 @@ pub(super) async fn remove_build(
     ensure!(slug(&app) && slug(&build), fault(400, "invalid ID"));
     tokio::task::spawn_blocking(move || -> Result<()> {
         let _mutation = mutation;
+        let Some(_storage_lock) = crate::rollback::storage_lock(&p.config().controller.state_dir, false)? else {
+            return Err(fault(503, "storage snapshot or cleanup is busy; retry removal shortly"));
+        };
         p.retire_build(&app, &build, now(), false)?;
         p.finish_retired_build(&build_key(&app, &build))
     })
