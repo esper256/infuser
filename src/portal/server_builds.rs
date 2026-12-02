@@ -64,11 +64,12 @@ impl Platform {
                 .get(&key)
                 .is_some_and(|j| j.state == Phase::Ready);
             self.packager.cleanup(&state.owner, &key, !preserve).await?;
-            self.db.edit(|d| {
+            self.db.edit_transaction(|d, tx| {
                 if let Some(job) = d.server_builds.get_mut(&key) && matches!(job.state,Phase::Packaging|Phase::Checking) {
                         job.state = Phase::Failed;
                         job.error = Some("packaging_interrupted".into());
                         job.log("The controller restarted during packaging. Retry this sealed build or upload a new build.");
+                        platform::storage_lifecycle::touch(tx, &key, now())?;
                 }
                 Ok(())
             })?;
@@ -157,7 +158,7 @@ impl Platform {
         )? {
             return Ok(());
         }
-        self.db.edit(|d| {
+        self.db.edit_transaction(|d, tx| {
             let job = d
                 .server_builds
                 .get_mut(&key)
@@ -167,19 +168,21 @@ impl Platform {
             job.started = now();
             job.error = None;
             job.log("Packaging started.");
+            platform::storage_lifecycle::touch(tx, &key, now())?;
             Ok(())
         })?;
         tracing::info!(job = %key, attempt = job.attempt + 1, "Server packaging started");
         let db = self.db.clone();
         let progress_key = key.clone();
         let progress: Progress = Arc::new(move |state, line| {
-            db.edit(|d| {
+            db.edit_transaction(|d, tx| {
                 let job = d
                     .server_builds
                     .get_mut(&progress_key)
                     .ok_or_else(|| fault(404, "server build disappeared"))?;
                 job.state = state;
                 job.log(line);
+                platform::storage_lifecycle::touch(tx, &progress_key, now())?;
                 Ok(())
             })
         });
@@ -212,7 +215,7 @@ impl Platform {
         }
         // Even an engine failure must prove cleanup before releasing capacity.
         self.packager.cleanup(&owner, &key, result.is_err()).await?;
-        self.db.edit(|d| {
+        self.db.edit_transaction(|d, tx| {
             let job = d.server_builds.get_mut(&key).ok_or_else(|| fault(404,"server build disappeared"))?;
             match result {
                 Ok(artifact) => {
@@ -228,6 +231,7 @@ impl Platform {
                     job.log(&format!("{error:#}"));
                 }
             }
+            platform::storage_lifecycle::touch(tx, &key, now())?;
             Ok(())
         })?;
         self.controller.release_build(&key)?;
@@ -313,7 +317,7 @@ pub(super) async fn upload(
                 <= p.config().controller.content_budget_mb * 1024 * 1024,
             fault(507, "installation content budget is full; remove an unused build or wait for eligible storage cleanup")
         );
-        p.ensure_publish_disk()?;
+        p.ensure_publish_disk(size.saturating_mul(2))?;
         std::fs::rename(staged.file.path(), &target)?;
         std::fs::File::open(target.parent().unwrap())?.sync_all()?;
         p.db.record_server_build_file(&key, path.clone(), size)?;
@@ -368,12 +372,13 @@ pub(super) async fn start(
                 )
             );
             let _guard = p.publishing.lock().unwrap();
-            p.db.edit(|d| {
+            p.db.edit_transaction(|d, tx| {
                 let job = d.server_builds.get_mut(&key).unwrap();
                 job.state = Phase::Queued;
                 job.error = None;
                 job.logs.clear();
                 job.log("Queued; packaging starts when host capacity is available.");
+                platform::storage_lifecycle::touch(tx, &key, now())?;
                 Ok(())
             })?;
         }
