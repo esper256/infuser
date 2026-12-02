@@ -184,8 +184,8 @@ impl DockerWorker {
         );
         let docker_disk = rustix::fs::statvfs(docker_root)?;
         let state_disk = rustix::fs::statvfs(&self.settings.state_dir)?;
-        let same_disk = fs::metadata(docker_root)?.dev()
-            == fs::metadata(&self.settings.state_dir)?.dev();
+        let same_disk =
+            fs::metadata(docker_root)?.dev() == fs::metadata(&self.settings.state_dir)?.dev();
         let mib = crate::publish_limits::MIB;
         let reserve = self.settings.disk_reserve_mb.saturating_mul(mib);
         // The bounded state-side workspace can hold 128 MiB source, 128 MiB
@@ -193,19 +193,25 @@ impl DockerWorker {
         // GiB for file metadata and fixed recipe overhead, not disk capacity.
         let state_work = 1024 * mib;
         // Publisher staging and one precompressed sibling can overlap.
-        let publisher_room = (crate::publish_limits::ADMISSION_SLOTS as u64 + 1)
-            * crate::publish_limits::FILE_BYTES;
+        let publisher_room =
+            (crate::publish_limits::ADMISSION_SLOTS as u64 + 1) * crate::publish_limits::FILE_BYTES;
         let docker_work = 2048 * mib;
         ensure!(
             state_disk.f_bavail.saturating_mul(state_disk.f_frsize)
-                >= reserve.saturating_add(state_work).saturating_add(publisher_room),
+                >= reserve
+                    .saturating_add(state_work)
+                    .saturating_add(publisher_room),
             "packaging needs 1 GiB of state workspace and publisher headroom above the host disk reserve"
         );
         ensure!(
             docker_disk.f_bavail.saturating_mul(docker_disk.f_frsize)
-                >= reserve.saturating_add(docker_work).saturating_add(
-                    if same_disk { state_work.saturating_add(publisher_room) } else { 0 }
-                ),
+                >= reserve
+                    .saturating_add(docker_work)
+                    .saturating_add(if same_disk {
+                        state_work.saturating_add(publisher_room)
+                    } else {
+                        0
+                    }),
             "packaging needs 2 GiB of Docker working space plus shared-filesystem staging above the host disk reserve"
         );
         let lock = fs::read(source.join("package-lock.json"))

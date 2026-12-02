@@ -206,7 +206,11 @@ fn aged_candidates(
 /// launch rows hydrated. This records grace periods, not deletion authority.
 /// Filesystem, native handoff and controller reservations are checked by the
 /// removal path; all references must still be rechecked at actual removal.
-pub(crate) fn record_candidates(tx: &Transaction<'_>, data: &Data, time: u64) -> Result<Vec<String>> {
+pub(crate) fn record_candidates(
+    tx: &Transaction<'_>,
+    data: &Data,
+    time: u64,
+) -> Result<Vec<String>> {
     let current = data
         .apps
         .iter()
@@ -271,8 +275,17 @@ mod tests {
         publish(&c, "two", "publication-two")?;
         publish(&c, "three", "publication-three")?;
         publish(&c, "two", "publication-two-again")?;
-        c.execute_batch("UPDATE platform SET data=json_set(data,'$.apps.game.listed',json('false'));")?;
-        assert_eq!(c.query_row("SELECT value FROM build_storage_sequence WHERE id=1", [], |r| r.get::<_, u64>(0))?, 4);
+        c.execute_batch(
+            "UPDATE platform SET data=json_set(data,'$.apps.game.listed',json('false'));",
+        )?;
+        assert_eq!(
+            c.query_row(
+                "SELECT value FROM build_storage_sequence WHERE id=1",
+                [],
+                |r| r.get::<_, u64>(0)
+            )?,
+            4
+        );
         initialize(&mut c)?;
         let tx = c.transaction()?;
         let current = BTreeMap::from([("game".into(), "game/two".into())]);
@@ -292,9 +305,7 @@ mod tests {
             )?
             .is_empty()
         );
-        assert!(
-            aged_candidates(&tx, &current, BTreeSet::new(), now + SUCCESS_GRACE)?.is_empty()
-        );
+        assert!(aged_candidates(&tx, &current, BTreeSet::new(), now + SUCCESS_GRACE)?.is_empty());
         tx.commit()?;
         Ok(())
     }
@@ -311,9 +322,7 @@ mod tests {
         )?;
         touch(&tx, "game/draft", now + DRAFT_AGE - 1)?;
         let current = BTreeMap::from([("game".into(), "game/one".into())]);
-        assert!(
-            aged_candidates(&tx, &current, BTreeSet::new(), now + DRAFT_AGE - 1)?.is_empty()
-        );
+        assert!(aged_candidates(&tx, &current, BTreeSet::new(), now + DRAFT_AGE - 1)?.is_empty());
         let candidates = aged_candidates(&tx, &current, BTreeSet::new(), now + DRAFT_AGE)?;
         assert!(candidates.contains(&"game/two".into()));
         assert!(candidates.contains(&"game/three".into()));

@@ -41,9 +41,8 @@ struct StoragePins {
 }
 
 fn valid_build_key(key: &str) -> bool {
-    key.split_once('/').is_some_and(|(app, build)| {
-        crate::config::slug(app) && crate::config::slug(build)
-    })
+    key.split_once('/')
+        .is_some_and(|(app, build)| crate::config::slug(app) && crate::config::slug(build))
 }
 
 fn valid_daemon_release(value: &str) -> bool {
@@ -145,7 +144,10 @@ fn read_storage_pins(state_dir: &Path) -> Result<Option<StoragePins>> {
             && meta.permissions().mode() & 0o7777 == 0o600,
         "storage rollback pins must be a private regular file owned by the state owner"
     );
-    ensure!(meta.len() <= MAX_PIN_BYTES, "storage rollback pins exceed size limit");
+    ensure!(
+        meta.len() <= MAX_PIN_BYTES,
+        "storage rollback pins exceed size limit"
+    );
     let mut body = Vec::new();
     file.take(MAX_PIN_BYTES + 1).read_to_end(&mut body)?;
     ensure!(
@@ -194,7 +196,10 @@ fn write_storage_pins(state_dir: &Path, pins: &StoragePins) -> Result<()> {
 
 /// Updater binding happens only after capture and before incoming daemon startup.
 pub(crate) fn bind_storage_pins(state_dir: &Path, daemon_release: &str) -> Result<()> {
-    ensure!(valid_daemon_release(daemon_release), "invalid storage rollback daemon release");
+    ensure!(
+        valid_daemon_release(daemon_release),
+        "invalid storage rollback daemon release"
+    );
     let _lock = storage_lock(state_dir, true)?.context("storage rollback lock unavailable")?;
     let Some(mut pins) = read_storage_pins(state_dir)? else {
         return Ok(());
@@ -238,7 +243,10 @@ fn snapshot_build_keys(path: &Path) -> Result<BTreeSet<String>> {
         bail!("verified snapshot has no platform catalog");
     };
     let shape: Option<String> = c.query_row(shape_sql, [], |r| r.get(0))?;
-    ensure!(shape.as_deref() == Some("object"), "invalid snapshot build catalog");
+    ensure!(
+        shape.as_deref() == Some("object"),
+        "invalid snapshot build catalog"
+    );
     let mut statement = c.prepare(keys_sql)?;
     let mut result = BTreeSet::new();
     let mut serialized_bound = 0u64;
@@ -246,7 +254,10 @@ fn snapshot_build_keys(path: &Path) -> Result<BTreeSet<String>> {
         let key = row?;
         ensure!(valid_build_key(&key), "invalid snapshot build key");
         serialized_bound += key.len() as u64 + 3; // quotes and delimiter
-        ensure!(serialized_bound <= MAX_PIN_BYTES, "snapshot build catalog exceeds size limit");
+        ensure!(
+            serialized_bound <= MAX_PIN_BYTES,
+            "snapshot build catalog exceeds size limit"
+        );
         result.insert(key);
     }
     Ok(result)

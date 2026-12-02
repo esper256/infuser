@@ -1279,7 +1279,8 @@ async fn storage_cleanup_preserves_current_previous_and_saves() -> Result<()> {
             settings: cfg.controller.clone(),
         }),
     )?))?;
-    let (_, token) = p.db.edit(|d| platform::credential(d, "lifecycle", "publish", "test"))?;
+    let (_, token) =
+        p.db.edit(|d| platform::credential(d, "lifecycle", "publish", "test"))?;
     let router = portal::router(p.clone());
     let request = |method, path: &str, body| {
         router.clone().oneshot(
@@ -1420,7 +1421,11 @@ async fn storage_cleanup_preserves_current_previous_and_saves() -> Result<()> {
         assert!(data.builds.contains_key(&format!("lifecycle/{build}")));
         assert!(content.join(build).join("index.html").is_file());
         assert_eq!(
-            std::fs::read(content.join(build).join("infuser-native/windows-x86_64.zip"))?,
+            std::fs::read(
+                content
+                    .join(build)
+                    .join("infuser-native/windows-x86_64.zip")
+            )?,
             archive
         );
     }
@@ -1430,7 +1435,6 @@ async fn storage_cleanup_preserves_current_previous_and_saves() -> Result<()> {
     );
     Ok(())
 }
-
 
 #[tokio::test]
 async fn storage_cleanup_retries_retirement_and_skips_an_active_upload() -> Result<()> {
@@ -1449,7 +1453,8 @@ async fn storage_cleanup_retries_retirement_and_skips_an_active_upload() -> Resu
             settings: cfg.controller.clone(),
         }),
     )?))?;
-    let (_, token) = p.db.edit(|d| platform::credential(d, "retirement", "publish", "test"))?;
+    let (_, token) =
+        p.db.edit(|d| platform::credential(d, "retirement", "publish", "test"))?;
     let router = portal::router(p.clone());
     let request = |method, path: &str, body| {
         router.clone().oneshot(

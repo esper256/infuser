@@ -43,7 +43,9 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
         return next.run(request).await;
     }
     let (mut parts, body) = request.into_parts();
-    let Ok(Path(mut values)) = Path::<BTreeMap<String, String>>::from_request_parts(&mut parts, &p).await else {
+    let Ok(Path(mut values)) =
+        Path::<BTreeMap<String, String>>::from_request_parts(&mut parts, &p).await
+    else {
         return next.run(Request::from_parts(parts, body)).await;
     };
     let Some(app) = values.remove("app") else {
@@ -88,7 +90,11 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
         let source_app = app.clone();
         // Reclaim only expired, unprotected objects before staging a large body.
         // The incoming build is excluded even if a publisher is resuming it.
-        match tokio::task::spawn_blocking(move || platform.reclaim_under_pressure(&source_app, &key)).await {
+        match tokio::task::spawn_blocking(move || {
+            platform.reclaim_under_pressure(&source_app, &key)
+        })
+        .await
+        {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::warn!(%error, "pre-upload storage cleanup paused"),
             Err(error) => tracing::warn!(%error, "pre-upload storage worker failed"),
@@ -149,19 +155,31 @@ impl UploadReservation {
             let disk = rustix::fs::statvfs(root)?;
             anyhow::ensure!(
                 disk.f_bavail.saturating_mul(disk.f_frsize)
-                    >= p.reserve_bytes().saturating_add(*reserved).saturating_add(limit),
-                fault(507, "host disk reserve cannot accommodate this upload and outstanding uploads")
+                    >= p.reserve_bytes()
+                        .saturating_add(*reserved)
+                        .saturating_add(limit),
+                fault(
+                    507,
+                    "host disk reserve cannot accommodate this upload and outstanding uploads"
+                )
             );
             *reserved = (*reserved).saturating_add(limit);
         }
-        Ok(Self { total, remaining: limit })
+        Ok(Self {
+            total,
+            remaining: limit,
+        })
     }
     fn check(&self, p: &Platform, root: &std::path::Path) -> Result<()> {
         let reserved = self.total.lock().unwrap();
         let disk = rustix::fs::statvfs(root)?;
         anyhow::ensure!(
-            disk.f_bavail.saturating_mul(disk.f_frsize) >= p.reserve_bytes().saturating_add(*reserved),
-            fault(507, "host disk reserve changed during the upload; retry after space is available")
+            disk.f_bavail.saturating_mul(disk.f_frsize)
+                >= p.reserve_bytes().saturating_add(*reserved),
+            fault(
+                507,
+                "host disk reserve changed during the upload; retry after space is available"
+            )
         );
         Ok(())
     }
@@ -180,7 +198,10 @@ impl Drop for UploadReservation {
 }
 impl Platform {
     fn reserve_bytes(&self) -> u64 {
-        self.config().controller.disk_reserve_mb.saturating_mul(limits::MIB)
+        self.config()
+            .controller
+            .disk_reserve_mb
+            .saturating_mul(limits::MIB)
     }
     pub(super) fn ensure_publish_disk(&self) -> Result<()> {
         self.ensure_publish_disk_for(0)
@@ -190,29 +211,55 @@ impl Platform {
         let disk = rustix::fs::statvfs(&self.config().controller.state_dir)?;
         anyhow::ensure!(
             disk.f_bavail.saturating_mul(disk.f_frsize)
-                >= self.reserve_bytes().saturating_add(*reserved).saturating_add(additional),
-            fault(507, "host disk reserve is needed for outstanding uploads; retry after space is available")
+                >= self
+                    .reserve_bytes()
+                    .saturating_add(*reserved)
+                    .saturating_add(additional),
+            fault(
+                507,
+                "host disk reserve is needed for outstanding uploads; retry after space is available"
+            )
         );
         Ok(())
     }
     fn reclaim_under_pressure(&self, app: &str, excluded: &str) -> Result<()> {
         let data = self.db.catalog()?;
         let used = server_builds::content_bytes(&data);
-        let budget = self.config().controller.content_budget_mb.saturating_mul(limits::MIB);
+        let budget = self
+            .config()
+            .controller
+            .content_budget_mb
+            .saturating_mul(limits::MIB);
         let disk = rustix::fs::statvfs(&self.config().controller.state_dir)?;
         let free = disk.f_bavail.saturating_mul(disk.f_frsize);
-        let count = data.builds.keys().filter(|k| k.starts_with(&format!("{app}/"))).count();
+        let count = data
+            .builds
+            .keys()
+            .filter(|k| k.starts_with(&format!("{app}/")))
+            .count();
         if used.saturating_add(limits::FILE_BYTES) < budget.saturating_mul(9) / 10
-            && free >= self.reserve_bytes().saturating_add(limits::ADMISSION_SLOTS as u64 * limits::FILE_BYTES)
+            && free
+                >= self
+                    .reserve_bytes()
+                    .saturating_add(limits::ADMISSION_SLOTS as u64 * limits::FILE_BYTES)
             && count < 12
         {
             return Ok(());
         }
         let time = now();
-        let last = self.storage_pressure_at.load(std::sync::atomic::Ordering::Relaxed);
+        let last = self
+            .storage_pressure_at
+            .load(std::sync::atomic::Ordering::Relaxed);
         if time.saturating_sub(last) < 10
-            || self.storage_pressure_at.compare_exchange(last, time,
-                std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed).is_err()
+            || self
+                .storage_pressure_at
+                .compare_exchange(
+                    last,
+                    time,
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                )
+                .is_err()
         {
             return Ok(());
         }
@@ -224,7 +271,10 @@ impl Platform {
 }
 fn upload_io_error(error: std::io::Error) -> anyhow::Error {
     if error.raw_os_error() == Some(rustix::io::Errno::NOSPC.raw_os_error()) {
-        fault(507, "staging filesystem ran out of space; retry after space is available")
+        fault(
+            507,
+            "staging filesystem ran out of space; retry after space is available",
+        )
     } else {
         error.into()
     }
@@ -381,7 +431,10 @@ pub(super) async fn create_build(
         let key = build_key(&app, &build);
         ensure!(
             !storage_pending(tx, &key)?,
-            fault(503, "previous build removal is still being cleaned up; retry shortly")
+            fault(
+                503,
+                "previous build removal is still being cleaned up; retry shortly"
+            )
         );
         ensure!(
             !d.builds.contains_key(&key) && !d.server_builds.contains_key(&key),
@@ -405,7 +458,10 @@ pub(super) async fn create_build(
             ensure!(
                 !d.server_builds.iter().any(|(owner, job)| {
                     !d.builds.contains_key(owner)
-                        && job.artifact.as_ref().is_some_and(|image| image.image == server.image)
+                        && job
+                            .artifact
+                            .as_ref()
+                            .is_some_and(|image| image.image == server.image)
                 }),
                 fault(409, "this managed server image is being retired")
             );
@@ -649,7 +705,8 @@ impl Platform {
             .files
             .clone();
         let _compression = self.compression_io.lock().unwrap();
-        let reserve = self.reserve_bytes()
+        let reserve = self
+            .reserve_bytes()
             .saturating_add(limits::ADMISSION_SLOTS as u64 * limits::FILE_BYTES);
         crate::precompress::ensure(
             &self.root().join(&key),
@@ -675,7 +732,8 @@ impl Platform {
             .filter(|(_, build)| build.ready)
             .map(|(key, _)| key.clone())
             .collect();
-        let reserve = self.reserve_bytes()
+        let reserve = self
+            .reserve_bytes()
             .saturating_add(limits::ADMISSION_SLOTS as u64 * limits::FILE_BYTES);
         for key in ready {
             let Some((app, _)) = key.split_once('/') else {
@@ -1009,7 +1067,10 @@ impl Platform {
                 // Valid snapshot pins gate retirement. Snapshot-pinned bytes
                 // remain on disk after catalog retirement until a newer
                 // snapshot no longer references them.
-                let _pins = crate::rollback::storage_pins(&self.config().controller.state_dir, crate::BUILD_SHA)?;
+                let _pins = crate::rollback::storage_pins(
+                    &self.config().controller.state_dir,
+                    crate::BUILD_SHA,
+                )?;
                 if !platform::storage_lifecycle::record_candidates(tx, d, time)?.contains(&key) {
                     return Ok(false);
                 }
@@ -1031,23 +1092,42 @@ impl Platform {
                     || state.published_games.values().any(|s| &s.image == image)
             });
             let protected = d.apps.get(app).is_some_and(|a| a.build == build)
-                || d.deployments.values().any(|dep| dep.app == app && dep.active.build == build)
-                || d.pending_promotions.get(app).is_some_and(|p| p.build == build)
-                || d.launches.values().any(|l| l.app == app && l.build == build && l.live(time))
-                || native.requests.values().any(|r| r.app == app && r.build == build && r.expires > time)
+                || d.deployments
+                    .values()
+                    .any(|dep| dep.app == app && dep.active.build == build)
+                || d.pending_promotions
+                    .get(app)
+                    .is_some_and(|p| p.build == build)
+                || d.launches
+                    .values()
+                    .any(|l| l.app == app && l.build == build && l.live(time))
+                || native
+                    .requests
+                    .values()
+                    .any(|r| r.app == app && r.build == build && r.expires > time)
                 || d.server_builds.get(&key).is_some_and(|j| j.active())
-                || state.build_reservation.as_ref().is_some_and(|r| r.job == key)
+                || state
+                    .build_reservation
+                    .as_ref()
+                    .is_some_and(|r| r.job == key)
                 || image_in_use;
             if protected {
                 if automatic {
                     return Ok(false);
                 }
-                return Err(fault(409, "build is published, queued, packaging or in use"));
+                return Err(fault(
+                    409,
+                    "build is published, queued, packaging or in use",
+                ));
             }
             if automatic && !d.builds.contains_key(&key) {
                 return Ok(false);
             }
-            for l in d.launches.values_mut().filter(|l| l.app == app && l.build == build) {
+            for l in d
+                .launches
+                .values_mut()
+                .filter(|l| l.app == app && l.build == build)
+            {
                 l.end(time, platform::LaunchEnd::BuildRemoved);
             }
             tx.execute(
@@ -1058,7 +1138,10 @@ impl Platform {
             Ok(true)
         })?;
         if retired {
-            self.native_manifests.lock().unwrap().retain(|(k, _), _| k != &key);
+            self.native_manifests
+                .lock()
+                .unwrap()
+                .retain(|(k, _), _| k != &key);
         }
         Ok(retired)
     }
@@ -1080,7 +1163,12 @@ impl Platform {
                 if self.storage_mode()? != "delete" {
                     return Ok(());
                 }
-                if crate::rollback::storage_pins(&self.config().controller.state_dir, crate::BUILD_SHA)?.contains(key) {
+                if crate::rollback::storage_pins(
+                    &self.config().controller.state_dir,
+                    crate::BUILD_SHA,
+                )?
+                .contains(key)
+                {
                     // The logical row is retired, allowing the next snapshot
                     // to stop pinning it. The old snapshot can still restore
                     // it because the artifact and managed job remain intact.
@@ -1114,14 +1202,23 @@ impl Platform {
     }
 
     fn storage_mode(&self) -> Result<String> {
-        let path = self.config().controller.state_dir.join("storage-cleanup.mode");
+        let path = self
+            .config()
+            .controller
+            .state_dir
+            .join("storage-cleanup.mode");
         let mode = match std::fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_file() && meta.len() <= 64 => std::fs::read_to_string(&path)?.trim().to_owned(),
+            Ok(meta) if meta.is_file() && meta.len() <= 64 => {
+                std::fs::read_to_string(&path)?.trim().to_owned()
+            }
             Ok(_) => anyhow::bail!("invalid storage-cleanup.mode file"),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => "off".to_owned(),
             Err(error) => return Err(error.into()),
         };
-        anyhow::ensure!(matches!(mode.as_str(), "off" | "report" | "delete"), "invalid storage-cleanup.mode");
+        anyhow::ensure!(
+            matches!(mode.as_str(), "off" | "report" | "delete"),
+            "invalid storage-cleanup.mode"
+        );
         Ok(mode)
     }
 
@@ -1143,14 +1240,21 @@ impl Platform {
         // directories, and never remove files for a newly recreated build ID.
         let pending = {
             let c = self.db.connection.lock().unwrap();
-            let mut stmt = c.prepare("SELECT build_key FROM storage_pending_delete ORDER BY build_key")?;
+            let mut stmt =
+                c.prepare("SELECT build_key FROM storage_pending_delete ORDER BY build_key")?;
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
         for key in pending {
-            let Some((app, build)) = key.split_once('/') else { continue; };
-            if !slug(app) || !slug(build) { continue; }
-            let Ok(_app) = self.app_lock(app).try_lock_owned() else { continue; };
+            let Some((app, build)) = key.split_once('/') else {
+                continue;
+            };
+            if !slug(app) || !slug(build) {
+                continue;
+            }
+            let Ok(_app) = self.app_lock(app).try_lock_owned() else {
+                continue;
+            };
             if let Err(error) = self.finish_retired_build(&key) {
                 tracing::warn!(build = %key, %error, "build cleanup will retry");
             }
@@ -1181,9 +1285,15 @@ impl Platform {
             if excluded == Some(key.as_str()) {
                 continue;
             }
-            let Some((app, build)) = key.split_once('/') else { continue; };
-            if !slug(app) || !slug(build) { continue; }
-            let Ok(_app) = self.app_lock(app).try_lock_owned() else { continue; };
+            let Some((app, build)) = key.split_once('/') else {
+                continue;
+            };
+            if !slug(app) || !slug(build) {
+                continue;
+            }
+            let Ok(_app) = self.app_lock(app).try_lock_owned() else {
+                continue;
+            };
             if self.retire_build(app, build, time, true)? {
                 removed += 1;
                 tracing::info!(build = %key, "expired unused build");
@@ -1206,8 +1316,13 @@ pub(super) async fn remove_build(
     ensure!(slug(&app) && slug(&build), fault(400, "invalid ID"));
     tokio::task::spawn_blocking(move || -> Result<()> {
         let _mutation = mutation;
-        let Some(_storage_lock) = crate::rollback::storage_lock(&p.config().controller.state_dir, false)? else {
-            return Err(fault(503, "storage snapshot or cleanup is busy; retry removal shortly"));
+        let Some(_storage_lock) =
+            crate::rollback::storage_lock(&p.config().controller.state_dir, false)?
+        else {
+            return Err(fault(
+                503,
+                "storage snapshot or cleanup is busy; retry removal shortly",
+            ));
         };
         p.retire_build(&app, &build, now(), false)?;
         p.finish_retired_build(&build_key(&app, &build))
