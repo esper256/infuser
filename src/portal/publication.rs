@@ -272,8 +272,12 @@ pub(super) async fn create_build(
         }
     }
     let _guard = p.publishing.lock().unwrap();
-    p.db.edit(|d| {
+    p.db.edit_transaction(|d, tx| {
         let key = build_key(&app, &build);
+        ensure!(
+            !storage_pending(tx, &key)?,
+            fault(503, "previous build removal is still being cleaned up; retry shortly")
+        );
         ensure!(
             !d.builds.contains_key(&key) && !d.server_builds.contains_key(&key),
             fault(
@@ -402,7 +406,7 @@ pub(super) async fn upload(
         ensure!(
             server_builds::content_bytes(&data) - prior + size
                 <= p.config().controller.content_budget_mb * 1024 * 1024,
-            fault(507, "installation content budget is full")
+            fault(507, "installation content budget is full; remove an unused build or wait for eligible storage cleanup")
         );
         let disk = rustix::fs::statvfs(&p.config().controller.state_dir)?;
         ensure!(
@@ -562,14 +566,25 @@ impl Platform {
             .builds
             .iter()
             .filter(|(_, build)| build.ready)
-            .map(|(key, build)| (key.clone(), build.files.clone()))
+            .map(|(key, _)| key.clone())
             .collect();
         let reserve = self
             .config()
             .controller
             .disk_reserve_mb
             .saturating_mul(1024 * 1024);
-        for (key, files) in ready {
+        for key in ready {
+            let Some((app, _)) = key.split_once('/') else {
+                continue;
+            };
+            let Ok(_app) = self.app_lock(app).try_lock_owned() else {
+                continue;
+            };
+            let current = self.db.catalog()?;
+            let Some(build) = current.builds.get(&key).filter(|b| b.ready) else {
+                continue;
+            };
+            let files = build.files.clone();
             let dir = self.root().join(&key);
             if !dir.is_dir() {
                 continue;
@@ -863,6 +878,156 @@ pub(super) async fn unpublish(
     })?;
     Ok(reply(json!({"ok":true})))
 }
+// Catalog retirement and a durable filesystem cleanup intent are one transaction.
+fn storage_pending(tx: &rusqlite::Transaction<'_>, key: &str) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM storage_pending_delete WHERE build_key=?1)",
+        [key],
+        |r| r.get(0),
+    )?)
+}
+
+impl Platform {
+    // All callers hold the app mutation lock. The publishing lock coordinates
+    // catalog retirement with launches and publication; physical IO follows it.
+    fn retire_build(&self, app: &str, build: &str, time: u64, automatic: bool) -> Result<bool> {
+        let key = build_key(app, build);
+        let _guard = self.publishing.lock().unwrap();
+        let state = self.controller.snapshot();
+        let retired = self.db.edit_transaction(|d, tx| {
+            if automatic
+                && !platform::storage_lifecycle::record_candidates(tx, d, time)?.contains(&key)
+            {
+                return Ok(false);
+            }
+            let raw: String =
+                tx.query_row("SELECT data FROM native_v1 WHERE id=1", [], |r| r.get(0))?;
+            let native: crate::native::Data = serde_json::from_str(&raw)?;
+            let image = d
+                .server_builds
+                .get(&key)
+                .and_then(|j| j.artifact.as_ref())
+                .map(|artifact| &artifact.image);
+            // An image can be explicitly reused by another retained build.
+            // Leave it and the owning job intact rather than force-removing it.
+            let image_in_use = image.is_some_and(|image| {
+                d.builds.iter().any(|(other, b)| {
+                    other != &key && b.server.as_ref().is_some_and(|s| &s.image == image)
+                }) || state.games.values().any(|i| i.reserved() && &i.spec.image == image)
+                    || state.published_games.values().any(|s| &s.image == image)
+            });
+            let protected = d.apps.get(app).is_some_and(|a| a.build == build)
+                || d.deployments.values().any(|dep| dep.app == app && dep.active.build == build)
+                || d.pending_promotions.get(app).is_some_and(|p| p.build == build)
+                || d.launches.values().any(|l| l.app == app && l.build == build && l.live(time))
+                || native.requests.values().any(|r| r.app == app && r.build == build && r.expires > time)
+                || d.server_builds.get(&key).is_some_and(|j| j.active())
+                || state.build_reservation.as_ref().is_some_and(|r| r.job == key)
+                || image_in_use;
+            if protected {
+                if automatic {
+                    return Ok(false);
+                }
+                return Err(fault(409, "build is published, queued, packaging or in use"));
+            }
+            if automatic && !d.builds.contains_key(&key) {
+                return Ok(false);
+            }
+            for l in d.launches.values_mut().filter(|l| l.app == app && l.build == build) {
+                l.end(time, platform::LaunchEnd::BuildRemoved);
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO storage_pending_delete(build_key) VALUES(?1)",
+                [&key],
+            )?;
+            d.builds.remove(&key);
+            Ok(true)
+        })?;
+        if retired {
+            self.native_manifests.lock().unwrap().retain(|(k, _), _| k != &key);
+        }
+        Ok(retired)
+    }
+
+    fn finish_retired_build(&self, key: &str) -> Result<()> {
+        // Older compatible binaries do not know about the queue. If one recreated
+        // this ID during rollback, never delete the new catalog's artifacts.
+        if !self.db.catalog()?.builds.contains_key(key) {
+            let path = self.root().join(key);
+            match std::fs::remove_dir_all(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+            if let Some(parent) = path.parent().filter(|p| p.exists()) {
+                std::fs::File::open(parent)?.sync_all()?;
+            }
+            crate::precompress::remove_stamp(&self.config().controller.state_dir, key)?;
+        }
+        self.db.connection.lock().unwrap().execute(
+            "DELETE FROM storage_pending_delete WHERE build_key=?1",
+            [key],
+        )?;
+        tracing::info!(build = key, "finished durable build cleanup");
+        Ok(())
+    }
+
+    /// A missing marker disables automatic retirement. A restored older binary
+    /// ignores the marker instead of rejecting an unknown configuration key.
+    /// Report mode is non-destructive and gives operators a distinct dry-run.
+    pub fn cleanup_storage_at(&self, time: u64) -> Result<usize> {
+        let mode = match std::fs::read_to_string(self.config().controller.state_dir.join("storage-cleanup.mode")) {
+            Ok(raw) => raw.trim().to_owned(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "off".to_owned(),
+            Err(error) => return Err(error.into()),
+        };
+        ensure!(matches!(mode.as_str(), "off" | "report" | "delete"), "invalid storage-cleanup.mode");
+
+        // Retry only explicit, durable previous retirements; never scan arbitrary
+        // directories, and never remove files for a newly recreated build ID.
+        let pending = {
+            let c = self.db.connection.lock().unwrap();
+            let mut stmt = c.prepare("SELECT build_key FROM storage_pending_delete ORDER BY build_key")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for key in pending {
+            let Some((app, build)) = key.split_once('/') else { continue; };
+            if !slug(app) || !slug(build) { continue; }
+            let Ok(_app) = self.app_lock(app).try_lock_owned() else { continue; };
+            if let Err(error) = self.finish_retired_build(&key) {
+                tracing::warn!(build = %key, %error, "build cleanup will retry");
+            }
+        }
+        if mode == "off" {
+            return Ok(0);
+        }
+        let candidates = self.db.edit_transaction(|d, tx| {
+            platform::storage_lifecycle::record_candidates(tx, d, time)
+        })?;
+        if mode == "report" {
+            for key in &candidates {
+                tracing::info!(build = %key, "storage expiration candidate (report only; final guards still apply)");
+            }
+            return Ok(0);
+        }
+        let mut removed = 0;
+        for key in candidates {
+            let Some((app, build)) = key.split_once('/') else { continue; };
+            if !slug(app) || !slug(build) { continue; }
+            let Ok(_app) = self.app_lock(app).try_lock_owned() else { continue; };
+            if self.retire_build(app, build, time, true)? {
+                removed += 1;
+                tracing::info!(build = %key, "expired unused build");
+                if let Err(error) = self.finish_retired_build(&key) {
+                    tracing::warn!(build = %key, %error, "build cleanup will retry");
+                }
+            }
+        }
+        Ok(removed)
+    }
+}
+
 pub(super) async fn remove_build(
     State(p): State<Platform>,
     Path((app, build)): Path<(String, String)>,
@@ -873,55 +1038,8 @@ pub(super) async fn remove_build(
     ensure!(slug(&app) && slug(&build), fault(400, "invalid ID"));
     tokio::task::spawn_blocking(move || -> Result<()> {
         let _mutation = mutation;
-        {
-            let _guard = p.publishing.lock().unwrap();
-            p.db.edit(|d| {
-                ensure!(
-                    d.apps.get(&app).is_none_or(|a| a.build != build)
-                        && !d
-                            .deployments
-                            .values()
-                            .any(|dep| dep.app == app && dep.active.build == build)
-                        && d.pending_promotions
-                            .get(&app)
-                            .is_none_or(|p| p.build != build)
-                        && !d
-                            .launches
-                            .values()
-                            .any(|l| l.app == app && l.build == build && l.live(now())),
-                    fault(409, "build is published, queued or in use")
-                );
-                ensure!(
-                    d.server_builds
-                        .get(&build_key(&app, &build))
-                        .is_none_or(|j| !j.active()),
-                    fault(409, "server packaging is still queued or running")
-                );
-                for l in d
-                    .launches
-                    .values_mut()
-                    .filter(|l| l.app == app && l.build == build)
-                {
-                    l.end(now(), platform::LaunchEnd::BuildRemoved);
-                }
-                d.builds.remove(&build_key(&app, &build));
-                Ok(())
-            })?;
-            let key = build_key(&app, &build);
-            p.native_manifests
-                .lock()
-                .unwrap()
-                .retain(|(k, _), _| k != &key);
-        }
-        let path = p.root().join(&app).join(&build);
-        if path.exists() {
-            std::fs::remove_dir_all(path)?;
-        }
-        crate::precompress::remove_stamp(
-            &p.config().controller.state_dir,
-            &build_key(&app, &build),
-        )?;
-        Ok(())
+        p.retire_build(&app, &build, now(), false)?;
+        p.finish_retired_build(&build_key(&app, &build))
     })
     .await
     .map_err(anyhow::Error::from)??;
