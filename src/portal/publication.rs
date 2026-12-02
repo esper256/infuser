@@ -183,10 +183,14 @@ impl Platform {
         self.config().controller.disk_reserve_mb.saturating_mul(limits::MIB)
     }
     pub(super) fn ensure_publish_disk(&self) -> Result<()> {
+        self.ensure_publish_disk_for(0)
+    }
+    pub(super) fn ensure_publish_disk_for(&self, additional: u64) -> Result<()> {
         let reserved = self.staging_reservations.lock().unwrap();
         let disk = rustix::fs::statvfs(&self.config().controller.state_dir)?;
         anyhow::ensure!(
-            disk.f_bavail.saturating_mul(disk.f_frsize) >= self.reserve_bytes().saturating_add(*reserved),
+            disk.f_bavail.saturating_mul(disk.f_frsize)
+                >= self.reserve_bytes().saturating_add(*reserved).saturating_add(additional),
             fault(507, "host disk reserve is needed for outstanding uploads; retry after space is available")
         );
         Ok(())
@@ -1023,9 +1027,8 @@ impl Platform {
             let image_in_use = image.is_some_and(|image| {
                 d.builds.iter().any(|(other, b)| {
                     other != &key && b.server.as_ref().is_some_and(|s| &s.image == image)
-                }) || state.games.values().any(|i| i.reserved() && &i.spec.image == image)
+                }) || state.games.values().any(|i| &i.spec.image == image)
                     || state.published_games.values().any(|s| &s.image == image)
-                    || self.config().games.values().any(|s| &s.image == image)
             });
             let protected = d.apps.get(app).is_some_and(|a| a.build == build)
                 || d.deployments.values().any(|dep| dep.app == app && dep.active.build == build)
