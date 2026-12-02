@@ -162,11 +162,12 @@ An accepted game appears in that group's Library as authored by **Infuser
 Community**, with a bundled picture. Reactions, saves, and servers for that
 copy start empty. The source group keeps its real authors, reactions, and
 saves. Withdrawing a gift, or a group removing one it accepted, hides the game
-there and leaves those reactions and saves in place. Dismiss and remove stay
-in effect for that gift. The admin cannot undo them. The operator withdraws
-the gift and gifts the game again; every group is asked once more, and an
-accept reuses the saved copy. Deleting or unlisting the source game hides the
-gift everywhere, including when an operator is inspecting the receiving group.
+there and leaves those reactions and saves in place. Dismiss and remove apply
+to that one gift in that one group. The admin cannot undo them. Withdrawing
+the gift and gifting the game again asks every group once more, including
+groups that had already accepted. Accepting again reuses the saved copy.
+Deleting or unlisting the source game hides the gift everywhere, including
+when an operator is inspecting the receiving group.
 
 If the same game is also part of an active visit, the visit wins for what
 people see and for new play. Members of the receiving group keep a game they

@@ -69,7 +69,9 @@ impl Data {
                 Some(runtime) => {
                     let group = self.deployment_group(runtime);
                     // Visit or gift: a new visit must not revoke a member's open gift session.
+                    // An unlisted source ends it even while a visit still covers the game.
                     self.groups.member(&launch.email) == group
+                        && self.apps.get(&launch.app).is_some_and(|app| app.listed)
                         && self.deployment_entitled(group, &launch.app, time).is_some()
                 }
                 None => self.groups.allows(&launch.email, &launch.app),

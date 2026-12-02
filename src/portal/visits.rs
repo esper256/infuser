@@ -210,10 +210,12 @@ impl Platform {
         let _guard = self.publishing.lock().unwrap();
         let state = self.controller.snapshot();
         let data = self.db.read()?;
-        let entitled = data.entitled_deployments(now());
-        let missing = entitled
-            .iter()
-            .any(|(app, group)| data.deployment_for(app, group).is_none());
+        let missing = data.apps.keys().any(|app| {
+            data.groups.names.keys().any(|group| {
+                data.deployment_entitled(group, app, now()).is_some()
+                    && data.deployment_for(app, group).is_none()
+            })
+        });
         let changed = data.deployments.iter().any(|(id, dep)| {
             data.apps.get(&dep.app).is_some_and(|a| {
                 if a.build == dep.active.build {

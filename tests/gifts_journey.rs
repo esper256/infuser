@@ -1092,3 +1092,61 @@ async fn gift_sessions_survive_visits_and_regifts() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn unlisting_during_a_visit_ends_a_gift_session() -> Result<()> {
+    let (_tmp, _platform, url, _server, _auth) = boot(true).await?;
+    let web = Web {
+        url,
+        http: Client::new(),
+    };
+    let (quest, _) = web.publish("operator", "Quest").await?;
+    let gift = ok(web
+        .member("operator", Method::POST, "/api/operator/gifts")
+        .json(&json!({"app": quest})))
+    .await?["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ok(web.member(
+        "visitor",
+        Method::POST,
+        &format!("/api/admin/gifts/{gift}/accept"),
+    ))
+    .await?;
+    let session = web.launch("visitor", &quest).await?;
+    assert!(
+        ok(session.call(Method::GET, "/_infuser/context"))
+            .await?
+            .is_object()
+    );
+    let visits = ok(web.member("operator", Method::GET, "/api/operator/visits")).await?;
+    let operator_id = visits["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|member| member["name"] == "Operator")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    ok(web
+        .member("operator", Method::POST, "/api/operator/visits")
+        .json(&json!({"name":"Covered","host_group":"away","participants":[operator_id],"games":[quest],"expires_at":now()+3600})))
+    .await?;
+    assert!(
+        ok(session.call(Method::GET, "/_infuser/context"))
+            .await?
+            .is_object()
+    );
+    ok(web
+        .member(
+            "operator",
+            Method::PUT,
+            &format!("/api/admin/apps/{quest}/visibility"),
+        )
+        .json(&json!({"listed": false})))
+    .await?;
+    let (status, _) = status_of(session.call(Method::GET, "/_infuser/context")).await?;
+    assert_eq!(status, 403);
+    Ok(())
+}
