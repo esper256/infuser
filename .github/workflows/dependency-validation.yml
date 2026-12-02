@@ -54,3 +54,18 @@ jobs:
           workspaces: desktop
       - run: cargo test --manifest-path desktop/Cargo.toml --locked
       - run: cargo build --manifest-path desktop/Cargo.toml --locked --release
+
+  monitoring-images:
+    if: startsWith(github.head_ref, 'maintenance/dependencies-') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          docker compose -f deploy/monitoring/compose.yaml config --format json > "$RUNNER_TEMP/monitoring.json"
+          node_exporter=$(jq -r '.services["node-exporter"].image' "$RUNNER_TEMP/monitoring.json")
+          grafana=$(jq -r '.services.grafana.image' "$RUNNER_TEMP/monitoring.json")
+          docker run --rm --network none "$node_exporter" --version
+          docker run --rm --network none --entrypoint grafana "$grafana" --version

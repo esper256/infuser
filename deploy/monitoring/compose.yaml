@@ -30,7 +30,7 @@ services:
       - prometheus:/prometheus
   node-exporter:
     <<: *service
-    image: prom/node-exporter:v1.12.1
+    image: prom/node-exporter:v1.13.1
     mem_limit: 96m
     cpus: 0.1
     pid: host
@@ -63,7 +63,7 @@ services:
       - ./blackbox.yml:/etc/blackbox.yml:ro
   grafana:
     <<: *service
-    image: grafana/grafana:13.3.1
+    image: grafana/grafana:13.3.2
     mem_limit: 768m
     cpus: 0.5
     environment:
