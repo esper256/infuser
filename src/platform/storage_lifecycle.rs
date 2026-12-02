@@ -32,7 +32,7 @@ pub(crate) fn mode(state_dir: &Path) -> Result<String> {
 }
 
 pub(crate) fn enabled(state_dir: &Path) -> bool {
-    mode(state_dir).is_ok_and(|m| m == "delete")
+    mode(state_dir).is_ok_and(|m| m != "off")
 }
 
 pub(crate) fn initialize(c: &mut Connection) -> Result<()> {
@@ -55,12 +55,7 @@ pub(crate) fn initialize(c: &mut Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS storage_pending_delete(
             build_key TEXT PRIMARY KEY,
             automatic INTEGER NOT NULL DEFAULT 0
-        );
-        -- Remove triggers from earlier drafts. Ordinary catalog and packaging
-        -- writes must not perform whole-catalog JSON comparisons.
-        DROP TRIGGER IF EXISTS storage_lifecycle_catalog;
-        DROP TRIGGER IF EXISTS storage_lifecycle_server_insert;
-        DROP TRIGGER IF EXISTS storage_lifecycle_server_update;",
+        );",
     )?;
     let has_generation: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('build_storage_lifecycle')
@@ -502,14 +497,14 @@ mod tests {
     }
 
     #[test]
-    fn explicit_mode_is_bounded_and_delete_only_enables_cleanup_guards() -> Result<()> {
+    fn explicit_mode_is_bounded_and_report_exercises_admission_guards() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let marker = dir.path().join("storage-cleanup.mode");
         assert_eq!(mode(dir.path())?, "off");
         assert!(!enabled(dir.path()));
         std::fs::write(&marker, "report\n")?;
         assert_eq!(mode(dir.path())?, "report");
-        assert!(!enabled(dir.path()));
+        assert!(enabled(dir.path()));
         std::fs::write(&marker, "delete\n")?;
         assert!(enabled(dir.path()));
         std::fs::write(&marker, "x".repeat(65))?;
