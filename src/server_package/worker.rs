@@ -194,8 +194,8 @@ impl DockerWorker {
             // GiB for file metadata and fixed recipe overhead, not disk capacity.
             let state_work = 1024 * mib;
             // Publisher staging and one precompressed sibling can overlap.
-            let publisher_room =
-                (crate::publish_limits::ADMISSION_SLOTS as u64 + 1) * crate::publish_limits::FILE_BYTES;
+            let publisher_room = (crate::publish_limits::ADMISSION_SLOTS as u64 + 1)
+                * crate::publish_limits::FILE_BYTES;
             let docker_work = 2048 * mib;
             ensure!(
                 state_disk.f_bavail.saturating_mul(state_disk.f_frsize)

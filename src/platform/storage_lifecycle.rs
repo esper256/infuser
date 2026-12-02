@@ -313,7 +313,12 @@ mod tests {
         let root = tempfile::tempdir()?;
         let c = Connection::open(root.path().join("platform.sqlite"))?;
         let mut d = Data::default();
-        for (id, ready) in [("one", true), ("two", false), ("three", false), ("draft", false)] {
+        for (id, ready) in [
+            ("one", true),
+            ("two", false),
+            ("three", false),
+            ("draft", false),
+        ] {
             d.builds.insert(format!("game/{id}"), build(42, ready)?);
         }
         d.apps.insert(
@@ -431,9 +436,7 @@ mod tests {
             )?
             .is_empty()
         );
-        assert!(
-            aged_candidates(&tx, &current, BTreeSet::new(), time + SUCCESS_GRACE)?.is_empty()
-        );
+        assert!(aged_candidates(&tx, &current, BTreeSet::new(), time + SUCCESS_GRACE)?.is_empty());
         tx.commit()?;
         Ok(())
     }

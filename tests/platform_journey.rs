@@ -1549,7 +1549,6 @@ async fn storage_cleanup_retries_retirement_and_skips_an_active_upload() -> Resu
     Ok(())
 }
 
-
 #[tokio::test]
 async fn storage_lock_does_not_change_off_mode_manual_removal() -> Result<()> {
     use axum::body::Body;
@@ -1593,9 +1592,13 @@ async fn storage_lock_does_not_change_off_mode_manual_removal() -> Result<()> {
             200
         );
         assert_eq!(
-            request("PUT", &format!("{base}/files/index.html"), Body::from("draft"))
-                .await?
-                .status(),
+            request(
+                "PUT",
+                &format!("{base}/files/index.html"),
+                Body::from("draft")
+            )
+            .await?
+            .status(),
             200
         );
     }
@@ -1604,7 +1607,10 @@ async fn storage_lock_does_not_change_off_mode_manual_removal() -> Result<()> {
     let lock_path = state.join("storage-rollback.lock");
     let later = infuser::controller::now() + 8 * 86400;
     p.cleanup_storage_at(later)?;
-    assert!(!lock_path.exists(), "off mode must not create a snapshot lock");
+    assert!(
+        !lock_path.exists(),
+        "off mode must not create a snapshot lock"
+    );
     let automatic = content.join("automatic");
     std::fs::create_dir_all(&automatic)?;
     std::fs::write(automatic.join("index.html"), "retired")?;
@@ -1689,7 +1695,15 @@ async fn storage_cleanup_respects_independent_build_references() -> Result<()> {
     };
     let manifest = json!({"manifest":{"schema_version":1,"app_id":"references","title":"References","play_modes":["solo"],"solo_runtime":"client_only"}});
     let script = "<script type=module src='/_infuser/sdk.js'></script>";
-    for build in ["live", "native", "queued", "disposable", "previous", "current", "packaging"] {
+    for build in [
+        "live",
+        "native",
+        "queued",
+        "disposable",
+        "previous",
+        "current",
+        "packaging",
+    ] {
         let base = format!("/api/publisher/apps/references/builds/{build}");
         assert_eq!(
             request("PUT", &base, Body::from(manifest.to_string()))
@@ -1698,9 +1712,13 @@ async fn storage_cleanup_respects_independent_build_references() -> Result<()> {
             200
         );
         assert_eq!(
-            request("PUT", &format!("{base}/files/index.html"), Body::from(script))
-                .await?
-                .status(),
+            request(
+                "PUT",
+                &format!("{base}/files/index.html"),
+                Body::from(script)
+            )
+            .await?
+            .status(),
             200
         );
         if build != "packaging" {
@@ -1763,13 +1781,19 @@ async fn storage_cleanup_respects_independent_build_references() -> Result<()> {
     let data = p.db.catalog()?;
     assert!(!data.builds.contains_key("references/disposable"));
     assert!(!content.join("disposable").exists());
-    for build in ["live", "native", "queued", "packaging", "previous", "current"] {
+    for build in [
+        "live",
+        "native",
+        "queued",
+        "packaging",
+        "previous",
+        "current",
+    ] {
         assert!(data.builds.contains_key(&format!("references/{build}")));
         assert!(content.join(build).join("index.html").is_file());
     }
     Ok(())
 }
-
 
 #[tokio::test]
 async fn publisher_build_limit_reclaims_expired_drafts_with_throttling() -> Result<()> {

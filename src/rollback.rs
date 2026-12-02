@@ -203,8 +203,8 @@ fn write_storage_pins(state_dir: &Path, pins: &StoragePins) -> Result<()> {
 // A physical cleanup already underway has committed its catalog retirement;
 // an in-flight retirement must read the pins again before deleting bytes.
 fn snapshot_storage_guard(state_dir: &Path) -> Result<Option<File>> {
-    let active = crate::platform::storage_lifecycle::mode(state_dir)
-        .is_ok_and(|mode| mode != "off");
+    let active =
+        crate::platform::storage_lifecycle::mode(state_dir).is_ok_and(|mode| mode != "off");
     let lock = if active {
         match storage_lock(state_dir, true) {
             Ok(lock) => lock,

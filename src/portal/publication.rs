@@ -210,7 +210,11 @@ impl Platform {
         platform::storage_lifecycle::enabled(&self.config().controller.state_dir)
     }
     pub(super) fn ensure_publish_disk(&self, legacy_extra: u64) -> Result<()> {
-        self.ensure_publish_disk_for(if self.storage_enabled() { 0 } else { legacy_extra })
+        self.ensure_publish_disk_for(if self.storage_enabled() {
+            0
+        } else {
+            legacy_extra
+        })
     }
     pub(super) fn ensure_publish_disk_for(&self, additional: u64) -> Result<()> {
         let reserved = self.staging_reservations.lock().unwrap();
@@ -1333,8 +1337,13 @@ pub(super) async fn remove_build(
     tokio::task::spawn_blocking(move || -> Result<()> {
         let _mutation = mutation;
         let _storage_lock = if p.storage_enabled() {
-            let Some(lock) = crate::rollback::storage_lock(&p.config().controller.state_dir, false)? else {
-                return Err(fault(503, "storage snapshot or cleanup is busy; retry removal shortly"));
+            let Some(lock) =
+                crate::rollback::storage_lock(&p.config().controller.state_dir, false)?
+            else {
+                return Err(fault(
+                    503,
+                    "storage snapshot or cleanup is busy; retry removal shortly",
+                ));
             };
             Some(lock)
         } else {
@@ -1354,8 +1363,14 @@ mod storage_tests {
     #[test]
     fn reservation_release_is_bounded_and_concurrent() {
         let total = Arc::new(Mutex::new(30));
-        let mut first = UploadReservation { total: total.clone(), remaining: 10 };
-        let second = UploadReservation { total: total.clone(), remaining: 20 };
+        let mut first = UploadReservation {
+            total: total.clone(),
+            remaining: 10,
+        };
+        let second = UploadReservation {
+            total: total.clone(),
+            remaining: 20,
+        };
         first.written(4);
         assert_eq!(*total.lock().unwrap(), 26);
         std::thread::spawn(move || drop(second)).join().unwrap();
