@@ -9,6 +9,7 @@ on:
       - desktop/Cargo.lock
       - desktop/Cargo.toml
       - deploy/services/**
+      - deploy/monitoring/**
       - .github/workflows/dependency-validation.yml
 
 permissions:
@@ -64,6 +65,9 @@ jobs:
         with:
           persist-credentials: false
       - run: |
+          # Compose requires a password-file path even for config rendering. Use only a CI fixture.
+          export GRAFANA_ADMIN_PASSWORD_FILE="$RUNNER_TEMP/grafana-ci-password"
+          (umask 077; printf '%s\n' ci-only-unused > "$GRAFANA_ADMIN_PASSWORD_FILE")
           docker compose -f deploy/monitoring/compose.yaml config --format json > "$RUNNER_TEMP/monitoring.json"
           node_exporter=$(jq -r '.services["node-exporter"].image' "$RUNNER_TEMP/monitoring.json")
           grafana=$(jq -r '.services.grafana.image' "$RUNNER_TEMP/monitoring.json")
