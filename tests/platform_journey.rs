@@ -1332,9 +1332,13 @@ async fn storage_cleanup_preserves_current_previous_and_saves() -> Result<()> {
         }
         if build != "draft" {
             assert_eq!(
-                request("POST", &format!("{base}/publish"), Body::empty())
-                    .await?
-                    .status(),
+                request(
+                    "POST",
+                    &format!("{base}/publish"),
+                    Body::from(r#"{"listed":false}"#)
+                )
+                .await?
+                .status(),
                 200
             );
         }
