@@ -101,6 +101,16 @@ impl Platform {
         let data = self.db.read()?;
         for (key, job) in &data.server_builds {
             if !data.builds.contains_key(key) && !job.active() {
+                let deferred: bool = self.db.connection.lock().unwrap().query_row(
+                    "SELECT EXISTS(SELECT 1 FROM storage_pending_delete WHERE build_key=?1)",
+                    [key],
+                    |r| r.get(0),
+                )?;
+                if deferred {
+                    // The physical retirement queue also protects the paired
+                    // source and image while a retained snapshot needs them.
+                    continue;
+                }
                 // Only remove a managed image whose owning build and every
                 // retained reference are gone. New publishers cannot adopt an
                 // image while its durable orphan job is being retired.
