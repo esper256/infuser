@@ -1319,8 +1319,7 @@ async fn repair_retained_storage_pins(
     let latest: crate::rollback::Snapshot =
         serde_json::from_slice(&fs::read(rollback_root.join("latest.json"))?)?;
     ensure!(
-        latest.version == 1 && latest.verified
-            && crate::rollback::valid_release(&latest.release),
+        latest.version == 1 && latest.verified && crate::rollback::valid_release(&latest.release),
         "invalid retained rollback snapshot record"
     );
     // A manual snapshot names current; a pre-update snapshot names previous.
@@ -1333,7 +1332,10 @@ async fn repair_retained_storage_pins(
     );
     let directory = rollback_root.join(&latest.release);
     if crate::rollback::storage_pins_match_retained(
-        state_dir, &directory, &latest.release, &running,
+        state_dir,
+        &directory,
+        &latest.release,
+        &running,
     )? {
         return Ok(false);
     }
@@ -1344,9 +1346,7 @@ async fn repair_retained_storage_pins(
             == Trial::ServingWrites,
         "storage rollback pins require a healthy matching daemon accepting writes"
     );
-    crate::rollback::refresh_bound_storage_pins(
-        state_dir, &directory, &latest.release, &running,
-    )
+    crate::rollback::refresh_bound_storage_pins(state_dir, &directory, &latest.release, &running)
 }
 
 async fn maintain_storage_pins(config: &Settings, service: &dyn Service) {
@@ -1361,7 +1361,9 @@ async fn maintain_storage_pins(config: &Settings, service: &dyn Service) {
         Ok(repaired) => {
             let had_warning = fs::remove_file(&warning_file).is_ok();
             if repaired || had_warning {
-                tracing::info!("verified rollback artifact pins recovered; storage cleanup may resume");
+                tracing::info!(
+                    "verified rollback artifact pins recovered; storage cleanup may resume"
+                );
             }
         }
         Err(error) => {
@@ -1369,11 +1371,16 @@ async fn maintain_storage_pins(config: &Settings, service: &dyn Service) {
             let message: String = match invalidation {
                 Ok(()) => error.to_string(),
                 Err(failure) => format!("{error}; could not invalidate pins: {failure}"),
-            }.chars().take(512).collect();
+            }
+            .chars()
+            .take(512)
+            .collect();
             let time = crate::controller::now();
             // Updater timer runs a new process. Throttle private journal warnings.
             let mut warnings: BTreeMap<String, u64> = fs::read(&warning_file)
-                .ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
+                .ok()
+                .and_then(|data| serde_json::from_slice(&data).ok())
+                .unwrap_or_default();
             warnings.retain(|_, at| time.saturating_sub(*at) < 15 * 60);
             if warnings.len() < 32 && !warnings.contains_key(&message) {
                 tracing::warn!(reason = %message, "storage cleanup held; updater will retry verified pin recovery");
@@ -1796,10 +1803,18 @@ mod trial_tests {
     struct PinService(Trial);
     #[async_trait]
     impl Service for PinService {
-        async fn check(&self, _: &Path) -> Result<()> { Ok(()) }
-        async fn restart(&self) -> Result<()> { Ok(()) }
-        async fn healthy(&self, _: &str) -> Result<bool> { Ok(self.0 != Trial::Unreachable) }
-        async fn trial(&self, _: &str) -> Result<Trial> { Ok(self.0) }
+        async fn check(&self, _: &Path) -> Result<()> {
+            Ok(())
+        }
+        async fn restart(&self) -> Result<()> {
+            Ok(())
+        }
+        async fn healthy(&self, _: &str) -> Result<bool> {
+            Ok(self.0 != Trial::Unreachable)
+        }
+        async fn trial(&self, _: &str) -> Result<Trial> {
+            Ok(self.0)
+        }
     }
 
     #[tokio::test]
