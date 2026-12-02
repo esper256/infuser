@@ -138,13 +138,18 @@ eligible after 24 hours without a retained reference. Drafts expire after seven
 days without successful upload or packaging activity. On the first upgrade,
 only the catalog's current publication is proven: other legacy artifacts start
 a new seven-day discovery grace, rather than guessing publication history.
-A rollback-compatible SQLite side table observes actual publication changes
-through older binaries' catalog writes.
+The previous-success guarantee becomes populated after a subsequent successful
+publication; the first upgrade cannot identify an earlier successful legacy
+build with certainty. Explicit publication and upload transactions record clocks
+in a separate rollback-compatible SQLite table. Older binaries are not run
+concurrently and do not maintain these clocks; after restoring an older
+catalog, unknown history is again treated conservatively.
 
 The scheduler runs once per minute. Age-based expiration proceeds at all disk
 usage levels. Under pressure (projected logical utilization reaches 90%, an app
 is at its build cap, or staging headroom narrows), the publisher also attempts
-expired-artifact cleanup before staging a new request. None of these paths
+expired-artifact cleanup before creating a new build, at most once per ten
+seconds. Individual file PUTs do not rescan the complete installation catalog. None of these paths
 shortens the protected grace or evicts protected builds. An installation can
 still return 507 when protected and in-grace builds fill the budget.
 
@@ -152,7 +157,7 @@ still return 507 when protected and in-grace builds fill the budget.
 controller state directory disables automatic retirement. Set its contents to
 `report` for an age-eligible candidate dry run (see the service journal;
 final runtime/image guards still apply). Only after checking those candidates,
-adopting the updated updater helper, taking a verified rollback snapshot whose
+adopting the updated updater helper, enabling report mode, taking a verified rollback snapshot whose
 private storage pins match the running release, and verifying a restorable,
 matching content/catalog/world backup should an operator set it to `delete`.
 See [rollback storage pins](update-rollback.md#automatic-storage-expiration). Set it to `off` or remove it to stop new automatic
@@ -195,7 +200,7 @@ allocation. Set the publishing and managed image budgets only after measuring
 these quantities and reserving room for the intended publishing rate.
 Keep `disk_reserve_mb` sufficient for normal operational and backup growth.
 
-The file uploader reserves not-yet-written staging bytes across concurrent
+With cleanup in delete mode, the file uploader reserves not-yet-written staging bytes across concurrent
 requests and checks the actual filesystem during staging. Compression is
 serialized and keeps headroom for outstanding uploads. Card-art writes account
 for outstanding staging too. Managed packaging preflights its separate
@@ -206,7 +211,10 @@ not a hard host-wide quota. Docker, external backup processes, and running
 worlds can race or grow independently; separate filesystem quotas
 or dedicated capacity and bounded container storage are required for an
 absolute host-wide reserve. No world or save is automatically deleted to meet
-a storage threshold.
+a storage threshold. Off and report-only modes use the original admission
+floors and do not run pressure cleanup. Off-mode ordinary manual removal does
+not take the storage snapshot lock; any already-pending automatic physical
+retirement remains paused.
 
 ## Diagnosing game failures
 
