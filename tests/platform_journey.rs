@@ -1242,6 +1242,21 @@ async fn web_upload_accepts_exact_limits_and_rejects_one_over() -> Result<()> {
     Ok(())
 }
 
+fn write_storage_rollback_pins(root: &std::path::Path, keys: &[&str]) -> Result<()> {
+    let pins = json!({
+        "version": 1,
+        "snapshot_release": "bootstrap",
+        "snapshot_sha256": "0".repeat(64),
+        "captured_at": infuser::controller::now(),
+        "daemon_release": infuser::BUILD_SHA,
+        "build_keys": keys,
+    });
+    std::fs::write(
+        root.join("storage-rollback-pins.json"),
+        serde_json::to_vec(&pins)?,
+    )?;
+    Ok(())
+}
 
 #[tokio::test]
 async fn storage_cleanup_preserves_current_previous_and_saves() -> Result<()> {
@@ -1337,6 +1352,12 @@ async fn storage_cleanup_preserves_current_previous_and_saves() -> Result<()> {
     assert!(content.join("draft/index.html").is_file());
 
     std::fs::write(&mode, "delete\n")?;
+    // Missing rollback pins must fail closed, including for expired drafts.
+    let _ = p.cleanup_storage_at(first + 8 * DAY);
+    assert!(content.join("one/index.html").is_file());
+    assert!(content.join("draft/index.html").is_file());
+
+    write_storage_rollback_pins(temp.path(), &[])?;
     p.cleanup_storage_at(first)?;
     assert!(content.join("one/index.html").is_file());
     assert!(content.join("draft/index.html").is_file());
@@ -1348,7 +1369,24 @@ async fn storage_cleanup_preserves_current_previous_and_saves() -> Result<()> {
     assert!(p.db.catalog()?.builds.contains_key("lifecycle/one"));
 
     std::fs::write(&mode, "delete\n")?;
+    // A retained rollback snapshot may refer to an otherwise eligible build.
+    write_storage_rollback_pins(temp.path(), &["lifecycle/one"])?;
     p.cleanup_storage_at(first + DAY + 1)?;
+    assert!(content.join("one/index.html").is_file());
+    assert!(p.db.catalog()?.builds.contains_key("lifecycle/one"));
+
+    write_storage_rollback_pins(temp.path(), &[])?;
+    let probation = temp.path().join("update-probation.json");
+    std::fs::write(
+        &probation,
+        serde_json::to_vec(&json!({"version":1,"release":infuser::BUILD_SHA}))?,
+    )?;
+    let _ = p.cleanup_storage_at(first + DAY + 1);
+    assert!(content.join("one/index.html").is_file());
+    std::fs::remove_file(probation)?;
+    p.cleanup_storage_at(first + DAY + 1)?;
+    // A newly unpinned build receives grace if eligibility was reset.
+    p.cleanup_storage_at(first + 2 * DAY + 2)?;
     assert!(!content.join("one").exists());
     assert!(!p.db.catalog()?.builds.contains_key("lifecycle/one"));
     assert!(content.join("draft/index.html").is_file());
@@ -1441,8 +1479,8 @@ async fn storage_cleanup_retries_retirement_and_skips_an_active_upload() -> Resu
     assert!(!retired.exists());
     assert!(p.db.catalog()?.builds.contains_key("retirement/live"));
     assert_eq!(
-        std::fs::read(content.join("live/index.html"))?,
-        b"before"
+        std::fs::read_to_string(content.join("live/index.html"))?,
+        "before"
     );
     {
         let conn = p.db.connection.lock().unwrap();
@@ -1456,6 +1494,7 @@ async fn storage_cleanup_retries_retirement_and_skips_an_active_upload() -> Resu
     // Hold a genuine publisher upload open while the periodic collector runs
     // with an otherwise expired draft. It must skip the active app, not wait
     // for or remove it.
+    write_storage_rollback_pins(temp.path(), &[])?;
     std::fs::write(temp.path().join("storage-cleanup.mode"), "delete\n")?;
     let (entered, entered_rx) = tokio::sync::oneshot::channel();
     let (finish, finish_rx) = tokio::sync::oneshot::channel();
@@ -1475,6 +1514,9 @@ async fn storage_cleanup_retries_retirement_and_skips_an_active_upload() -> Resu
     collected???;
     assert_eq!(upload.await??.status(), 200);
     assert!(p.db.catalog()?.builds.contains_key("retirement/live"));
-    assert_eq!(std::fs::read(content.join("live/index.html"))?, b"after");
+    assert_eq!(
+        std::fs::read_to_string(content.join("live/index.html"))?,
+        "after"
+    );
     Ok(())
 }
