@@ -116,9 +116,8 @@ impl Platform {
                 // image while its durable orphan job is being retired.
                 if let Some(artifact) = &job.artifact
                     && (data.builds.values().any(|b| b.server.as_ref().is_some_and(|s| s.image == artifact.image))
-                        || state.games.values().any(|i| i.reserved() && i.spec.image == artifact.image)
-                        || state.published_games.values().any(|s| s.image == artifact.image)
-                        || self.config().games.values().any(|s| s.image == artifact.image))
+                        || state.games.values().any(|i| i.spec.image == artifact.image)
+                        || state.published_games.values().any(|s| s.image == artifact.image))
                 {
                     continue;
                 }
