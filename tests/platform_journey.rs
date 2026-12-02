@@ -1653,6 +1653,20 @@ async fn storage_lock_does_not_change_off_mode_manual_removal() -> Result<()> {
         assert!(content.join("expired/index.html").is_file());
         assert!(p.db.catalog()?.builds.contains_key("locking/expired"));
     }
+    // With deletion enabled, an explicit publisher removal also defers to
+    // the snapshot lock, without retiring the catalog or touching content.
+    assert_eq!(
+        request(
+            "DELETE",
+            "/api/publisher/apps/locking/builds/expired",
+            Body::empty()
+        )
+        .await?
+        .status(),
+        503
+    );
+    assert!(p.db.catalog()?.builds.contains_key("locking/expired"));
+    assert!(content.join("expired/index.html").is_file());
     drop(lock);
     p.cleanup_storage_at(later)?;
     assert!(!automatic.exists());
@@ -1699,6 +1713,7 @@ async fn storage_cleanup_respects_independent_build_references() -> Result<()> {
         "live",
         "native",
         "queued",
+        "shared",
         "disposable",
         "previous",
         "current",
@@ -1756,6 +1771,11 @@ async fn storage_cleanup_respects_independent_build_references() -> Result<()> {
                 queued_at: infuser::controller::now(),
             },
         );
+        // A group-local deployment may still play an older publication
+        // even while the source game's active publication advances.
+        d.groups.names.insert("other".into(), "Other group".into());
+        let shared = d.ensure_deployment("references", "other")?;
+        d.deployments.get_mut(&shared).unwrap().active.build = "shared".into();
         let mut job = infuser::server_package::Job::new(serde_json::from_value(json!({
             "runtime":"node","node_major":22,"entry":"main.js"
         }))?);
@@ -1781,10 +1801,14 @@ async fn storage_cleanup_respects_independent_build_references() -> Result<()> {
     let data = p.db.catalog()?;
     assert!(!data.builds.contains_key("references/disposable"));
     assert!(!content.join("disposable").exists());
+    assert!(data.deployments.values().any(|deployment| {
+        deployment.app == "references" && deployment.active.build == "shared"
+    }));
     for build in [
         "live",
         "native",
         "queued",
+        "shared",
         "packaging",
         "previous",
         "current",
