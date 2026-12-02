@@ -188,8 +188,9 @@ record for the restored release.
 On an existing or fresh host, leave automatic expiration off until adopting the
 matching updater helper (see [helper adoption](deployment.md#separately-installed-helpers))
 and taking a new verified snapshot with it while report-only mode is enabled.
-Off-mode snapshots invalidate any old pin set and do not create a lock or pin
-record. Verify
+Report mode exercises the same storage admission floors as delete mode,
+without automatic catalog or physical retirement. Off-mode snapshots
+invalidate any old pin set and do not create a lock or pin record. Verify
 a full matching restorable backup of database, artifacts and worlds before
 arming deletion. A named release binding is required; a bootstrap install's
 snapshot is bound only if the adopted helper matches the running build. Do not
