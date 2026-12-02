@@ -149,29 +149,39 @@ struct UploadReservation {
 }
 impl UploadReservation {
     fn acquire(p: &Platform, root: &std::path::Path, limit: u64, enabled: bool) -> Result<Self> {
-        let total = p.staging_reservations.clone();
+        Self::acquire_with_available(
+            p.staging_reservations.clone(),
+            p.reserve_bytes(),
+            limit,
+            enabled,
+            || {
+                let disk = rustix::fs::statvfs(root)?;
+                Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+            },
+        )
+    }
+    // Evaluate the filesystem observation under the same reservation lock.
+    fn acquire_with_available(
+        total: Arc<Mutex<u64>>,
+        reserve: u64,
+        limit: u64,
+        enabled: bool,
+        available: impl FnOnce() -> Result<u64>,
+    ) -> Result<Self> {
         {
             let mut reserved = total.lock().unwrap();
-            let disk = rustix::fs::statvfs(root)?;
             let required = if enabled {
                 reserved.saturating_add(limit)
             } else {
                 limits::ADMISSION_SLOTS as u64 * limits::FILE_BYTES
             };
             anyhow::ensure!(
-                disk.f_bavail.saturating_mul(disk.f_frsize)
-                    >= p.reserve_bytes().saturating_add(required),
-                fault(
-                    507,
-                    "host disk reserve cannot accommodate this upload and outstanding uploads"
-                )
+                available()? >= reserve.saturating_add(required),
+                fault(507, "host disk reserve cannot accommodate this upload and outstanding uploads")
             );
             *reserved = (*reserved).saturating_add(limit);
         }
-        Ok(Self {
-            total,
-            remaining: limit,
-        })
+        Ok(Self { total, remaining: limit })
     }
     fn check(&self, p: &Platform, root: &std::path::Path) -> Result<()> {
         let reserved = self.total.lock().unwrap();
@@ -279,10 +289,17 @@ fn claim_interval(clock: &std::sync::atomic::AtomicU64, time: u64, interval: u64
 
 impl Platform {
     pub fn warn_storage_cleanup(&self, error: &anyhow::Error) {
-        if claim_interval(&self.storage_warning_at, now(), 15 * 60) {
+        let time = now();
+        let message: String = error.to_string().chars().take(512).collect();
+        let mut warnings = self.storage_warnings.lock().unwrap();
+        warnings.retain(|_, at| time.saturating_sub(*at) < 15 * 60);
+        // Per-error throttling with an overall bound on distinct warnings.
+        if warnings.len() < 32 && !warnings.contains_key(&message) {
+            warnings.insert(message, time);
             tracing::warn!(%error, "storage lifecycle cleanup paused; will retry");
         }
     }
+
 }
 
 fn upload_io_error(error: std::io::Error) -> anyhow::Error {
@@ -477,12 +494,11 @@ pub(super) async fn create_build(
             ensure!(
                 !d.server_builds.iter().any(|(owner, job)| {
                     !d.builds.contains_key(owner)
-                        && job
-                            .artifact
-                            .as_ref()
-                            .is_some_and(|image| image.image == server.image)
+                        // Failed jobs ordinarily clear their artifact; only a
+                        // matching, actually recorded image can be retired.
+                        && job.artifact.as_ref().is_some_and(|image| image.image == server.image)
                 }),
-                fault(409, "this managed server image is being retired")
+                fault(409, "this image still belongs to a retired managed server build")
             );
         }
         platform::storage_lifecycle::forget(tx, &key)?;
@@ -1378,6 +1394,25 @@ mod storage_tests {
         first.written(30);
         drop(first);
         assert_eq!(*total.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn reservation_acquire_rejects_507_without_leaking_capacity() {
+        let total = Arc::new(Mutex::new(20));
+        let error = match UploadReservation::acquire_with_available(
+            total.clone(), 100, 30, true, || Ok(149)
+        ) {
+            Ok(_) => panic!("accepted a reservation below the reserve floor"),
+            Err(error) => error,
+        };
+        assert_eq!(error.downcast_ref::<Fault>().unwrap().status, 507);
+        assert_eq!(*total.lock().unwrap(), 20);
+        let reservation = UploadReservation::acquire_with_available(
+            total.clone(), 100, 30, true, || Ok(150)
+        ).unwrap();
+        assert_eq!(*total.lock().unwrap(), 50);
+        drop(reservation);
+        assert_eq!(*total.lock().unwrap(), 20);
     }
 
     #[test]
