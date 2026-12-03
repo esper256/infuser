@@ -3,8 +3,9 @@
 <title>Choose your profile · Infuser</title>
 <link rel="stylesheet" href="/assets/themes/nightglass.css"><link rel="stylesheet" href="/assets/clubhouse.css"><script src="/assets/themes.js"></script>
 <script type="module" src="/assets/profile-chooser.js"></script></head>
-<body><main class="profile-chooser"><a class="chooser-brand" href="/library"><img src="/assets/app-192.png" alt="" width="72" height="72"><span>Infuser</span></a>
+<body><p id="profile-startup" class="startup-status" role="status">Opening Infuser…</p>
+<main class="profile-chooser" hidden><a class="chooser-brand" href="/library"><img src="/assets/app-192.png" alt="" width="72" height="72"><span>Infuser</span></a>
 <h1>Choose your profile</h1><div id="profile-list" class="profile-list" aria-label="Your profiles"></div>
-<p id="profile-status" role="status">Checking your sign-in…</p>
+<p id="profile-status" role="status"></p>
 <a id="profile-signin" hidden><img src="/assets/google-signin.png" alt="Sign in with Google" width="189" height="40"></a>
 <a id="profile-signout" class="sign-out" href="/sign-out?profile=">Sign out</a></main></body></html>

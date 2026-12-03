@@ -1877,7 +1877,7 @@ try {
   if(migratedAppearance&&!me.inspecting){
     void api('/api/profile/appearance',{method:'PUT',body:JSON.stringify(migratedAppearance),signal:AbortSignal.timeout(12000)}).catch(()=>{});
   }
-  $('welcome').hidden=true;$('clubhouse').hidden=false;
+  $('library-startup').hidden=true;$('clubhouse').hidden=false;
   initLibraryGamepad(button => {
     const launch = controllerLaunches.get(button);
     if (launch) launch(); else button.click();
@@ -1905,7 +1905,15 @@ try {
 } catch(error) {
   if(error.profileRequired){/* The profile selector owns this navigation. */}
   else if(inspection){sessionStorage.removeItem('infuser.group-inspection');location.replace('/library');}
-  else if(error.status!==401)$('login-message').textContent=error.message;
+  else if(!$('clubhouse').hidden)showError(error);
+  else if(!me && (error.status===401 || error.status===403)){
+    $('library-startup').hidden=true;
+    if(error.status===403)$('login-message').textContent=error.message;
+    $('welcome').hidden=false;
+  }else{
+    const retry=el('button','Try again');retry.type='button';retry.onclick=()=>location.reload();
+    $('library-startup').replaceChildren(error.message||'Could not open Infuser.',retry);
+  }
 }
 
 let newGameConnection, setupPending=false;
