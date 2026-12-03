@@ -64,7 +64,7 @@ exclusive. Server source never enters the public web export. Finalize packaging
 after uploading both client and server files; publish only when its state is `ready`.
 Claim is the exception to bearer authentication: send `{"token":"HEX_SECRET","app_id":"APP"}`,
 stripping the `infuser_setup_` prefix from the copyable code. Success returns the
-connection file; replay fails with 401 and an expired code with 410. A replacement
+connection file. A failure keeps `error` as text and adds `code`: `invalid` or `already_used` (both 401), or `expired` (410). A replacement
 code invalidates previous unclaimed codes for that app. Never print either secret.
 
 Tags use `{"tags":["puzzle","3d"]}`. Choose up to eight lowercase IDs, 1–32 letters,

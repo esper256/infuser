@@ -169,6 +169,8 @@ async fn publish_play_save_guest_react_update_and_revoke() -> Result<()> {
             .iter()
             .any(|t| t["id"] == "puzzle")
     );
+    assert_eq!(owned["title"], "My star adventure");
+    assert_eq!(owned["slug"], "my-star-adventure");
     let lifetime = owned["expires_at"].as_u64().unwrap() - infuser::controller::now();
     assert!((10790..=10800).contains(&lifetime));
     let app_id = owned["app_id"].as_str().unwrap().to_string();
@@ -184,11 +186,44 @@ async fn publish_play_save_guest_react_update_and_revoke() -> Result<()> {
             .json(&json!({"token":setup_token,"app_id":app_id}))
     };
     let owned: Value = claim().send().await?.json().await?;
-    assert_eq!(
-        claim().send().await?.status(),
-        401,
-        "setup code was reusable"
+    let replay = claim().send().await?;
+    assert_eq!(replay.status(), 401, "setup code was reusable");
+    let replay: Value = replay.json().await?;
+    assert_eq!(replay["code"], "already_used");
+    let replay_message = replay["error"].as_str().unwrap();
+    assert!(replay_message.contains(&app_id), "{replay_message}");
+    assert!(
+        replay_message.contains("other project directories"),
+        "{replay_message}"
     );
+    assert!(replay_message.contains("same game"), "{replay_message}");
+    assert!(replay_message.contains("Refresh code"), "{replay_message}");
+    assert!(!replay_message.contains(&setup_token));
+    let mismatched = http
+        .post(format!("{url}/api/publisher/claim"))
+        .header("host", HOST)
+        .json(&json!({"token": setup_token, "app_id": "other-game"}))
+        .send()
+        .await?;
+    assert_eq!(mismatched.status(), 401);
+    let mismatched: Value = mismatched.json().await?;
+    assert_eq!(mismatched["code"], "already_used");
+    assert!(mismatched["error"].as_str().unwrap().contains(&app_id));
+    let sqlite = rusqlite::Connection::open(dir.path().join("platform.sqlite"))?;
+    sqlite.busy_timeout(std::time::Duration::from_secs(5))?;
+    let columns: Vec<String> = sqlite
+        .prepare("PRAGMA table_info(setup_claim_tombstones)")?
+        .query_map([], |row| row.get(1))?
+        .collect::<rusqlite::Result<_>>()?;
+    assert_eq!(columns, ["token_hash", "app", "consumed"]);
+    let (stored_hash, stored_app): (String, String) = sqlite.query_row(
+        "SELECT token_hash, app FROM setup_claim_tombstones",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(stored_hash, platform::hash(&setup_token));
+    assert_eq!(stored_app, app_id);
+    assert_ne!(stored_hash, setup_token);
     let renewed: Value = user(
         reqwest::Method::POST,
         &format!("/api/my-games/{app_id}/setup"),
@@ -197,29 +232,90 @@ async fn publish_play_save_guest_react_update_and_revoke() -> Result<()> {
     .await?
     .json()
     .await?;
+    assert_eq!(renewed["title"], "My star adventure");
+    assert_eq!(renewed["slug"], "my-star-adventure");
     let lifetime = renewed["expires_at"].as_u64().unwrap() - infuser::controller::now();
     assert!((10790..=10800).contains(&lifetime));
     let expired = renewed["setup_code"]
         .as_str()
         .unwrap()
         .strip_prefix("infuser_setup_")
-        .unwrap();
+        .unwrap()
+        .to_string();
     db.edit(|d| {
         d.setup_claims
-            .get_mut(&platform::hash(expired))
+            .get_mut(&platform::hash(&expired))
             .unwrap()
             .expires = infuser::controller::now() - 1;
         Ok(())
     })?;
-    assert_eq!(
-        http.post(format!("{url}/api/publisher/claim"))
-            .header("host", HOST)
-            .json(&json!({"token":expired}))
-            .send()
-            .await?
-            .status(),
-        410
+    let expired_claim = http
+        .post(format!("{url}/api/publisher/claim"))
+        .header("host", HOST)
+        .json(&json!({"token": expired}))
+        .send()
+        .await?;
+    assert_eq!(expired_claim.status(), 410);
+    let expired_claim: Value = expired_claim.json().await?;
+    assert_eq!(expired_claim["code"], "expired");
+    assert!(
+        expired_claim["error"]
+            .as_str()
+            .unwrap()
+            .contains("setup code expired")
     );
+    let expired_rows: i64 = sqlite.query_row(
+        "SELECT COUNT(*) FROM setup_claim_tombstones WHERE token_hash=?1",
+        [platform::hash(&expired)],
+        |row| row.get(0),
+    )?;
+    assert_eq!(expired_rows, 0, "an expired code is not a consumed code");
+    let invalid = http
+        .post(format!("{url}/api/publisher/claim"))
+        .header("host", HOST)
+        .json(&json!({"token": "ab".repeat(32)}))
+        .send()
+        .await?;
+    assert_eq!(invalid.status(), 401);
+    let invalid: Value = invalid.json().await?;
+    assert_eq!(invalid["code"], "invalid");
+    assert_eq!(invalid["error"], "setup code is invalid");
+    let short = http
+        .post(format!("{url}/api/publisher/claim"))
+        .header("host", HOST)
+        .json(&json!({"token": "nope"}))
+        .send()
+        .await?;
+    assert_eq!(short.status(), 401);
+    assert_eq!(short.json::<Value>().await?["code"], "invalid");
+    let rows_before: i64 =
+        sqlite.query_row("SELECT COUNT(*) FROM setup_claim_tombstones", [], |row| {
+            row.get(0)
+        })?;
+    assert_eq!(rows_before, 1);
+    let still_kept = infuser::controller::now() - platform::SETUP_TOMBSTONE_SECONDS + 86_400;
+    sqlite.execute(
+        "UPDATE setup_claim_tombstones SET consumed=?1",
+        [still_kept as i64],
+    )?;
+    let kept = claim().send().await?;
+    assert_eq!(kept.status(), 401);
+    assert_eq!(kept.json::<Value>().await?["code"], "already_used");
+    let forgotten_at = infuser::controller::now() - platform::SETUP_TOMBSTONE_SECONDS - 86_400;
+    sqlite.execute(
+        "UPDATE setup_claim_tombstones SET consumed=?1",
+        [forgotten_at as i64],
+    )?;
+    let forgotten = claim().send().await?;
+    assert_eq!(forgotten.status(), 401);
+    let forgotten: Value = forgotten.json().await?;
+    assert_eq!(forgotten["code"], "invalid");
+    let rows_after: i64 =
+        sqlite.query_row("SELECT COUNT(*) FROM setup_claim_tombstones", [], |row| {
+            row.get(0)
+        })?;
+    assert_eq!(rows_after, 0, "tombstones past 30 days are pruned");
+    drop(sqlite);
     assert_eq!(
         http.get(format!("{url}/api/publisher/capabilities"))
             .header("host", HOST)

@@ -127,17 +127,21 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("https://localhost:{}", listener.local_addr()?.port());
     let public_url = url.clone();
+    // 0 keeps advertised limits. 1 forces a tiny per-file cap. 2 forces a tiny build cap.
+    let advertised_limits = Arc::new(std::sync::atomic::AtomicU8::new(0));
+    let limits = advertised_limits.clone();
     // Model the HTTPS ingress, with an ephemeral port instead of privileged 443.
     // Only its advertised origin changes; claims/uploads/publication use real handlers.
     let router = portal::router(p).layer(axum::middleware::from_fn(
         move |mut req: Request, next: Next| {
             let public_url = public_url.clone();
+            let limits = limits.clone();
             async move {
-                let claim = req.uri().path() == "/api/publisher/claim";
+                let path = req.uri().path().to_owned();
                 req.headers_mut()
                     .insert("host", "games.example.com".parse().unwrap());
                 let response = next.run(req).await;
-                if claim && response.status().is_success() {
+                if path == "/api/publisher/claim" && response.status().is_success() {
                     let (mut parts, body) = response.into_parts();
                     let bytes = axum::body::to_bytes(body, 16384).await.unwrap();
                     let mut connection: Value = serde_json::from_slice(&bytes).unwrap();
@@ -147,6 +151,22 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
                         parts,
                         Body::from(serde_json::to_vec(&connection).unwrap()),
                     )
+                } else if path == "/api/publisher/capabilities" && response.status().is_success() {
+                    let mode = limits.load(std::sync::atomic::Ordering::Acquire);
+                    if mode == 0 {
+                        return response;
+                    }
+                    let (mut parts, body) = response.into_parts();
+                    let bytes = axum::body::to_bytes(body, 65536).await.unwrap();
+                    let mut caps: Value = serde_json::from_slice(&bytes).unwrap();
+                    if mode == 1 {
+                        caps["max_file_bytes"] = json!(4);
+                    } else {
+                        caps["max_file_bytes"] = json!(1000);
+                        caps["max_build_bytes"] = json!(10);
+                    }
+                    parts.headers.remove("content-length");
+                    Response::from_parts(parts, Body::from(serde_json::to_vec(&caps).unwrap()))
                 } else {
                     response
                 }
@@ -194,9 +214,57 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     assert_eq!(std::fs::read(root.join(connection))?, original);
     let mut replay = connect.clone();
     replay[6] = ".local/replayed.credentials.json";
-    assert!(!cli(root, &replay, Some(&code)).await?.status.success());
+    let replayed = cli(root, &replay, Some(&code)).await?;
+    assert!(!replayed.status.success());
+    let replay_err = String::from_utf8_lossy(&replayed.stderr);
+    assert!(replay_err.contains("(already_used)"), "{replay_err}");
+    assert!(replay_err.contains("Refresh code"), "{replay_err}");
+    assert!(
+        replay_err.contains("other project directories"),
+        "{replay_err}"
+    );
+    assert!(replay_err.contains("existing-game"), "{replay_err}");
+    assert!(!replay_err.contains(&token), "{replay_err}");
     assert!(!root.join(replay[6]).exists());
     assert!(db.read()?.setup_claims.is_empty());
+    let mut invalid_connect = connect.clone();
+    invalid_connect[6] = ".local/invalid.credentials.json";
+    let invalid = cli(
+        root,
+        &invalid_connect,
+        Some(&format!("infuser_setup_{}\n", "ab".repeat(32))),
+    )
+    .await?;
+    assert!(!invalid.status.success());
+    let invalid_err = String::from_utf8_lossy(&invalid.stderr);
+    assert!(invalid_err.contains("(invalid)"), "{invalid_err}");
+    assert!(!invalid_err.contains("already_used"), "{invalid_err}");
+    let expired_token = infuser::store::secret();
+    db.edit(|d| {
+        d.setup_claims.insert(
+            platform::hash(&expired_token),
+            platform::SetupClaim {
+                app: "existing-game".into(),
+                owner: "user@example.com".into(),
+                label: "Existing game".into(),
+                expires: infuser::controller::now().saturating_sub(5),
+            },
+        );
+        Ok(())
+    })?;
+    let mut expired_connect = connect.clone();
+    expired_connect[6] = ".local/expired.credentials.json";
+    let expired = cli(
+        root,
+        &expired_connect,
+        Some(&format!("infuser_setup_{expired_token}\n")),
+    )
+    .await?;
+    assert!(!expired.status.success());
+    let expired_err = String::from_utf8_lossy(&expired.stderr);
+    assert!(expired_err.contains("(expired)"), "{expired_err}");
+    assert!(expired_err.contains("410"), "{expired_err}");
+    assert!(!root.join(expired_connect[6]).exists());
 
     let project = root.join("Already made game");
     let export = project.join("web export");
@@ -493,5 +561,43 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
             .unwrap()
             .native_only
     );
+    let tight = root.join("Too big");
+    let tight_export = tight.join("export");
+    std::fs::create_dir_all(&tight_export)?;
+    std::fs::write(tight_export.join("index.html"), b"ok")?;
+    std::fs::write(tight_export.join("pond.pck"), vec![0; 5])?;
+    let before = db.read()?;
+    let active = before.apps["existing-game"].build.clone();
+    let builds = before.builds.len();
+    advertised_limits.store(1, std::sync::atomic::Ordering::Release);
+    let publish_tight = [
+        "publish",
+        connection,
+        "Too big",
+        "--solo",
+        "--web-dir",
+        "export",
+        "--ca-cert",
+        "test-ca.pem",
+    ];
+    let too_big = cli(root, &publish_tight, None).await?;
+    assert!(!too_big.status.success());
+    let err = String::from_utf8_lossy(&too_big.stderr);
+    assert!(err.contains("pond.pck"), "{err}");
+    assert!(err.contains("max_file_bytes"), "{err}");
+    assert!(err.contains("Nothing was uploaded"), "{err}");
+    assert_eq!(db.read()?.apps["existing-game"].build, active);
+    assert_eq!(db.read()?.builds.len(), builds);
+    std::fs::write(tight_export.join("pond.pck"), vec![0; 6])?;
+    std::fs::write(tight_export.join("extra.js"), vec![0; 6])?;
+    advertised_limits.store(2, std::sync::atomic::Ordering::Release);
+    let over_build = cli(root, &publish_tight, None).await?;
+    assert!(!over_build.status.success());
+    let err = String::from_utf8_lossy(&over_build.stderr);
+    assert!(err.contains("max_build_bytes"), "{err}");
+    assert!(err.contains("extra.js"), "{err}");
+    assert!(!err.contains("pond.pck is"), "{err}");
+    assert_eq!(db.read()?.apps["existing-game"].build, active);
+    assert_eq!(db.read()?.builds.len(), builds);
     Ok(())
 }

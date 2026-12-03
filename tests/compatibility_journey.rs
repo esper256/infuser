@@ -526,6 +526,8 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
             .as_array()
             .is_some_and(|engines| !engines.is_empty())
     );
+    assert!(setup["title"].is_null());
+    assert!(setup["slug"].is_null());
     assert!(!db.read()?.game_urls.contains_key(app));
     let code = setup["setup_code"]
         .as_str()
