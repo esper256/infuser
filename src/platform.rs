@@ -20,6 +20,7 @@ pub(crate) use activity::{SessionEnded, denied};
 pub(crate) mod channels;
 mod chat;
 pub mod deployments;
+pub mod gifts;
 pub mod groups;
 pub mod house_calls;
 pub mod identity;
@@ -229,6 +230,8 @@ pub struct Data {
     #[serde(skip)]
     pub visits: BTreeMap<String, visits::Visit>,
     #[serde(skip)]
+    pub gifts: gifts::Records,
+    #[serde(skip)]
     pub server_builds: BTreeMap<String, crate::server_package::Job>,
     #[serde(skip)]
     pub groups: groups::Groups,
@@ -268,6 +271,29 @@ pub struct Data {
 // Side tables preserve declarations across compatible binary rollbacks. The
 // identity genesis is a deliberate lower bound: pre-genesis daemons cannot read
 // the renamed profiles field and must never write this catalog again.
+fn side_document(c: &Connection, table: &str, empty: &str) -> Result<String> {
+    ensure!(
+        table
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "invalid side table"
+    );
+    let present: i64 = c.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+        [table],
+        |row| row.get(0),
+    )?;
+    if present == 0 {
+        return Ok(empty.to_owned());
+    }
+    Ok(c.query_row(
+        &format!("SELECT data FROM \"{table}\" WHERE id=1"),
+        [],
+        |row| row.get(0),
+    )
+    .optional()?
+    .unwrap_or_else(|| empty.to_owned()))
+}
 pub(crate) fn decode_catalog(c: &Connection, raw: &str) -> Result<Data> {
     let mut data: Data = serde_json::from_str(raw)?;
     ensure!(
@@ -295,8 +321,12 @@ pub(crate) fn decode_catalog(c: &Connection, raw: &str) -> Result<Data> {
     data.groups = serde_json::from_str(&policy)?;
     let raw: String = c.query_row("SELECT data FROM deployments WHERE id=1", [], |r| r.get(0))?;
     data.deployments = serde_json::from_str(&raw)?;
-    let raw: String = c.query_row("SELECT data FROM visits WHERE id=1", [], |r| r.get(0))?;
-    data.visits = serde_json::from_str(&raw)?;
+    data.visits = serde_json::from_str(&side_document(c, "visits", "{}")?)?;
+    data.gifts = serde_json::from_str(&side_document(
+        c,
+        "gifts",
+        &serde_json::to_string(&gifts::Records::default())?,
+    )?)?;
     let mut statement = c.prepare("SELECT app,declaration FROM game_urls")?;
     for row in statement.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (app, declaration) = row?;
@@ -366,6 +396,10 @@ fn encode_catalog(tx: &Transaction<'_>, data: &mut Data) -> Result<String> {
     tx.execute(
         "UPDATE visits SET data=?1 WHERE id=1",
         [serde_json::to_string(&data.visits)?],
+    )?;
+    tx.execute(
+        "UPDATE gifts SET data=?1 WHERE id=1",
+        [serde_json::to_string(&data.gifts)?],
     )?;
     for (key, job) in &data.server_builds {
         tx.execute("INSERT INTO server_builds(build_key,declaration) VALUES(?1,?2) ON CONFLICT(build_key) DO UPDATE SET declaration=excluded.declaration WHERE declaration!=excluded.declaration",params![key,serde_json::to_string(job)?])?;
@@ -545,6 +579,14 @@ impl Database {
         metadata::initialize(&c)?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS deployments(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL); INSERT OR IGNORE INTO deployments VALUES(1,'{}');")?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS visits(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL); INSERT OR IGNORE INTO visits VALUES(1,'{}');")?;
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS gifts(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)",
+            [],
+        )?;
+        c.execute(
+            "INSERT OR IGNORE INTO gifts(id,data) VALUES(1,?1)",
+            [serde_json::to_string(&gifts::Records::default())?],
+        )?;
         channels::initialize(&mut c)?;
         screenshots::initialize(&c)?;
         house_calls::initialize(&c)?;
@@ -1076,4 +1118,25 @@ pub fn preview(
         d.launches.insert(id.clone(),Launch { deployment: None, visit: None,intent,app:app.into(),build:selected.build.clone(),email,guest:true,host:host.clone(),token_hash:hash(&token),exchanged:false,expires:now()+300,ended:false, end_reason: None, library_session: String::new(),grant_expires:now()+120,seen:now(),lease_id:None,lease_token:None});
         Ok(serde_json::json!({"launch_id":id,"url":format!("https://{host}/_infuser/launch#infuser={token}")}))
     })
+}
+
+#[cfg(test)]
+mod side_table_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_side_table_reads_as_empty() {
+        let connection = Connection::open_in_memory().unwrap();
+        assert_eq!(side_document(&connection, "gifts", "{}").unwrap(), "{}");
+        assert_eq!(side_document(&connection, "visits", "{}").unwrap(), "{}");
+        connection
+            .execute_batch(
+                "CREATE TABLE gifts(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
+                 INSERT INTO gifts VALUES(1,'{\"gifts\":{},\"state\":{}}');",
+            )
+            .unwrap();
+        let records: gifts::Records =
+            serde_json::from_str(&side_document(&connection, "gifts", "{}").unwrap()).unwrap();
+        assert!(records.gifts.is_empty());
+    }
 }

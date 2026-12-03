@@ -451,6 +451,7 @@ fn purge(data: &mut platform::Data, tx: &rusqlite::Transaction<'_>, app: &str) -
     for visit in data.visits.values_mut() {
         visit.games.remove(app);
     }
+    data.forget_gifts(app);
     Ok(())
 }
 

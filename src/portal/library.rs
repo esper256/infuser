@@ -175,7 +175,14 @@ impl View<'_> {
                         .any(|player| player["player_id"] == target["player_id"])
             });
         }
-        let authors = authors::credits(data, id);
+        let authors = if matches!(
+            data.deployment_entitled(self.group, id, self.time),
+            Some(platform::gifts::Entitlement::Gift { .. })
+        ) {
+            vec![authors::community()]
+        } else {
+            authors::credits(data, id)
+        };
         let card_art_url = card_art::url(id, &app.build, build, data.metadata.get(id), &p.root())
             .map(|url| {
                 if self.inspecting {
@@ -311,15 +318,16 @@ pub(super) async fn list(State(p): State<Platform>, h: HeaderMap) -> Answer {
         &p.db
             .platform_feed(&email, |profile| data.profile_enabled(profile))?,
     );
-    Ok(conditional::json(
-        json!({
-            "apps":apps,
-            "limited_communication":data.members[&email].limited_communication,
-            "friends":friends,
-            "platform_updates":platform_updates,
-            "visit":data.active_visit(&group,time).map(|(id,v)|json!({"id":id,"name":v.name,"expires_at":v.expires,"visitors":v.participants.iter().filter(|(e,p)|!p.ended&&data.profile_enabled(e)).map(|(e,_)|json!({"id":data.player_id(e),"name":data.members[e].name})).collect::<Vec<_>>()})),
-            "tags":crate::tags::catalog_for_apps(&data,apps.iter().filter_map(|a|a["id"].as_str())),
-        }),
-        &h,
-    ))
+    let mut body = json!({
+        "apps":apps,
+        "limited_communication":data.members[&email].limited_communication,
+        "friends":friends,
+        "platform_updates":platform_updates,
+        "visit":data.active_visit(&group,time).map(|(id,v)|json!({"id":id,"name":v.name,"expires_at":v.expires,"visitors":v.participants.iter().filter(|(e,p)|!p.ended&&data.profile_enabled(e)).map(|(e,_)|json!({"id":data.player_id(e),"name":data.members[e].name})).collect::<Vec<_>>()})),
+        "tags":crate::tags::catalog_for_apps(&data,apps.iter().filter_map(|a|a["id"].as_str())),
+    });
+    if view.moderates_reactions {
+        body["pending_gifts"] = json!(gifts::pending_for(&data, &group));
+    }
+    Ok(conditional::json(body, &h))
 }

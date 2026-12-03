@@ -44,6 +44,7 @@ mod connections;
 mod dedicated;
 mod feedback;
 mod games;
+mod gifts;
 mod groups;
 mod library;
 mod member_link;
@@ -251,6 +252,10 @@ impl Platform {
         anyhow::ensure!(
             initial.visits.is_empty() || controller.config.controller.visits,
             "keep controller.visits enabled after creating visits"
+        );
+        anyhow::ensure!(
+            initial.gifts.gifts.is_empty() || controller.config.controller.gifts,
+            "keep controller.gifts enabled after gifting games"
         );
         anyhow::ensure!(
             initial.groups.names.len() <= 1 || controller.config.controller.private_groups,
@@ -854,6 +859,7 @@ pub fn router(platform: Platform) -> Router {
         .merge(voice::routes()).merge(telemetry::routes())
         .merge(screenshots::routes())
         .merge(visits::routes())
+        .merge(gifts::routes())
         .route("/assets/visits.js",get(|h: HeaderMap| async move { conditional::static_asset(&h, "text/javascript", include_bytes!("../web/visits.js")) }))
         .merge(feedback::routes())
         .merge(pwa::routes())
@@ -1209,6 +1215,13 @@ struct LaunchRequest {
     #[serde(default)]
     intent: Option<crate::launch_intent::Intent>,
 }
+fn reconcile_borrowed(p: &Platform) -> Result<()> {
+    let data = p.db.catalog()?;
+    if !data.visits.is_empty() || !data.gifts.gifts.is_empty() {
+        p.reconcile_publications()?;
+    }
+    Ok(())
+}
 async fn launch(
     State(p): State<Platform>,
     Path(app): Path<String>,
@@ -1218,27 +1231,12 @@ async fn launch(
     let email = p.member(&h, true).await?;
     let (group, _) = p.group_view(&h, &email)?;
     p.admit(&h).await;
-    if !p.db.catalog()?.visits.is_empty() {
-        p.reconcile_publications()?;
-    }
+    reconcile_borrowed(&p)?;
     let _publishing = p.publishing.lock().unwrap();
     let data = p.db.read()?;
     p.visible_app(&h, &email, &app)?;
     let borrowed = data.groups.app(&app) != group;
-    let visit = if borrowed || data.groups.member(&email) != group {
-        Some(
-            data.active_visit(&group, now())
-                .filter(|(id, v)| {
-                    data.visit_access(id, &email, now()).is_some()
-                        && (!borrowed || v.games.contains(&app))
-                })
-                .ok_or_else(|| fault(403, "Visit access ended."))?
-                .0
-                .clone(),
-        )
-    } else {
-        None
-    };
+    let visit = groups::play_visit(&data, &email, &group, &app, now())?;
     let deployment = if borrowed {
         Some(
             data.deployments
@@ -1261,7 +1259,7 @@ async fn launch(
         fault(404, "unknown game")
     );
     let b = &data.builds[&build_key(&app, &selected.build)];
-    if visit.is_some()
+    if (visit.is_some() || borrowed)
         && let Some(reason) = b.visit_unavailable()
     {
         return Err(fault(422, reason).into());
