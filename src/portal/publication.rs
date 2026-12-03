@@ -557,6 +557,16 @@ pub(super) async fn build_status(
     });
     Ok(reply(result))
 }
+/// Non-fatal upload signal. Publish still requires `sdk_contract::script`:
+/// the versioned path when the manifest declares an SDK, otherwise `/_infuser/sdk.js`.
+fn sdk_script_warning(manifest: &Manifest, index: &str) -> Option<Value> {
+    let script = crate::sdk_contract::script(manifest);
+    if index.contains(script) {
+        None
+    } else {
+        Some(json!({"code":"missing_sdk_script","script":script}))
+    }
+}
 pub(super) async fn upload(
     State(p): State<Platform>,
     Path((app, build, path)): Path<(String, String, String)>,
@@ -622,7 +632,14 @@ pub(super) async fn upload(
         std::fs::File::open(target.parent().unwrap())?.sync_all()?;
         p.db.record_build_file(&key, path.clone(), size)?;
         upload.succeed();
-        Ok(reply(json!({"path":path,"bytes":size})))
+        let mut uploaded = json!({"path":path,"bytes":size});
+        if path == "index.html"
+            && let Ok(index) = std::fs::read_to_string(&target)
+            && let Some(warning) = sdk_script_warning(&b.manifest, &index)
+        {
+            uploaded["warnings"] = json!([warning]);
+        }
+        Ok(reply(uploaded))
     })
     .await
     .map_err(|e| fault(500, &format!("upload worker failed: {e}")))?

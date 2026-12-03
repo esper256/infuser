@@ -39,7 +39,8 @@ infuser publish /private/game.credentials.json /path/to/project --web-dir /path/
 Keep `index.html`, `.pck`, `.wasm`, JS, and other exported files together.
 Root-relative paths work. `.pck` exports automatically enable COOP/COEP for
 threaded exports; set `cross_origin_isolation` explicitly in `infuser.game.json`
-if the export needs different behavior. Missing WASM/assets return 404. Large
+if the export needs different behavior. An HTTP build request sends that flag at
+the top level of the body, not inside `manifest`. Missing WASM/assets return 404. Large
 assets support HTTP range requests. Current limits: 128 MiB per file, 512 MiB and 8,192 files per build.
 Files above 64 MiB are served without server-generated compression. Read the target installation's advertised `max_file_bytes` and `max_build_bytes` before integration; these limits can differ on older installations. If a Godot `.pck` exceeds the live per-file limit, don't split or modify the export just to get an upload accepted: reduce assets through the normal Godot build pipeline if appropriate or ask the operator about increasing the limit.
 
@@ -53,6 +54,8 @@ Godot wrote it; do not add `.br` or `.gz` siblings yourself. Cross-origin
 isolation headers stay the same on these responses.
 
 Declare SDK major 1 as in the [example manifest](../../examples/godot-web/infuser.game.json).
+That file is CLI input: `cross_origin_isolation` moves to the top level of an HTTP
+build request, beside `spa`.
 Copy [addons/infuser](../../examples/godot-web/addons/infuser), put the `Infuser`
 autoload before game autoloads, and include
 `addons/infuser/*.js` in the Web preset's non-resource include filter. The bridge
@@ -61,11 +64,26 @@ It retains callbacks and returns explicit results. Connect it at the game's
 existing load/checkpoint boundary; keep simulation and multiplayer in GDScript.
 Never call `Infuser.call_api(...)` inside `_process` or `_physics_process`.
 
+The HTTP route does not inject the SDK script. Set the Web preset's
+`html/head_include` to
+`<script type="module" src="/_infuser/sdk/v1.js"></script>` so the exported
+`index.html` already contains it, or edit the export before upload. The CLI
+injects that script when it is missing.
+
 For 3D games, keep WebGL2 (`gl_compatibility`) render resolution bounded on 4K
 and HiDPI displays: set `window/stretch/mode="viewport"` (or pair
 `window/stretch/mode="canvas_items"` with `display/window/dpi/allow_hidpi=false`
 and a bounded `rendering/scaling_3d/scale`) at a `1920 × 1080` or `1280 × 720`
 base viewport so full-window browsers do not shade 8.3 million 3D pixels per frame.
+To keep desktop builds unchanged, set the feature override
+`window/stretch/mode.web="viewport"` in `project.godot` instead of changing
+`window/stretch/mode`. Godot applies a `.web` override on web exports only.
+Infuser does not read `project.godot`. Manifest `resolution` is separate:
+`"hd"` (the default) makes the player cap the game iframe to a 1080p budget, and
+`"native"` opens that iframe at the display's full resolution, unless the player
+has already chosen the other mode for that game. Viewport stretch still draws
+into the project's base viewport inside that iframe. It does not switch the
+player between HD and MAX.
 
 Use `call_api("load", {"group": ...})` and `call_api("commit", {"group": ...,
 "checkpoint": ...})`; see the example for these preview shapes. Checkpoints

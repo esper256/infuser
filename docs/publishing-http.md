@@ -87,8 +87,11 @@ only runtime files in a separate export directory. Preserve the game's name.
 When capabilities list `game_metadata.orientations`, include the game’s intended
 `portrait` or `landscape` layout in the build manifest. Omission defaults to landscape.
 
-Prepare `.local/build.json` with the actual game's manifest. The project's `infuser.game.json` is a CLI input, not a ready-made HTTP `manifest`. In particular, put `cross_origin_isolation` and `spa` at the request's top level, not inside `manifest`; add `schema_version` and the connected `app_id` to the manifest. Likewise, `server` or `server_recipe` belongs at the request level. Keep orientation, resolution, tags, SDK, play modes and declared save features inside `manifest`. Minimal single-player
-web example (replace APP and title, add real tags and feature declarations):
+Prepare `.local/build.json` with the actual game's manifest. The project's `infuser.game.json` is a CLI input, not a ready-made HTTP `manifest`. In particular, put `cross_origin_isolation` and `spa` at the request's top level, not inside `manifest`; add `schema_version` and the connected `app_id` to the manifest. Likewise, `server` or `server_recipe` belongs at the request level. Keep orientation, resolution, tags, SDK, play modes and declared save features inside `manifest`.
+
+A manifest accepts only these fields: `schema_version`, `app_id`, `title`, `orientation`, `resolution`, `sdk`, `tags`, `play_modes`, `solo_runtime`, `multiplayer`, `launch_intents`, `server_start`, `cloud_saves`, `sessions`, and `server_connection`.
+
+Minimal single-player web example (replace APP and title, add real tags and feature declarations):
 
 ```json
 {
@@ -112,6 +115,45 @@ the Godot recipe for cross-origin isolation. Do not declare a multiplayer game
 as single-player to get it uploaded. Follow [cloud saves](cloud-save-design.md)
 and [multiplayer](agents.md#explicit-play-modes) for the actual features.
 
+Single-player Godot web game with two JSON checkpoints:
+
+```json
+{
+  "manifest": {
+    "schema_version": 1,
+    "app_id": "APP",
+    "title": "The Game's Existing Name",
+    "orientation": "landscape",
+    "resolution": "hd",
+    "tags": ["adventure", "3d"],
+    "play_modes": ["solo"],
+    "solo_runtime": "client_only",
+    "sdk": {
+      "major": 1,
+      "api_major": 1,
+      "required_capabilities": ["identity.v1", "cloud_checkpoints.v1"]
+    },
+    "cloud_saves": {
+      "groups": [{
+        "id": "progress",
+        "label": "Progress",
+        "files": [
+          {"path": "progress.json", "format": "json"},
+          {"path": "settings.json", "format": "json"}
+        ]
+      }]
+    }
+  },
+  "server": null,
+  "spa": false,
+  "cross_origin_isolation": false
+}
+```
+
+Replace APP, the title, tags, and save paths. A threaded Godot export sets
+`cross_origin_isolation` to true. `resolution` is `hd` or `native`; see the
+[Godot recipe](engines/godot-web.md).
+
 Ensure the staged UTF-8 `index.html` contains this module script for SDK major 1:
 
 ```html
@@ -121,6 +163,11 @@ Ensure the staged UTF-8 `index.html` contains this module script for SDK major 1
 The CLI normally injects it; this route must include it explicitly. Do not include
 the legacy SDK script as well. Integrate the relevant runtime APIs—the script
 alone does not implement saves or multiplayer for the game.
+
+Uploading `index.html` still succeeds when that script is missing. The response
+then includes `warnings` with code `missing_sdk_script` and the `script` path this
+manifest requires (`/_infuser/sdk/v1.js` when `sdk` is set, otherwise
+`/_infuser/sdk.js`). Publish still returns 422 until `index.html` contains that path.
 
 For a managed Node server, follow the [Node recipe](engines/node-server.md) and
 require `server_packaging.enabled`. In the build request, replace `server:null`
