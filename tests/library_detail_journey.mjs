@@ -717,6 +717,11 @@ try {
  me.inspecting=true;me.admin=false;await page.reload();await page.locator('.game-open').first().waitFor();await open();assert(await dialog.locator('.actions > button').isDisabled());assert(await dialog.locator('.creator').isDisabled());assert.equal(await dialog.locator('.reaction-choice:disabled').count(),26);await close();
  await page.locator('#recent-toggle').click();assert.equal(await page.locator('#feed .feed-react-toggle').count(),0,'read-only inspection cannot react to updates');await page.locator('#close-recent').click();
  unauthorized=true;await page.reload();await page.locator('#welcome').waitFor();assert(await page.locator('.google img').isVisible());
+ await page.route('**/api/me',route=>route.fulfill({status:503,json:{error:'Temporarily unavailable'}}),{times:1});
+ await page.reload();
+ const retryStartup=page.locator('#library-startup').getByRole('button',{name:'Try again'});
+ await retryStartup.waitFor();assert(await page.locator('#welcome').isHidden());
+ await retryStartup.click();await page.locator('.google img').waitFor();
  assert.deepEqual(errors,[]);
  console.log('PASS: shared details/cards, both themes at desktop/tablet/320/390, launch/guest/join, pending-art transitions, author search, 28-day attenuated reaction stacks, positive reactions with optional notes and bursts, unread Recently, centered card scaling, tags, activity targets, profile, visibility, text safety, inspection, landing, reduced motion and forced colors.');
 } finally {await browser.close();}

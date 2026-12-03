@@ -7,7 +7,10 @@ import http from 'node:http';
 import https from 'node:https';
 const {chromium}=await import(process.env.INFUSER_PLAYWRIGHT||'../services/peerjs/node_modules/playwright/index.mjs');
 const [base,certPath,keyPath]=process.argv.slice(2);
-const server=https.createServer({key:fs.readFileSync(keyPath),cert:fs.readFileSync(certPath)},(req,res)=>{
+const heldResponses=new Map();
+const server=https.createServer({key:fs.readFileSync(keyPath),cert:fs.readFileSync(certPath)},async(req,res)=>{
+  const hold=heldResponses.get(req.url);
+  if(hold)await hold;
   const headers={...req.headers,host:'games.example.com'};
   if(req.url.split('?')[0]==='/assets/themes.js')headers['accept-encoding']='identity';
   if(headers.origin)headers.origin='https://games.example.com';
@@ -128,7 +131,24 @@ try {
   await worker.evaluate(()=>{delete self.clients.matchAll;});
   await Promise.all([push(),push()]);
   const pair=await worker.evaluate(()=>self.testNotifications.slice(-2));assert.equal(pair[0].silent,undefined);assert.equal(pair[0].renotify,true);assert.equal(pair[1].silent,true);
-  page=await context.newPage();await page.goto(new URL(destination,origin).href);
+  // Hold both real session checks so even a one-frame sign-in or chooser flash is observable.
+  const profiles=Promise.withResolvers(), member=Promise.withResolvers();
+  heldResponses.set('/api/profiles',profiles.promise);
+  heldResponses.set('/api/me',member.promise);
+  page=await context.newPage();
+  try{
+    await page.goto(new URL(destination,origin).href,{waitUntil:'commit'});
+    await page.locator('#profile-startup').waitFor();
+    assert(await page.locator('.profile-chooser').isHidden());
+    assert(await page.locator('#profile-signin').isHidden());
+    profiles.resolve();
+    await page.locator('#library-startup').waitFor();
+    assert(await page.locator('#welcome').isHidden());
+    assert(await page.locator('header').isHidden());
+    assert(await page.locator('#clubhouse').isHidden());
+  }finally{
+    profiles.resolve();member.resolve();heldResponses.clear();
+  }
   await page.locator('#chat-panel').waitFor();assert.equal(page.url(),origin+'/library');
   await page.bringToFront();await push();assert.equal((await lastNotice()).silent,true,'reading chat stays quiet');
   await page.reload();await page.locator('#chat-toggle').waitFor();assert(await page.locator('#chat-panel').isHidden());
@@ -170,6 +190,12 @@ try {
   await context.setOffline(true);await page.goto(origin+'/library');
   assert.match(await page.locator('body').innerText(),/You're offline/);
   await context.setOffline(false);
+  await context.clearCookies();
+  await page.goto(new URL(destination,origin).href);
+  const signin=page.getByRole('link',{name:'Sign in with Google'});
+  await signin.waitFor();
+  assert.equal(new URL(await signin.getAttribute('href'),origin).searchParams.get('rd'),destination);
+  assert(await page.locator('#profile-startup').isHidden());
   assert.deepEqual(errors,[]);
   console.log('PWA browser: legacy quiet, device sound, delivery test, burst cooldown, foreground chat, closed Library, fullscreen, open chat, off and sign-out passed.');
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}
