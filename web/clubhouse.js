@@ -1912,7 +1912,8 @@ let newGameConnection, setupPending=false;
 function showSetupPrompt() {
   const engines=(newGameConnection.supported_engines||[{label:'Three.js / Vite'},{label:'plain HTML/JavaScript'}]).map(engine=>engine.label);
   $('engine-support').textContent='Supported now: '+engines.join(' and ')+'. More engines are coming.';
-  $('agent-prompt').value=`Publish this existing game to Infuser. Keep its name, engine, gameplay, and project structure.
+  const gameName=newGameConnection.title||newGameConnection.slug||newGameConnection.app_id;
+  $('agent-prompt').value=`Publish this existing game to Infuser (${gameName}). Keep its name, engine, gameplay, and project structure.
 
 Start here: https://github.com/esper256/infuser/blob/main/docs/agents.md
 This is the integration and publishing stage. Reuse the game's existing design and any Infuser features already implemented; do not restart game creation.
@@ -1921,11 +1922,12 @@ Keep content family-friendly and feedback positive and respectful. Follow the gu
 Node HTTP/WebSocket games: managed server publishing is supported when this server advertises server_packaging.enabled. Read docs/engines/node-server.md; you do not need local Docker or an operator-built image. Check docs/server-diagnostics.md if hosting fails.
 
 Server: ${newGameConnection.api_url}
-Reserved app ID: ${newGameConnection.app_id}
+Game title: ${newGameConnection.title || 'not named yet (set when you publish)'}
+${newGameConnection.slug ? `Game slug: ${newGameConnection.slug}\n` : ''}Reserved app ID: ${newGameConnection.app_id}
 One-use setup code (expires ${new Date(newGameConnection.expires_at*1000).toISOString()}):
 ${newGameConnection.setup_code}
 
-First look for this game's existing connection to this server. Reuse it and its original app ID, ignoring this code if already connected. Otherwise exchange the code before lengthy editing, using the guide's CLI or HTTP recipe. Save the permanent connection privately under .local/; exclude credentials from Git, exports, and logs. Reuse it for every update.
+First look for this game's existing connection to this server. Reuse it and its original app ID, ignoring this code if already connected. Credentials found for this same app ID in another project directory must not be reused unless the user says it is the same game. Otherwise exchange the code before lengthy editing, using the guide's CLI or HTTP recipe. Save the permanent connection privately under .local/; exclude credentials from Git, exports, and logs. Reuse it for every update.
 
 Declare the actual play modes. For co-op with independent runs, follow the guide’s Play and Join Friend instructions even if this game already uses Infuser matchmaking. Integrate cloud saves and isolated guest play; preserve standalone play if the game supports it. Keep save and presence API calls at deliberate checkpoints or menus, never inside per-frame render or physics loops, and cap 3D WebGL render resolution to a 1080p pixel budget so 4K/HiDPI screens stay at 60 fps. Explain unsupported features rather than silently removing them.
 

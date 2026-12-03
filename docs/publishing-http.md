@@ -54,9 +54,7 @@ string. Save the whole successful response in the reserved credentials file
 (mode 600), then remove the temporary claim and response files. The resulting
 connection also works with `infuser publish` if the CLI is installed later.
 
-A code is single-use and lasts three hours. A 401 means invalid/already used; 410
-means expired. Check the current project's existing credentials before requesting **Refresh
-code** for the same app. Never reuse credentials found in another project unless the user confirms it is the same game. Do not create a duplicate game. If the request times out
+A code is single-use and lasts three hours. Failures keep `error` as text and add `code`: `invalid` (401, not a current code), `already_used` (401, this code was consumed), or `expired` (410). For `already_used`, look for existing credentials for that app, including other project directories on the machine. Do not reuse them unless the user confirms it is the same game; otherwise ask the user to use **Refresh code** for that app. Each Add-a-game prompt reserves a new app ID, so pasting several prompts for the same project leaves unused reservations. Reuse the existing connection and ignore the new code. If the request times out
 after the server consumed it and no complete response was saved, a fresh setup
 code is needed. Do not blindly retry a claim or discard a successful response.
 
