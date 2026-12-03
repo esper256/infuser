@@ -478,3 +478,122 @@ async fn hidden_delete_locked_rename_and_duplicate_title_warning() -> Result<()>
     assert!(audit.contains("\"title\":\"Pond\""));
     Ok(())
 }
+
+#[tokio::test]
+async fn index_upload_warns_when_the_sdk_script_is_missing() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64",
+        temp.path().display().to_string()
+    ))?;
+    let p = portal::Platform::open(Arc::new(Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?))?;
+    let token =
+        p.db.edit(|d| Ok(platform::credential(d, "lantern", "publish", "Lantern")?.1))?;
+    let (url, _server) = serve(portal::router(p.clone())).await?;
+    let http = reqwest::Client::new();
+    let call = |method: Method, path: String| {
+        http.request(method, format!("{url}{path}"))
+            .header("host", "games.example.com")
+            .bearer_auth(&token)
+    };
+    let versioned = json!({
+        "schema_version": 1,
+        "app_id": "lantern",
+        "title": "Lantern",
+        "play_modes": ["solo"],
+        "solo_runtime": "client_only",
+        "sdk": {"major": 1, "api_major": 1, "required_capabilities": ["identity.v1"]}
+    });
+    let base = "/api/publisher/apps/lantern/builds/one";
+    let (status, created) =
+        send(call(Method::PUT, base.into()).json(&json!({"manifest": versioned, "spa": false})))
+            .await?;
+    ensure!(status == 200, "create {status}: {created}");
+    assert!(created.get("warnings").is_none());
+
+    let (status, missing) = send(
+        call(Method::PUT, format!("{base}/files/index.html"))
+            .body("<!doctype html><title>Lantern</title>"),
+    )
+    .await?;
+    ensure!(status == 200, "missing script {status}: {missing}");
+    assert_eq!(missing["path"], "index.html");
+    assert!(missing["bytes"].as_u64().unwrap() > 0);
+    assert_eq!(missing["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(missing["warnings"][0]["code"], "missing_sdk_script");
+    assert_eq!(missing["warnings"][0]["script"], "/_infuser/sdk/v1.js");
+
+    let (status, asset) =
+        send(call(Method::PUT, format!("{base}/files/game.js")).body("game")).await?;
+    ensure!(status == 200, "other file {status}: {asset}");
+    assert!(asset.get("warnings").is_none());
+
+    // The legacy path is not the script this manifest requires.
+    let (status, legacy_only) = send(
+        call(Method::PUT, format!("{base}/files/index.html"))
+            .body("<script type=module src='/_infuser/sdk.js'></script>"),
+    )
+    .await?;
+    ensure!(status == 200, "legacy script {status}: {legacy_only}");
+    assert_eq!(legacy_only["warnings"][0]["script"], "/_infuser/sdk/v1.js");
+    let (status, rejected) =
+        send(call(Method::POST, format!("{base}/publish")).json(&json!({"listed": true}))).await?;
+    assert_eq!(status, 422, "{rejected}");
+    assert!(
+        rejected["error"]
+            .as_str()
+            .unwrap()
+            .contains("/_infuser/sdk/v1.js")
+    );
+    assert!(!p.db.catalog()?.apps.contains_key("lantern"));
+
+    let (status, ready) = send(
+        call(Method::PUT, format!("{base}/files/index.html"))
+            .body("<script type=\"module\" src=\"/_infuser/sdk/v1.js\"></script>"),
+    )
+    .await?;
+    ensure!(status == 200, "versioned script {status}: {ready}");
+    assert!(ready.get("warnings").is_none());
+    let (status, published) =
+        send(call(Method::POST, format!("{base}/publish")).json(&json!({"listed": true}))).await?;
+    ensure!(status == 200, "publish {status}: {published}");
+    assert_eq!(published["state"], "published");
+    assert_eq!(published["app_id"], "lantern");
+    assert!(published.get("warnings").is_none());
+
+    let legacy = json!({
+        "schema_version": 1,
+        "app_id": "lantern",
+        "title": "Lantern",
+        "play_modes": ["solo"],
+        "solo_runtime": "client_only"
+    });
+    let next = "/api/publisher/apps/lantern/builds/two";
+    let (status, created) =
+        send(call(Method::PUT, next.into()).json(&json!({"manifest": legacy}))).await?;
+    ensure!(status == 200, "legacy build {status}: {created}");
+    let (status, warned) =
+        send(call(Method::PUT, format!("{next}/files/index.html")).body("<title>old</title>"))
+            .await?;
+    ensure!(status == 200, "legacy missing {status}: {warned}");
+    assert_eq!(warned["warnings"][0]["code"], "missing_sdk_script");
+    assert_eq!(warned["warnings"][0]["script"], "/_infuser/sdk.js");
+    let (status, quiet) = send(
+        call(Method::PUT, format!("{next}/files/index.html"))
+            .body("<script type=module src='/_infuser/sdk.js'></script>"),
+    )
+    .await?;
+    ensure!(status == 200, "legacy present {status}: {quiet}");
+    assert!(quiet.get("warnings").is_none());
+    let (status, published) =
+        send(call(Method::POST, format!("{next}/publish")).json(&json!({"listed": true}))).await?;
+    ensure!(status == 200, "legacy publish {status}: {published}");
+    assert_eq!(published["state"], "published");
+    assert!(published.get("warnings").is_none());
+    Ok(())
+}

@@ -16,7 +16,9 @@ of engine compatibility. The target is Unity 6 / 6.3 LTS.
 2. Copy this directory's `Assets` into that project's `Assets`. Copy
    [`sdk/unity/Assets/Infuser`](../../sdk/unity/Assets/Infuser), including its metadata,
    there too (or install the package from the [Unity recipe](../../docs/engines/unity-web.md)), and put
-   this example's `infuser.game.json` at the project root. Built-in IMGUI, Physics,
+   this example's `infuser.game.json` at the project root. That file is CLI input:
+   an HTTP build request moves `cross_origin_isolation` to the top level, beside
+   `spa`, and leaves `web_dir` on the machine. Built-in IMGUI, Physics,
    and JSON serialization modules must be enabled (see `Packages/manifest.json`).
 3. Choose **Infuser → Build Beacon Garden Web**. This creates a scene and a gzip
    Web export in `export/`. For an existing Editor on an agent's machine, the same

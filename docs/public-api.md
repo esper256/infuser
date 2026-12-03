@@ -79,6 +79,9 @@ The manifest follows `examples/game-manifest.json`. IDs are lowercase slug strin
 up to 48 characters, beginning with a letter. Upload a UTF-8 `index.html` including
 `<script type="module" src="/_infuser/sdk/v1.js"></script>` for a major-1
 declaration, or `/_infuser/sdk.js` for legacy builds; the CLI adds it for you.
+The `index.html` upload still returns 200 when that path is absent. Its JSON then
+includes `warnings` with code `missing_sdk_script` and the required `script` path.
+Publish still rejects the build until the file contains it.
 Files are limited to 128 MiB with a 240-second upload deadline, builds to 512 MiB/8,192 files, and each app to 12 builds.
 The installation also has an aggregate content budget and a free-disk reserve.
 Drafts can be resumed by checking the file inventory. Published files are immutable.

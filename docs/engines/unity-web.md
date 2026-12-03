@@ -37,6 +37,8 @@ Put `infuser.game.json` at the project root. For a single-player game:
 ```
 
 Use the [publisher download](../publisher-install.md) or [HTTP recipe](../publishing-http.md).
+This JSON is CLI input. An HTTP build request moves `cross_origin_isolation` to
+the top level, beside `spa`, and does not send `web_dir`.
 Publish the project root so its declarations and artwork are included:
 
 ```sh
