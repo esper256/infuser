@@ -63,7 +63,7 @@
     {
       "id": 4,
       "title": "Session failures",
-      "description": "Peer joins refused after sign-in, except a reload onto a newer build, and dedicated reports refused after the server is authorized. A repeated report is not a failure. Peer is counted per join and dedicated per report, so the lines are not the same kind of event.",
+      "description": "Peer joins refused after sign-in, except a reload onto a newer build, and dedicated reports refused after the server is authorized, as counts per second over five minutes. A repeated report is not a failure. Peer is counted per join and dedicated per report, so the lines are not the same kind of event. A flat zero is normal.",
       "type": "timeseries",
       "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
@@ -159,7 +159,7 @@
     {
       "id": 10,
       "title": "Sign-in checks",
-      "description": "Player API requests that included an Infuser session cookie or a member-link cookie. Ok means that cookie was accepted. Error means it was rejected. Any other cookie, and requests with none, are not counted.",
+      "description": "Player API requests per second, over five minutes, that included an Infuser session cookie or a member-link cookie. Ok means that cookie was accepted, including a request that only asks the player to pick a profile. Error means it was rejected. Any other cookie, and requests with none, are not counted.",
       "type": "timeseries",
       "gridPos": { "x": 0, "y": 32, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
@@ -175,7 +175,7 @@
     {
       "id": 11,
       "title": "Chat messages",
-      "description": "Clubhouse chat messages accepted or refused per second. This is the website chat request, not a socket.",
+      "description": "Clubhouse chat messages accepted or failed per second, over five minutes. A failure is any send that did not succeed, not only a policy refusal. This is the website chat request, not a socket.",
       "type": "timeseries",
       "gridPos": { "x": 12, "y": 32, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },
@@ -223,7 +223,7 @@
     {
       "id": 14,
       "title": "House calls",
-      "description": "House-call notifications the sender accepted or refused per second. An empty queue does not add a sample.",
+      "description": "House-call notification posts per second, over five minutes. Ok means the notification address returned success. Error means the post failed. An empty queue does not add a count. A flat zero is normal when nobody calls; errors mean calls are not getting out.",
       "type": "timeseries",
       "gridPos": { "x": 0, "y": 48, "w": 24, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "infuser-prometheus" },

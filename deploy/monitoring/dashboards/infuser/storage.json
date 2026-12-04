@@ -15,7 +15,7 @@
     {
       "id": 1,
       "title": "State directory",
-      "description": "Bytes in each state-directory category: content, server sources, publish captures, runtime diagnostics, upload staging, and the platform database.",
+      "description": "Bytes in each state-directory category: content, server sources, publish captures, runtime diagnostics, upload staging, the database file, and its write-ahead log. Measured about once an hour, then the values stay put.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -72,8 +72,8 @@
     },
     {
       "id": 3,
-      "title": "Free disk",
-      "description": "Free bytes on the filesystem that holds Infuser state.",
+      "title": "Available disk",
+      "description": "Bytes available to programs on the filesystem that holds Infuser state. Root-reserved blocks are not included. This is a level, not a rate.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -160,7 +160,7 @@
     {
       "id": 6,
       "title": "Backup checks",
-      "description": "1 when the last verified backup is fresh and the latest attempt did not fail.",
+      "description": "backup is 1 when a verified backup is less than 36 hours old. backup-attempt is 1 when the latest attempt did not leave a failure file. Either line at 0 needs a look. No line means backups are not configured.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,

@@ -79,6 +79,19 @@ function metricsIn(expr) {
   }
   return found;
 }
+function unitsOf(panel) {
+  const units = [];
+  const defaults = panel.fieldConfig?.defaults?.unit;
+  if (defaults) units.push(defaults);
+  for (const override of panel.fieldConfig?.overrides ?? []) {
+    for (const property of override.properties ?? []) {
+      if (property.id === 'unit' && property.value) units.push(property.value);
+    }
+  }
+  return units;
+}
+const rateUnits = new Set(['ops', 'pps', 'Bps', 'binBps', 'cps', 'reqps']);
+
 function panelsOf(dashboard) {
   const panels = [];
   for (const panel of dashboard.panels ?? []) {
@@ -130,6 +143,40 @@ test('provisioned dashboards parse, stay unique, and name real metrics', () => {
       }
       rects.push(box);
       assert.equal(panel.datasource?.uid, 'infuser-prometheus');
+      const exprs = (panel.targets ?? []).map(query => query.expr ?? '');
+      if (panel.type === 'heatmap' && exprs.some(expr => expr.includes('_ms_bucket'))) {
+        assert.equal(
+          panel.options?.yAxis?.unit,
+          'ms',
+          `${dashboard.uid} panel ${panel.id} heatmap buckets are milliseconds`,
+        );
+      }
+      if (exprs.length > 0 && exprs.every(expr => expr.includes('histogram_quantile') && expr.includes('_ms'))) {
+        assert.equal(
+          panel.fieldConfig?.defaults?.unit,
+          'ms',
+          `${dashboard.uid} panel ${panel.id} quantile is in milliseconds`,
+        );
+      }
+      if (unitsOf(panel).some(unit => rateUnits.has(unit))) {
+        assert.match(
+          panel.description,
+          /per second/i,
+          `${dashboard.uid} panel ${panel.id} should say the line is per second`,
+        );
+      }
+      if (exprs.some(expr => /_total\b/.test(expr) && !/\b(rate|increase|histogram_quantile)\s*\(/.test(expr))) {
+        assert.match(
+          panel.description,
+          /\btotal/i,
+          `${dashboard.uid} panel ${panel.id} should say the counter is a total`,
+        );
+      }
+      if (panel.fieldConfig?.defaults?.unit === 'dateTimeFromNow') {
+        for (const expr of exprs) {
+          assert.match(expr, /\*\s*1000\b/, `${dashboard.uid} panel ${panel.id} clock time should be milliseconds`);
+        }
+      }
       for (const query of panel.targets ?? []) {
         for (const name of metricsIn(query.expr)) referenced.add(name);
       }

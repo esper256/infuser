@@ -15,7 +15,7 @@
     {
       "id": 1,
       "title": "Update checks",
-      "description": "1 when the updater is not holding a failed release or a wait over 24 hours. The snapshot series appears after an update has attempted a pre-update snapshot.",
+      "description": "Three checks, each 1 or 0. update is 1 when no failed release is held. update-wait is 1 unless an update has been waiting more than 24 hours. rollback-snapshot appears only after a pre-update database snapshot was attempted, and is 1 when that snapshot is complete. A 0 needs a look.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -44,7 +44,7 @@
     {
       "id": 2,
       "title": "Maintenance",
-      "description": "1 while backup staging has paused the daemon. Updates wait during maintenance.",
+      "description": "1 while a backup has stopped the Infuser service to stage files, and 0 the rest of the time. This is not an update in progress. A 1 is brief and expected during a backup.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -73,7 +73,7 @@
     {
       "id": 3,
       "title": "Service restarts",
-      "description": "Restart count reported by systemd for each configured service.",
+      "description": "How many times systemd has restarted infuser.service. This is that unit's running total, not a per-second rate, and other services are not listed. A rising line means the daemon is being restarted.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -102,7 +102,7 @@
     {
       "id": 4,
       "title": "Update phase",
-      "description": "The updater's current phase. Exactly one phase is 1 while a deployment report exists.",
+      "description": "The updater's current phase. Exactly one phase is 1 while a deployment report exists. All zeros means no deployment report yet, which is normal before the first check.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -160,7 +160,7 @@
     {
       "id": 6,
       "title": "Activations and rollbacks",
-      "description": "How many releases this host has activated or rolled back since these counters were added. A restart of the collector does not reset them.",
+      "description": "Running totals of releases this host has activated or rolled back since these counters were added, not per-second rates. A restart of the collector does not reset them. The lines only move when a release is activated or rolled back.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -194,7 +194,7 @@
     {
       "id": 7,
       "title": "Last deploy outcome",
-      "description": "When the newest retained activation, rollback, or kept release was recorded. The outcome list keeps 20 entries; the counters above are not trimmed.",
+      "description": "How long ago the newest retained activation, rollback, or kept release was recorded. The outcome list keeps 20 entries; the running totals above are not trimmed. A missing line means that outcome has not happened yet.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -209,7 +209,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "infuser_deploy_outcome_timestamp_seconds{job=\"host\",project=\"infuser\"}",
+          "expr": "infuser_deploy_outcome_timestamp_seconds{job=\"host\",project=\"infuser\"} * 1000",
           "legendFormat": "{{result}}"
         }
       ],
