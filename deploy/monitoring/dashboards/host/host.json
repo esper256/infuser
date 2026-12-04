@@ -15,7 +15,7 @@
     {
       "id": 3,
       "title": "Host memory used",
-      "description": "Memory in use: total minus available.",
+      "description": "Memory in use: total minus what is still available to programs. Available includes memory the kernel can reclaim, so cache is not all counted as used.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -31,7 +31,7 @@
         {
           "refId": "A",
           "expr": "node_memory_MemTotal_bytes{job=\"host\",project=\"host\"} - node_memory_MemAvailable_bytes{job=\"host\",project=\"host\"}",
-          "legendFormat": "{{check}}{{category}}{{instance}}"
+          "legendFormat": "used"
         }
       ],
       "fieldConfig": {
@@ -44,7 +44,7 @@
     {
       "id": 8,
       "title": "CPU busy",
-      "description": "Share of CPU time that was not idle.",
+      "description": "Share of CPU time that was not idle, averaged across cores over five minutes. Time waiting on disk counts as busy. Near 0 is an idle computer; near 1 means the CPUs are saturated.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -60,7 +60,7 @@
         {
           "refId": "A",
           "expr": "1 - avg(rate(node_cpu_seconds_total{job=\"host\",project=\"host\",mode=\"idle\"}[5m]))",
-          "legendFormat": "{{check}}{{category}}{{instance}}"
+          "legendFormat": "busy"
         }
       ],
       "fieldConfig": {
@@ -73,7 +73,7 @@
     {
       "id": 9,
       "title": "Available disk by mount",
-      "description": "Free bytes on each real filesystem.",
+      "description": "Bytes available to programs on each real filesystem. Root-reserved blocks are not included, and temporary filesystems are hidden. This is a level, not a rate.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -131,7 +131,7 @@
     {
       "id": 11,
       "title": "Load average",
-      "description": "Processes waiting to run, over 1, 5, and 15 minutes.",
+      "description": "Average number of processes running or waiting on the CPU or on disk, over 1, 5, and 15 minutes. This is not a percentage. A number above the CPU count for a long stretch means the computer is overloaded.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -199,7 +199,7 @@
     {
       "id": 13,
       "title": "Processes",
-      "description": "Processes running or blocked on disk.",
+      "description": "Running is the run queue: tasks on a CPU or waiting for one. Blocked is tasks stuck on disk. These are current counts, not a rate.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -233,7 +233,7 @@
     {
       "id": 14,
       "title": "Filesystem full",
-      "description": "Share of each real filesystem that is used.",
+      "description": "Share of each real filesystem that is not available to programs, including root-reserved space. Near 0 is plenty of room; near 1 means the disk is full for games and saves.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -262,7 +262,7 @@
     {
       "id": 15,
       "title": "Filesystem problems",
-      "description": "1 when a real filesystem is read-only or when reading its size failed.",
+      "description": "read-only is 1 when that filesystem is mounted read-only. error is 1 when reading its size failed. Either line at 1 needs a look. Temporary filesystems are hidden.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -296,7 +296,7 @@
     {
       "id": 16,
       "title": "Uptime",
-      "description": "Seconds since the host booted.",
+      "description": "How long the host has been up since it booted. This is a duration, not a clock time.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -317,7 +317,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s"
+          "unit": "dtdurations"
         },
         "overrides": []
       }

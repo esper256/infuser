@@ -15,7 +15,7 @@
     {
       "id": 1,
       "title": "Health checks",
-      "description": "Each collector check is 1 when it passed and 0 when it failed.",
+      "description": "Each collector check is 1 when it passed and 0 when it failed. A line at 0 needs a look; the name is the check, such as disk, controller, backup, or update.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -31,7 +31,7 @@
         {
           "refId": "A",
           "expr": "infuser_check_success{job=\"host\",project=\"infuser\"}",
-          "legendFormat": "{{check}}{{category}}{{instance}}"
+          "legendFormat": "{{check}}"
         }
       ],
       "fieldConfig": {
@@ -60,7 +60,7 @@
         {
           "refId": "A",
           "expr": "time() - infuser_collector_timestamp_seconds{job=\"host\",project=\"infuser\"}",
-          "legendFormat": "{{check}}{{category}}{{instance}}"
+          "legendFormat": "age"
         }
       ],
       "fieldConfig": {
@@ -73,7 +73,7 @@
     {
       "id": 4,
       "title": "Available disk",
-      "description": "Free bytes on the filesystem that holds Infuser state.",
+      "description": "Bytes available to programs on the filesystem that holds Infuser state. Root-reserved blocks are not included. This is a level, not a rate.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -89,7 +89,7 @@
         {
           "refId": "A",
           "expr": "infuser_disk_available_bytes{job=\"host\",project=\"infuser\"}",
-          "legendFormat": "{{check}}{{category}}{{instance}}"
+          "legendFormat": "available"
         }
       ],
       "fieldConfig": {
@@ -102,7 +102,7 @@
     {
       "id": 5,
       "title": "Infuser storage",
-      "description": "Bytes in each Infuser state category. Categories are measured about once an hour.",
+      "description": "Bytes in each state-directory category, measured about once an hour. The database file and its write-ahead log are separate lines. The values stay put between measurements.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -118,7 +118,7 @@
         {
           "refId": "A",
           "expr": "infuser_storage_bytes{job=\"host\",project=\"infuser\"}",
-          "legendFormat": "{{check}}{{category}}{{instance}}"
+          "legendFormat": "{{category}}"
         }
       ],
       "fieldConfig": {
@@ -147,7 +147,7 @@
         {
           "refId": "A",
           "expr": "(time() - infuser_backup_verified_timestamp_seconds{job=\"host\",project=\"infuser\"}) and (infuser_backup_verified_timestamp_seconds{job=\"host\",project=\"infuser\"} > 0)",
-          "legendFormat": "{{check}}{{category}}{{instance}}"
+          "legendFormat": "age"
         }
       ],
       "fieldConfig": {
@@ -160,7 +160,7 @@
     {
       "id": 7,
       "title": "Website response time",
-      "description": "How long the public website probe took.",
+      "description": "How long the last public website probe took, in seconds, including DNS, connect, TLS, and transfer. This is the whole probe, not a game's round trip.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -176,7 +176,7 @@
         {
           "refId": "A",
           "expr": "probe_duration_seconds{project=\"infuser\"}",
-          "legendFormat": "{{check}}{{category}}{{instance}}"
+          "legendFormat": "{{instance}}"
         }
       ],
       "fieldConfig": {
@@ -218,7 +218,7 @@
     {
       "id": 9,
       "title": "Service restarts",
-      "description": "Restart count reported by systemd for each configured service.",
+      "description": "How many times systemd has restarted infuser.service. This is that unit's running total, not a per-second rate, and other services are not listed. A rising line means the daemon is being restarted.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
