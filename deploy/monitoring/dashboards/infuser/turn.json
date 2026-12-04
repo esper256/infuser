@@ -50,8 +50,8 @@
     },
     {
       "id": 2,
-      "title": "Consent check timing",
-      "description": "Peer lines are the round trip, in milliseconds, of a consent check the relay sent and got back. Answer lines are how long the relay took to reply to a consent check it received. That is processing time on the relay, not the player's network delay. Peer times of tens to a couple hundred milliseconds are normal. An answer line above a few milliseconds means the relay is slow to respond.",
+      "title": "Relay–player round trips (consent checks)",
+      "description": "Client lines are the time, in milliseconds, from the relay forwarding a peer's consent check to the player until that player's reply is sent back. That is the relay-to-player network round trip plus the browser's processing. The relay does not answer these checks. Peer lines are the same kind of measurement for a check the relay forwards out until the reply arrives. When both players use the relay, the peer line mostly reflects the other player's path. Tens of milliseconds are normal on a relay path. A sustained high value or a spike points at that player's network or browser, not the relay.",
       "type": "timeseries",
       "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
@@ -69,12 +69,12 @@
         {
           "refId": "C",
           "expr": "histogram_quantile(0.95, sum by (le) (rate(infuser_turn_leg_rtt_ms_bucket{leg=\"client\"}[5m])))",
-          "legendFormat": "p95 time to answer"
+          "legendFormat": "p95 client round trip"
         },
         {
           "refId": "D",
           "expr": "histogram_quantile(0.50, sum by (le) (rate(infuser_turn_leg_rtt_ms_bucket{leg=\"client\"}[5m])))",
-          "legendFormat": "p50 time to answer"
+          "legendFormat": "p50 client round trip"
         }
       ],
       "fieldConfig": {"defaults": {"unit": "ms"}, "overrides": []}
@@ -119,7 +119,7 @@
     {
       "id": 4,
       "title": "Allocations and traffic",
-      "description": "Active is an open relay allocation that moved at least one application packet in the last export, about five seconds. Idle is open but quiet in that window, which is normal. The byte lines are application payload per second over five minutes, on the right axis: in is received by the relay, out is sent. Consent checks are not included.",
+      "description": "Active is an open relay allocation that moved at least one application packet since the relay last published this sample. It publishes about every five seconds, and a quiet interval counts as idle, which is normal. The byte lines are application payload per second over five minutes, on the right axis: in is received by the relay, out is sent. Consent checks are not included.",
       "type": "timeseries",
       "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
@@ -259,7 +259,7 @@
     {
       "id": 8,
       "title": "Peer consent round trip",
-      "description": "How many consent checks the relay sent fell in each millisecond bucket of round-trip time during the time column. This does not include how long the relay took to answer a check it received. A count, not a per-second rate. Zero cells are hidden.",
+      "description": "How many consent checks the relay forwarded out fell in each millisecond bucket of round-trip time during the time column, measured until the reply arrived. When both players use the relay, this mostly reflects the other player's path. A count, not a per-second rate. Tens of milliseconds are normal. Zero cells are hidden.",
       "type": "heatmap",
       "gridPos": {"x": 0, "y": 24, "w": 8, "h": 8},
       "interval": "1m",
@@ -294,8 +294,8 @@
     },
     {
       "id": 14,
-      "title": "Time to answer a consent check",
-      "description": "How many consent replies fell in each millisecond bucket of time the relay spent answering, during the time column. This is processing time on the relay, not the player's network delay. A count, not a per-second rate. Almost all samples should be in the lowest bucket. Zero cells are hidden.",
+      "title": "Relay–player round trip (replies to peer checks)",
+      "description": "How many replies to a peer's consent check fell in each millisecond bucket during the time column. The bucket is the time from the relay forwarding that check to the player until the player's reply is sent back: the network round trip to the player plus browser processing. A count, not a per-second rate. Tens of milliseconds are normal. A band much higher points at that player's network or browser, not the relay. Zero cells are hidden.",
       "type": "heatmap",
       "gridPos": {"x": 8, "y": 24, "w": 8, "h": 8},
       "interval": "1m",
