@@ -555,10 +555,20 @@ mod tests {
         let (size, from) = conn.recv_from(&mut buf).await.unwrap();
         assert_eq!(&buf[..size], b"scan");
         assert_eq!(book.snapshot().peers[0].packets, 0);
+        // 1024 bytes comes back in about 122 microseconds of wall time. Hold
+        // the clock so that spend stays visible, then move it on purpose.
+        let now = Instant::now();
+        pool.global.set_now(now);
         assert!(pool.global.refilled());
         assert!(account_relay(conn.as_ref(), &[0x40; 1024], from, true));
         assert_eq!(book.snapshot().peers[0].packets, 1);
         assert!(!pool.global.allow(8_388_608));
+        pool.global
+            .set_now(now + std::time::Duration::from_micros(122));
+        assert!(!pool.global.allow(8_388_608));
+        pool.global
+            .set_now(now + std::time::Duration::from_millis(1));
+        assert!(pool.global.allow(8_388_608));
     }
 
     #[tokio::test]
@@ -578,6 +588,10 @@ mod tests {
             .unwrap();
         let generator = Generator::new(pool.clone(), Arc::new(Mutex::new(Some("peer-a".into()))));
         let (conn, _) = generator.allocate_conn(true, 0).await.unwrap();
+        // One 1200-byte packet refills in about 143 microseconds. Pin the
+        // clock for the drain and the sends, then advance it.
+        let now = Instant::now();
+        pool.global.set_now(now);
         assert!(pool.global.allow(8_388_608));
         let target = sink.local_addr().unwrap();
         let mut prefixed = [0u8; 1200];
@@ -595,5 +609,7 @@ mod tests {
             arrived.is_err(),
             "0x00-prefixed packets were relayed with an empty bucket"
         );
+        pool.global.set_now(now + std::time::Duration::from_secs(1));
+        assert!(pool.global.allow(1200));
     }
 }
