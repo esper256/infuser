@@ -643,6 +643,12 @@ async fn gifts_stay_behind_the_config_flag() -> Result<()> {
     )
     .await?;
     assert_eq!(status, 409, "{body}");
+    let (admin_status, admin_body) = status_of(
+        web.member("visitor", Method::POST, "/api/admin/gifts")
+            .json(&json!({"app": "game-quest"})),
+    )
+    .await?;
+    assert_eq!(admin_status, 409, "{admin_body}");
 
     let tmp = tempfile::tempdir()?;
     let cfg: Config = toml::from_str(&format!(
@@ -1148,5 +1154,376 @@ async fn unlisting_during_a_visit_ends_a_gift_session() -> Result<()> {
     .await?;
     let (status, _) = status_of(session.call(Method::GET, "/_infuser/context")).await?;
     assert_eq!(status, 403);
+    Ok(())
+}
+
+fn active_gifts(platform: &portal::Platform, app: &str) -> Result<usize> {
+    Ok(platform
+        .db
+        .read()?
+        .gifts
+        .gifts
+        .values()
+        .filter(|gift| gift.app == app && !gift.withdrawn)
+        .count())
+}
+
+#[tokio::test]
+async fn admin_gifts_their_own_game_to_every_group() -> Result<()> {
+    let (_tmp, platform, url, _server, _auth) = boot(true).await?;
+    let web = Web {
+        url,
+        http: Client::new(),
+    };
+    let (picnic, _) = web.publish("visitor", "Picnic").await?;
+    let (lodge, _) = web.publish("operator", "Lodge").await?;
+    let (draft, _) = web.publish("visitor", "Draft").await?;
+    ok(web
+        .member(
+            "visitor",
+            Method::PUT,
+            &format!("/api/admin/apps/{draft}/visibility"),
+        )
+        .json(&json!({"listed": false})))
+    .await?;
+    ok(web
+        .member("visitor", Method::POST, "/api/admin/members")
+        .json(&json!({"email":"helper@example.com","name":"Helper","admin":true})))
+    .await?;
+
+    let (member_status, _) = status_of(
+        web.member("stays", Method::POST, "/api/admin/gifts")
+            .json(&json!({"app": picnic})),
+    )
+    .await?;
+    assert_eq!(
+        member_status, 403,
+        "a member who is not an admin cannot gift"
+    );
+    let (operator_route, _) = status_of(
+        web.member("visitor", Method::POST, "/api/operator/gifts")
+            .json(&json!({"app": picnic})),
+    )
+    .await?;
+    assert_eq!(
+        operator_route, 403,
+        "the operator route stays operator-only"
+    );
+    let (not_owned, not_owned_body) = status_of(
+        web.member("visitor", Method::POST, "/api/admin/gifts")
+            .json(&json!({"app": lodge})),
+    )
+    .await?;
+    assert_eq!(not_owned, 403, "{not_owned_body}");
+    assert_eq!(active_gifts(&platform, &lodge)?, 0);
+    let (hidden, hidden_body) = status_of(
+        web.member("visitor", Method::POST, "/api/admin/gifts")
+            .json(&json!({"app": draft})),
+    )
+    .await?;
+    assert_eq!(hidden, 422, "{hidden_body}");
+
+    let gift = ok(web
+        .member("visitor", Method::POST, "/api/admin/gifts")
+        .json(&json!({"app": picnic})))
+    .await?["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (again_status, again_body) = status_of(
+        web.member("visitor", Method::POST, "/api/admin/gifts")
+            .json(&json!({"app": picnic})),
+    )
+    .await?;
+    assert_eq!(again_status, 409, "{again_body}");
+    assert!(
+        again_body["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("already gifted")
+    );
+    let (operator_again, _) = status_of(
+        web.member("operator", Method::POST, "/api/operator/gifts")
+            .json(&json!({"app": picnic})),
+    )
+    .await?;
+    assert_eq!(operator_again, 409, "an active gift is still one gift");
+    assert_eq!(active_gifts(&platform, &picnic)?, 1);
+
+    assert!(card(&web.library("operator").await?, &picnic).is_none());
+    assert!(pending_ids(&web.library("operator").await?).contains(&gift));
+    assert!(web.library("stays").await?.get("pending_gifts").is_none());
+    let created = ok(web
+        .member("operator", Method::POST, "/api/operator/groups")
+        .json(&json!({"name":"Later","admin_email":"later@example.com","admin_name":"Later"})))
+    .await?;
+    let later_id = created["id"].as_str().unwrap().to_owned();
+    assert!(pending_ids(&web.library("later").await?).contains(&gift));
+
+    let mine = ok(web.member("visitor", Method::GET, "/api/admin/gifts")).await?;
+    let outgoing = mine["outgoing"].as_array().unwrap();
+    assert_eq!(outgoing.len(), 1);
+    assert_eq!(outgoing[0]["id"], gift);
+    assert_eq!(outgoing[0]["app"], picnic);
+    assert_eq!(outgoing[0]["title"], "Picnic");
+    let mut keys: Vec<_> = outgoing[0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort();
+    assert_eq!(keys, ["app", "id", "title"]);
+    assert!(mine.get("groups").is_none());
+    let shown = mine.to_string();
+    for name in ["home", "away", "Home", "Away", "Later", later_id.as_str()] {
+        assert!(!shown.contains(name), "{name} leaked in {shown}");
+    }
+    let inventory = ok(web.member("operator", Method::GET, "/api/operator/gifts")).await?;
+    assert!(inventory["gifts"].as_array().unwrap().iter().any(|row| {
+        row["id"] == gift
+            && row["pending"].as_array().unwrap().contains(&json!("home"))
+            && row["pending"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(later_id))
+    }));
+
+    ok(web.member(
+        "operator",
+        Method::POST,
+        &format!("/api/admin/gifts/{gift}/accept"),
+    ))
+    .await?;
+    let received = web.library("operator").await?;
+    assert_eq!(author(&received, &picnic), "Infuser Community");
+    assert_eq!(
+        card(&received, &picnic).unwrap()["authors"][0]["id"],
+        "infuser-community"
+    );
+    assert!(
+        card(&received, &picnic).unwrap()["reactions"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let deployment = card(&received, &picnic).unwrap()["deployment_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(deployment, picnic);
+    assert_eq!(author(&web.library("visitor").await?, &picnic), "Visitor");
+    ok(web
+        .member(
+            "visitor",
+            Method::PUT,
+            &format!("/api/apps/{picnic}/reaction"),
+        )
+        .json(&json!({"emoji":"⭐","text":"from the source"})))
+    .await?;
+    assert!(
+        card(&web.library("operator").await?, &picnic).unwrap()["reactions"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    ok(web
+        .member(
+            "operator",
+            Method::PUT,
+            &format!("/api/apps/{picnic}/reaction"),
+        )
+        .json(&json!({"emoji":"👍","text":"on the copy"})))
+    .await?;
+    assert!(
+        card(&web.library("visitor").await?, &picnic).unwrap()["reactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["text"] != "on the copy")
+    );
+    let source = web.launch("visitor", &picnic).await?;
+    ok(source
+        .call(Method::PUT, "/_infuser/saves/picnic")
+        .json(&json!({"version": 0, "data": {"level": 4}})))
+    .await?;
+    let copy = web.launch("operator", &picnic).await?;
+    assert!(ok(copy.call(Method::GET, "/_infuser/saves/picnic")).await?["data"].is_null());
+    ok(copy
+        .call(Method::PUT, "/_infuser/saves/picnic")
+        .json(&json!({"version": 0, "data": {"level": 9}})))
+    .await?;
+
+    let visits = ok(web.member("operator", Method::GET, "/api/operator/visits")).await?;
+    let visitor_id = visits["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|member| member["name"] == "Visitor")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let visit = ok(web
+        .member("operator", Method::POST, "/api/operator/visits")
+        .json(&json!({"name":"Saturday","host_group":"home","participants":[visitor_id],"games":[picnic],"expires_at":now()+3600})))
+    .await?["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(author(&web.library("operator").await?, &picnic), "Visitor");
+    ok(web.member(
+        "operator",
+        Method::DELETE,
+        &format!("/api/operator/visits/{visit}"),
+    ))
+    .await?;
+    assert_eq!(
+        author(&web.library("operator").await?, &picnic),
+        "Infuser Community"
+    );
+
+    let helper_view = ok(web.member("helper", Method::GET, "/api/admin/gifts")).await?;
+    assert!(
+        helper_view["outgoing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == gift)
+    );
+    let (helper_other, _) = status_of(
+        web.member("helper", Method::POST, "/api/admin/gifts")
+            .json(&json!({"app": lodge})),
+    )
+    .await?;
+    assert_eq!(helper_other, 403);
+    ok(web.member(
+        "helper",
+        Method::DELETE,
+        &format!("/api/admin/gifts/{gift}"),
+    ))
+    .await?;
+    assert_eq!(active_gifts(&platform, &picnic)?, 0);
+    assert!(card(&web.library("operator").await?, &picnic).is_none());
+    assert_eq!(
+        ok(source.call(Method::GET, "/_infuser/saves/picnic")).await?["data"]["level"],
+        4
+    );
+
+    let gifted_again = ok(web
+        .member("visitor", Method::POST, "/api/admin/gifts")
+        .json(&json!({"app": picnic})))
+    .await?["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(gifted_again, gift);
+    assert!(pending_ids(&web.library("operator").await?).contains(&gifted_again));
+    assert!(pending_ids(&web.library("later").await?).contains(&gifted_again));
+    ok(web.member(
+        "operator",
+        Method::POST,
+        &format!("/api/admin/gifts/{gifted_again}/accept"),
+    ))
+    .await?;
+    let restored_library = web.library("operator").await?;
+    assert_eq!(
+        card(&restored_library, &picnic).unwrap()["deployment_id"],
+        deployment
+    );
+    let resumed = web.launch("operator", &picnic).await?;
+    assert_eq!(
+        ok(resumed.call(Method::GET, "/_infuser/saves/picnic")).await?["data"]["level"],
+        9
+    );
+    let (admin_withdraw_operator_route, _) = status_of(web.member(
+        "visitor",
+        Method::DELETE,
+        &format!("/api/operator/gifts/{gifted_again}"),
+    ))
+    .await?;
+    assert_eq!(admin_withdraw_operator_route, 403);
+    ok(web.member(
+        "operator",
+        Method::DELETE,
+        &format!("/api/operator/gifts/{gifted_again}"),
+    ))
+    .await?;
+    assert!(card(&web.library("operator").await?, &picnic).is_none());
+
+    let (hike, _) = web.publish("visitor", "Hike").await?;
+    let hike_gift = ok(web
+        .member("operator", Method::POST, "/api/admin/gifts")
+        .json(&json!({"app": hike})))
+    .await?["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        ok(web.member("visitor", Method::GET, "/api/admin/gifts")).await?["outgoing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == hike_gift && row["app"] == hike)
+    );
+    ok(web.member(
+        "visitor",
+        Method::DELETE,
+        &format!("/api/admin/gifts/{hike_gift}"),
+    ))
+    .await?;
+    assert_eq!(active_gifts(&platform, &hike)?, 0);
+
+    let lodge_gift = ok(web
+        .member("operator", Method::POST, "/api/operator/gifts")
+        .json(&json!({"app": lodge})))
+    .await?["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (cannot_withdraw, cannot_withdraw_body) = status_of(web.member(
+        "visitor",
+        Method::DELETE,
+        &format!("/api/admin/gifts/{lodge_gift}"),
+    ))
+    .await?;
+    assert_eq!(cannot_withdraw, 403, "{cannot_withdraw_body}");
+    let (cannot_gift, _) = status_of(
+        web.member("visitor", Method::POST, "/api/admin/gifts")
+            .json(&json!({"app": lodge})),
+    )
+    .await?;
+    assert_eq!(cannot_gift, 403);
+    ok(web.member(
+        "visitor",
+        Method::POST,
+        &format!("/api/admin/gifts/{lodge_gift}/accept"),
+    ))
+    .await?;
+    assert_eq!(
+        author(&web.library("visitor").await?, &lodge),
+        "Infuser Community"
+    );
+    let (regift, regift_body) = status_of(
+        web.member("visitor", Method::POST, "/api/admin/gifts")
+            .json(&json!({"app": lodge})),
+    )
+    .await?;
+    assert_eq!(regift, 403, "{regift_body}");
+    assert_eq!(active_gifts(&platform, &lodge)?, 1);
+    assert!(
+        !ok(web.member("visitor", Method::GET, "/api/admin/gifts")).await?["outgoing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["app"] == lodge)
+    );
+    ok(web.member(
+        "operator",
+        Method::DELETE,
+        &format!("/api/operator/gifts/{lodge_gift}"),
+    ))
+    .await?;
+    assert_eq!(active_gifts(&platform, &lodge)?, 0);
+    assert!(card(&web.library("visitor").await?, &lodge).is_none());
     Ok(())
 }

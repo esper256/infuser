@@ -1,4 +1,4 @@
-//! Operator gifts and the receiving group's accept, dismiss, and remove.
+//! Operator and group-admin gifts, and the receiving group's accept, dismiss, and remove.
 use super::*;
 use crate::platform::gifts::{Choice, Gift};
 
@@ -6,7 +6,8 @@ pub(super) fn routes() -> Router<Platform> {
     Router::new()
         .route("/api/operator/gifts", get(operator_list).post(create))
         .route("/api/operator/gifts/{id}", delete(withdraw))
-        .route("/api/admin/gifts", get(admin_list))
+        .route("/api/admin/gifts", get(admin_list).post(admin_create))
+        .route("/api/admin/gifts/{id}", delete(admin_withdraw))
         .route("/api/admin/gifts/{id}/accept", post(accept))
         .route("/api/admin/gifts/{id}/dismiss", post(dismiss))
         .route("/api/admin/gifts/{id}/remove", post(remove))
@@ -140,65 +141,136 @@ struct Create {
     app: String,
 }
 
+/// Operator, or an admin of the group that owns the game. A gifted copy stays
+/// owned by the source group, so the receiving group cannot gift it onward.
+fn can_manage_source(data: &platform::Data, email: &str, app: &str) -> Result<()> {
+    if data.operator(email) {
+        return Ok(());
+    }
+    ensure!(
+        data.members.get(email).is_some_and(|member| member.admin)
+            && data.groups.member(email) == data.groups.app(app),
+        fault(403, "An admin of this game's group is required.")
+    );
+    Ok(())
+}
+
+fn offer(data: &mut platform::Data, actor: &str, app: &str, id: &str) -> Result<()> {
+    let game = data
+        .apps
+        .get(app)
+        .ok_or_else(|| fault(404, "Game not found."))?;
+    can_manage_source(data, actor, app)?;
+    ensure!(
+        game.listed,
+        fault(422, "Publish the game before gifting it.")
+    );
+    let build = data
+        .builds
+        .get(&build_key(app, &game.build))
+        .ok_or_else(|| fault(404, "Game not found."))?;
+    if let Some(reason) = build.visit_unavailable() {
+        return Err(fault(422, reason));
+    }
+    ensure!(
+        !data
+            .gifts
+            .gifts
+            .values()
+            .any(|gift| gift.app == app && !gift.withdrawn),
+        fault(
+            409,
+            "This game is already gifted. Withdraw it before gifting again."
+        )
+    );
+    data.gifts.gifts.insert(
+        id.to_owned(),
+        Gift {
+            app: app.to_owned(),
+            by: actor.to_owned(),
+            created: now(),
+            withdrawn: false,
+        },
+    );
+    Ok(())
+}
+
+fn withdraw_one(data: &mut platform::Data, actor: &str, id: &str) -> Result<()> {
+    let app = data
+        .gifts
+        .gifts
+        .get(id)
+        .ok_or_else(|| fault(404, "Gift not found."))?
+        .app
+        .clone();
+    can_manage_source(data, actor, &app)?;
+    data.gifts
+        .gifts
+        .get_mut(id)
+        .ok_or_else(|| fault(404, "Gift not found."))?
+        .withdrawn = true;
+    Ok(())
+}
+
+async fn grant(p: &Platform, actor: String, app: &str) -> Result<String> {
+    enabled(p)?;
+    let id = secret()[..32].to_owned();
+    p.db.edit(|d| offer(d, &actor, app, &id))?;
+    Ok(id)
+}
+
+async fn end_gift(p: &Platform, actor: String, id: String) -> Result<()> {
+    enabled(p)?;
+    known_id(&id)?;
+    p.db.edit(|d| withdraw_one(d, &actor, &id))?;
+    p.expire_visits()?;
+    Ok(())
+}
+
 async fn create(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Create>) -> Answer {
     let actor = p.operator(&h, true).await?;
-    enabled(&p)?;
-    let id = secret()[..32].to_owned();
-    p.db.edit(|d| {
-        let game = d
-            .apps
-            .get(&body.app)
-            .ok_or_else(|| fault(404, "Game not found."))?;
-        ensure!(
-            game.listed,
-            fault(422, "Publish the game before gifting it.")
-        );
-        let build = d
-            .builds
-            .get(&build_key(&body.app, &game.build))
-            .ok_or_else(|| fault(404, "Game not found."))?;
-        if let Some(reason) = build.visit_unavailable() {
-            return Err(fault(422, reason));
-        }
-        ensure!(
-            !d.gifts
-                .gifts
-                .values()
-                .any(|gift| gift.app == body.app && !gift.withdrawn),
-            fault(
-                409,
-                "This game is already gifted. Withdraw it before gifting again."
-            )
-        );
-        d.gifts.gifts.insert(
-            id.clone(),
-            Gift {
-                app: body.app.clone(),
-                by: actor.clone(),
-                created: now(),
-                withdrawn: false,
-            },
-        );
-        Ok(())
-    })?;
+    let id = grant(&p, actor, &body.app).await?;
+    Ok(reply(json!({"id": id})))
+}
+
+async fn admin_create(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Create>) -> Answer {
+    let actor = p.admin(&h, true).await?;
+    let id = grant(&p, actor, &body.app).await?;
     Ok(reply(json!({"id": id})))
 }
 
 async fn withdraw(State(p): State<Platform>, Path(id): Path<String>, h: HeaderMap) -> Answer {
-    p.operator(&h, true).await?;
-    enabled(&p)?;
-    known_id(&id)?;
-    p.db.edit(|d| {
-        let gift = d
-            .gifts
-            .gifts
-            .get_mut(&id)
-            .ok_or_else(|| fault(404, "Gift not found."))?;
-        gift.withdrawn = true;
-        Ok(())
-    })?;
-    p.expire_visits()?;
+    let actor = p.operator(&h, true).await?;
+    end_gift(&p, actor, id).await?;
     Ok(reply(json!({"ok": true})))
+}
+
+async fn admin_withdraw(State(p): State<Platform>, Path(id): Path<String>, h: HeaderMap) -> Answer {
+    let actor = p.admin(&h, true).await?;
+    end_gift(&p, actor, id).await?;
+    Ok(reply(json!({"ok": true})))
+}
+
+fn outgoing_rows(data: &platform::Data, group: &str) -> Vec<Value> {
+    let mut rows: Vec<_> = data
+        .gifts
+        .gifts
+        .iter()
+        .filter(|(_, gift)| {
+            !gift.withdrawn
+                && data.groups.app(&gift.app) == group
+                && data.apps.contains_key(&gift.app)
+        })
+        .map(|(id, gift)| {
+            json!({
+                "id": id,
+                "app": gift.app,
+                "title": title(data, &gift.app),
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    rows
 }
 
 async fn admin_list(State(p): State<Platform>, h: HeaderMap) -> Answer {
@@ -208,6 +280,7 @@ async fn admin_list(State(p): State<Platform>, h: HeaderMap) -> Answer {
     Ok(reply(json!({
         "enabled": p.config().controller.gifts,
         "gifts": admin_rows(&data, &group),
+        "outgoing": outgoing_rows(&data, &group),
     })))
 }
 
