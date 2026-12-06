@@ -71,5 +71,5 @@ export function initOperatorVisits({panel,api,me}){
     body.append(form);
   }
   details.addEventListener('toggle',()=>{if(details.open)load().catch(e=>{error.textContent=e.message;});});
-  return ()=>{if(details.open)return load();};
+  return ()=>{if(details.open)load().catch(e=>{error.textContent=e.message;});};
 }

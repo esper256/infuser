@@ -6,13 +6,17 @@ import http from 'node:http';
 import {mkdir} from 'node:fs/promises';
 const {chromium}=await import(process.env.INFUSER_PLAYWRIGHT||'../services/peerjs/node_modules/playwright/index.mjs');
 const [base,group]=process.argv.slice(2), errors=[];
-let page,presentGifts=false;
+let page,presentGifts=false,failVisits=false;
 const browser=await chromium.launch({headless:true,...(process.env.INFUSER_CHROMIUM?{executablePath:process.env.INFUSER_CHROMIUM}:{})});
 try {
   const context=await browser.newContext();
   await context.addCookies([{name:'member',value:'frizz',url:'https://games.example.com'}]);
   await context.route('https://games.example.com/**',async route=>{
     const request=route.request(),url=new URL(request.url());
+    if(failVisits && request.method()==='GET' && url.pathname==='/api/operator/visits'){
+      await route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:'Visits are unavailable.'})});
+      return;
+    }
     const headers={...await request.allHeaders(),host:'games.example.com'};
     delete headers['content-length'];delete headers['accept-encoding'];
     const response=await new Promise((resolve,reject)=>{
@@ -28,6 +32,7 @@ try {
     await route.fulfill(response);
   });
   page=await context.newPage();page.setDefaultTimeout(10000);page.on('console',m=>{if(m.type()==='error')console.error('Browser console:',m.text());});page.on('pageerror',error=>errors.push(error.message));
+  await page.addInitScript(()=>{window.__rejections=[];window.addEventListener('unhandledrejection',event=>{window.__rejections.push(String(event.reason&&event.reason.message||event.reason));});});
   // Fresh fixture profiles may show the optional avatar chooser on sign-in.
   await page.addLocatorHandler(page.locator('#profile-dialog[open]'),()=>page.locator('#close-profile').click());
   await page.goto('https://games.example.com/library');
@@ -133,6 +138,20 @@ try {
   await page.locator('#operator-status').getByText('Created. Their admin can sign in with that Google account. No email is sent.',{exact:true}).waitFor();
   assert(await page.locator('#operator-status').isVisible());
   assert.equal(await page.locator('#operator-groups').evaluate(el=>el.open),false);
+  await page.locator('#close-operator').click();
+  // A refresh of an already-open Visits region must show a failed reload in that region.
+  await page.locator('#account-trigger').click();await page.locator('#open-operator').click();
+  if(!await page.locator('#operator-visits').evaluate(el=>el.open))await page.locator('#operator-visits > summary').click();
+  await page.locator('#operator-visits').getByText('Enable visits in the host configuration to begin.',{exact:true}).waitFor();
+  await page.locator('#close-operator').click();
+  const rejectionsBefore=await page.evaluate(()=>window.__rejections.length);
+  failVisits=true;
+  await page.locator('#account-trigger').click();await page.locator('#open-operator').click();
+  await page.locator('#operator-visits [role="status"]').getByText('Visits are unavailable.',{exact:true}).waitFor();
+  assert(await page.locator('#operator-visits [role="status"]').isVisible());
+  await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));
+  assert.deepEqual(await page.evaluate(start=>window.__rejections.slice(start),rejectionsBefore),[]);
+  failVisits=false;
   await page.locator('#close-operator').click();
   await page.locator('#account-trigger').click();await page.locator('#open-admin').click();
   await page.getByText('Admin tools: manage your group.',{exact:true}).waitFor();
