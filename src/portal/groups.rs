@@ -61,16 +61,53 @@ pub(super) fn visible(
     inspecting: bool,
     time: u64,
 ) -> bool {
-    (d.groups.app(app) == group
-        || d.active_visit(group, time)
-            .is_some_and(|(_, v)| v.games.contains(app)))
-        && d.apps.get(app).is_some_and(|a| {
-            a.listed
-                || inspecting
-                || (d.groups.app(app) == group
-                    && d.groups.member(email) == group
-                    && d.members[email].admin)
+    let owned = d.groups.app(app) == group;
+    let entitled = d.deployment_entitled(group, app, time);
+    let home = d.groups.member(email) == group;
+    // A gift is for this group's members. Visitors keep seeing visit games only.
+    // An unlisted source stays hidden for a gift, including during inspection.
+    let gift = matches!(entitled, Some(platform::gifts::Entitlement::Gift { .. }));
+    let shown = match entitled {
+        Some(platform::gifts::Entitlement::Visit { .. }) => true,
+        Some(platform::gifts::Entitlement::Gift { .. }) => home || inspecting,
+        None => owned,
+    };
+    shown
+        && d.apps.get(app).is_some_and(|game| {
+            game.listed || (!gift && (inspecting || (owned && home && d.members[email].admin)))
         })
+}
+
+/// Visit id to record on a launch. Gift play by a member of the receiving
+/// group carries no visit. Visitors still need the visit that covers the game.
+pub(super) fn play_visit(
+    d: &platform::Data,
+    email: &str,
+    group: &str,
+    app: &str,
+    time: u64,
+) -> Result<Option<String>> {
+    let borrowed = d.groups.app(app) != group;
+    let away = d.groups.member(email) != group;
+    match d.deployment_entitled(group, app, time) {
+        Some(platform::gifts::Entitlement::Visit { id }) => {
+            d.visit_access(id, email, time)
+                .ok_or_else(|| fault(403, "Visit access ended."))?;
+            Ok(Some(id.to_owned()))
+        }
+        Some(platform::gifts::Entitlement::Gift { .. }) if !away => Ok(None),
+        _ if !borrowed && !away => Ok(None),
+        _ => {
+            let (id, _) = d
+                .active_visit(group, time)
+                .filter(|(id, visit)| {
+                    d.visit_access(id, email, time).is_some()
+                        && (!borrowed || visit.games.contains(app))
+                })
+                .ok_or_else(|| fault(403, "Visit access ended."))?;
+            Ok(Some(id.clone()))
+        }
+    }
 }
 pub(super) fn routes() -> Router<Platform> {
     Router::new()

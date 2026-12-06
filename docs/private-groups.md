@@ -142,6 +142,57 @@ Participant/game selections are fixed at creation, apart from removing visitors
 and automatically including newly created games. Start a later visit to choose a
 different selection; it reuses the same saved progress.
 
+## Gifts
+
+Gifts use the same rollback protection as visits. After deploying a version
+with gift support, refresh the updater if automatic server updates are
+installed, then add `gifts = true` next to `visits = true`. Gifts require
+visits and private groups. Older binaries reject the new setting, so they
+refuse to start instead of hiding gifted games and their saves. Keep the flag
+enabled afterward. Do not remove it to make an older binary start.
+
+An operator opens **Admin tools → Groups → Gift a game**, chooses published
+games, and gifts each one to every other group. Nothing is added to those
+libraries automatically. Each group's admins see the gift under **Admin tools
+→ Gifted games** and tick to accept it, or dismiss it. A group created after
+the gift still sees it as pending, because pending means that group has not
+decided yet.
+
+An accepted game appears in that group's Library as authored by **Infuser
+Community**, with a bundled picture. Reactions, saves, and servers for that
+copy start empty. The source group keeps its real authors, reactions, and
+saves. Withdrawing a gift, or a group removing one it accepted, hides the game
+there and leaves those reactions and saves in place. Dismiss and remove apply
+to that one gift in that one group. The admin cannot undo them. Withdrawing
+the gift and gifting the game again asks every group once more, including
+groups that had already accepted. Accepting again reuses the saved copy.
+Deleting or unlisting the source game hides the gift everywhere, including
+when an operator is inspecting the receiving group.
+
+If the same game is also part of an active visit, the visit wins for what
+people see and for new play. Members of the receiving group keep a game they
+already opened. Visitors still need the visit. Ending the visit leaves an
+accepted gift in place. Updated Infuser Play is required before a desktop
+launch of a gifted game, the same as for a visit. Legacy direct-port server
+games cannot be gifted; a game that later needs that adapter is shown as
+unavailable instead of offering Accept.
+
+Gift API routes:
+
+- `GET /api/operator/gifts` returns the operator's games, groups, and gifts.
+- `POST /api/operator/gifts` takes `{"app":"GAME_ID"}` and gifts that published
+  game to every other group.
+- `DELETE /api/operator/gifts/{id}` withdraws it without deleting receiving
+  groups' reactions or saves.
+- `GET /api/admin/gifts` lists the signed-in admin's pending and accepted gifts.
+- `POST /api/admin/gifts/{id}/accept` adds the game to that group.
+- `POST /api/admin/gifts/{id}/dismiss` hides a gift that has not been accepted.
+- `POST /api/admin/gifts/{id}/remove` hides an accepted gift and keeps its
+  saved progress.
+
+These admin routes use the caller's own group. They are refused during a visit
+or while an operator is inspecting another group.
+
 ## API and agents
 
 Normal requests infer the group from the authenticated member or publishing key.

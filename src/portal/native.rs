@@ -189,9 +189,7 @@ async fn play(
     let email = p.member(&h, true).await?;
     let (group, _) = p.group_view(&h, &email)?;
     p.visible_app(&h, &email, &app)?;
-    if !p.db.catalog()?.visits.is_empty() {
-        p.reconcile_publications()?;
-    }
+    super::reconcile_borrowed(&p)?;
     p.admit(&h).await;
     let id = secret();
     p.db.native_edit(|d, n| {
@@ -199,17 +197,7 @@ async fn play(
             .deployment_for(&app, &group)
             .ok_or_else(|| fault(404, "Game not found."))?;
         let deployment = (runtime != app).then(|| runtime.to_owned());
-        let visit = if deployment.is_some() || d.groups.member(&email) != group {
-            Some(
-                d.active_visit(&group, now())
-                    .filter(|(id, _)| d.visit_access(id, &email, now()).is_some())
-                    .ok_or_else(|| fault(403, "Visit access ended."))?
-                    .0
-                    .clone(),
-            )
-        } else {
-            None
-        };
+        let visit = super::groups::play_visit(d, &email, &group, &app, now())?;
         let active = d
             .deployed(runtime)
             .ok_or_else(|| fault(404, "game not found"))?;
@@ -276,7 +264,12 @@ async fn claim(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Claim>)
         let request = n.requests.get(&hash(&body.request_id)).ok_or_else(|| fault(410, "press Play again in the Library"))?.clone();
         ensure!(request.email == device.email, fault(403, "this computer is connected to a different player; switch account in Infuser"));
         ensure!(request.platform == body.platform, fault(409, "open this game on the computer that requested it"));
-        if request.visit.is_some(){ensure!(h.get("x-infuser-play-capabilities").is_some_and(|v|v=="visits.v1"),fault(409,"Update Infuser Play before joining a visit."));}
+        if request.visit.is_some() || request.deployment.is_some() {
+            ensure!(
+                h.get("x-infuser-play-capabilities").is_some_and(|v| v == "visits.v1"),
+                fault(409, "Update Infuser Play before playing this game.")
+            );
+        }
         let runtime=request.deployment.as_deref().unwrap_or(&request.app);
         let active = d.deployed(runtime).ok_or_else(|| fault(410, "game was removed"))?;
         ensure!(d.apps.get(&request.app).is_some_and(|a|a.listed) || (request.visit.is_none() && d.members[&device.email].admin), fault(404, "game not found"));

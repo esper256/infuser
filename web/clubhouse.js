@@ -157,6 +157,12 @@ async function refresh(afterWrite = false) {
     }
     library=nextLibrary;
     updateVisit(library.visit);
+    const giftButton=$('open-admin');
+    if(giftButton&&me?.admin){
+      const waiting=(library.pending_gifts||[]).length;
+      const label=waiting?`Admin tools · ${waiting} ${waiting===1?'gift':'gifts'} waiting`:'Admin tools';
+      if(giftButton.textContent!==label)giftButton.textContent=label;
+    }
     const self=(library.friends||[]).find(person=>person.id===me.player_id);
     if(self&&self.name!==me.name){me.name=self.name;renderAccount();}
     if(entrySlug && !entryGame){entryGame=await api('/api/games/'+encodeURIComponent(entrySlug));history.replaceState(null,'',new URL(entryGame.url).pathname);document.title=entryGame.title+' · Infuser';}
@@ -1320,10 +1326,39 @@ async function loadHouseCallTools(){
   };
 }
 
+async function loadGiftTools(){
+  if(!me.admin||me.inspecting)return;
+  const data=await api('/api/admin/gifts');
+  if(!$('admin').open)return;
+  let section=$('gifted-games');
+  if(!data.gifts.length){section?.remove();return;}
+  if(!section){section=el('section');section.id='gifted-games';$('admin-controls').prepend(adminRegion('Gifted games',section));}
+  section.replaceChildren(el('p','Accept a game to put it in this group’s library. Nothing is added until you do.','quiet'));
+  for(const gift of data.gifts){
+    const row=el('div');row.className='group-row';
+    if(gift.unavailable){row.append(el('span',gift.title+' · '+gift.unavailable));section.append(row);continue;}
+    const box=el('input'),label=el('label');
+    box.type='checkbox';box.checked=gift.status==='accepted';
+    box.setAttribute('aria-label',(gift.status==='accepted'?'Accepted ':'Accept ')+gift.title);
+    label.append(box,document.createTextNode(' '+gift.title));
+    if(gift.status==='pending'){
+      box.onchange=async()=>{box.disabled=true;try{await api('/api/admin/gifts/'+encodeURIComponent(gift.id)+'/accept',{method:'POST'});await loadGiftTools();await refresh(true);}catch(error){box.checked=false;box.disabled=false;showError(error);}};
+      const dismiss=el('button','Dismiss','secondary');dismiss.type='button';
+      dismiss.onclick=async()=>{try{await api('/api/admin/gifts/'+encodeURIComponent(gift.id)+'/dismiss',{method:'POST'});await loadGiftTools();await refresh(true);}catch(error){showError(error);}};
+      row.append(label,dismiss);
+    }else{
+      box.disabled=true;
+      const remove=el('button','Remove gift','secondary');remove.type='button';
+      remove.onclick=async()=>{try{await api('/api/admin/gifts/'+encodeURIComponent(gift.id)+'/remove',{method:'POST'});await loadGiftTools();await refresh(true);}catch(error){showError(error);}};
+      row.append(label,remove);
+    }
+    section.append(row);
+  }
+}
 async function openAdmin(){
   refreshServerUpdates();
   if(!me?.admin&&!me?.operator)return;
-  $('admin').showModal();refreshNetworkHealth();loadAuthorTools().catch(showError);loadHouseCallTools().catch(showError);
+  $('admin').showModal();refreshNetworkHealth();loadAuthorTools().catch(showError);loadHouseCallTools().catch(showError);loadGiftTools().catch(showError);
   if(!me.admin||adminLoaded||adminLoading)return;
   adminLoading=true;$('admin-status').textContent='Loading admin tools…';
   try{

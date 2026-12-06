@@ -52,6 +52,9 @@ pub struct Settings {
     pub private_groups: bool,
     /// Prevent older daemons from serving visit deployments without their access rules.
     pub visits: bool,
+    /// Prevent older daemons from serving gifted games without their access rules.
+    /// An unknown field makes those binaries refuse to start rather than ignore gifts.
+    pub gifts: bool,
     /// Optional managed Node source packaging; older daemons reject this setting.
     pub node_packaging: Option<crate::server_package::Settings>,
 }
@@ -114,6 +117,7 @@ impl Default for Settings {
             voice: None,
             private_groups: false,
             visits: false,
+            gifts: false,
             node_packaging: None,
         }
     }
@@ -259,6 +263,7 @@ impl Config {
             !s.visits || s.private_groups,
             "visits require private_groups"
         );
+        ensure!(!s.gifts || s.visits, "gifts require visits");
         if let Some(packaging) = &s.node_packaging {
             packaging.validate()?;
             ensure!(
