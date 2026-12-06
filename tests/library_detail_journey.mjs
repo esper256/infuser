@@ -39,6 +39,7 @@ try {
   else if(path==='/api/admin/members')data={members:{'orbit@example.com':{name:'OrbitFox',enabled:true,admin:false}}};
   else if(path==='/api/admin/members/communication')data={ok:true};
   else if(path==='/api/admin/games')data={games:[]};
+  else if(path==='/api/admin/gifts')data={enabled:true,gifts:[],outgoing:[]};
   else if(path==='/api/admin/credentials')data={credentials:[]};
   else if(path==='/api/admin/peer-health')data={sessions:[]};
   else if(path==='/api/profile'&&method==='GET')data={users:[]};

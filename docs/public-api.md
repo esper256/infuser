@@ -270,7 +270,11 @@ be used as a player login.
   state directory. In **Admin tools → Games**, **Delete** is available only for a
   hidden game and shows the removal list before the name is typed.
 - `GET /api/admin/games` lists the signed-in admin's published games with `id`,
-  `title`, `slug`, `hidden`, and `title_locked`.
+  `title`, `slug`, `hidden`, and `title_locked`. In **Admin tools → Games**,
+  **Gift** offers a published game to every other group, and **Withdraw** takes
+  that gift back. The button is hidden when gifts are not enabled. Other groups
+  are not named on this screen. Gift routes are documented with
+  [private groups](private-groups.md#gifts).
 - Admin-only `/api/admin/members` GET/POST and `/api/admin/credentials` GET/POST;
   DELETE `/api/admin/credentials/ID` revokes a credential.
 - Admin-only `PUT /api/admin/members/handle` with `{"email":"player@example.com","name":"New handle"}`

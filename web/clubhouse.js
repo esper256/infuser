@@ -1439,18 +1439,35 @@ function showMemberLink(row,email,member,minted){
   const links=[{created:Math.floor(Date.now()/1000),created_by:me.name,expires:minted.expires_at,redeemed:null}];
   panel.replaceChildren(...memberLinkLines(email,{...info,links},minted));
 }
-async function loadGameTools(){
+async function loadGameTools(force){
   if(!me.admin||me.inspecting)return;
-  if($('admin-games')?.contains(document.activeElement))return;
+  if(!force&&$('admin-games')?.contains(document.activeElement))return;
   const data=await api('/api/admin/games');
-  if(!$('admin').open||$('admin-games')?.contains(document.activeElement))return;
+  let gifts={enabled:false,outgoing:[]};
+  try{gifts=await api('/api/admin/gifts');}
+  catch(error){showError(error);}
+  if(!$('admin').open||(!force&&$('admin-games')?.contains(document.activeElement)))return;
   let host=$('admin-games');
   if(!host){host=el('section');host.id='admin-games';$('admin-controls').append(adminRegion('Games',host));}
-  host.replaceChildren(el('p','Rename changes the Library name and keeps it when an agent publishes again. The web address stays the same, so old links and browser saves keep working. Delete is only for a game that is already hidden.','quiet'));
+  const intro='Rename changes the Library name and keeps it when an agent publishes again. The web address stays the same, so old links and browser saves keep working. Delete is only for a game that is already hidden.';
+  host.replaceChildren(el('p',gifts.enabled?intro+' Gift offers a published game to every other group. Their admins accept or dismiss it.':intro,'quiet'));
   if(!data.games.length){host.append(el('p','No published games.','quiet'));return;}
+  const outgoing=new Map((gifts.outgoing||[]).map(gift=>[gift.app,gift]));
   for(const game of data.games){
     const row=el('div',undefined,'admin-game'),actions=el('div',undefined,'member-actions');
     row.append(el('span',`${game.title} · ${game.slug||game.id}${game.hidden?' · hidden':''}${game.title_locked?' · name locked':''}`));
+    const sent=outgoing.get(game.id);
+    if(gifts.enabled&&sent){
+      const withdraw=el('button','Withdraw','secondary');withdraw.type='button';withdraw.setAttribute('aria-label','Withdraw '+game.title);
+      withdraw.title='Take this gift back';
+      withdraw.onclick=async()=>{withdraw.disabled=true;try{await api('/api/admin/gifts/'+encodeURIComponent(sent.id),{method:'DELETE'});withdraw.blur();await loadGameTools(true);}catch(error){showError(error);withdraw.disabled=false;}};
+      actions.append(withdraw);
+    }else if(gifts.enabled&&!game.hidden){
+      const gift=el('button','Gift','secondary');gift.type='button';gift.setAttribute('aria-label','Gift '+game.title);
+      gift.title='Offer this game to every other group';
+      gift.onclick=async()=>{gift.disabled=true;try{await api('/api/admin/gifts',{method:'POST',body:JSON.stringify({app:game.id})});gift.blur();await loadGameTools(true);}catch(error){showError(error);gift.disabled=false;}};
+      actions.append(gift);
+    }
     const rename=el('button','Rename','secondary');rename.type='button';rename.setAttribute('aria-label','Rename '+game.title);
     rename.onclick=()=>openGameRename(row,game);
     const remove=el('button','Delete',game.hidden?'danger':'secondary');remove.type='button';remove.disabled=!game.hidden;

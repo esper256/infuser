@@ -31,6 +31,7 @@ try{
   if(path==='/api/admin/game-authors')return route.fulfill({json:{games:[],members:[]}});
   if(path==='/api/admin/members')return route.fulfill({json:{members:Object.fromEntries(friends.map(p=>[p.id,{name:p.name,enabled:true}]))}});
   if(path==='/api/admin/games')return route.fulfill({json:{games:[]}});
+  if(path==='/api/admin/gifts')return route.fulfill({json:{enabled:true,gifts:[],outgoing:[]}});
   if(path==='/api/admin/credentials')return route.fulfill({json:{credentials:friends.map(p=>({id:p.id,label:p.name,app:'game-0'}))}});
   if(path==='/api/chat')return route.fulfill({json:{messages}});
   if(path==='/api/feedback')return route.fulfill({json:{available:false}});

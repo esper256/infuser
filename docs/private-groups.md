@@ -152,11 +152,18 @@ refuse to start instead of hiding gifted games and their saves. Keep the flag
 enabled afterward. Do not remove it to make an older binary start.
 
 An operator opens **Admin tools → Groups → Gift a game**, chooses published
-games, and gifts each one to every other group. Nothing is added to those
-libraries automatically. Each group's admins see the gift under **Admin tools
-→ Gifted games** and tick to accept it, or dismiss it. A group created after
-the gift still sees it as pending, because pending means that group has not
-decided yet.
+games, and gifts each one to every other group. A group's admin can do the
+same for that group's own published games from **Admin tools → Games**.
+**Gift** offers the game to every other group. The admin screen does not list
+or name those groups. **Withdraw** beside a game takes that gift back. An
+admin cannot gift or withdraw another group's game, including a game their
+group accepted as a gift. The operator can still gift any published game and
+withdraw any gift.
+
+Nothing is added to those libraries automatically. Each group's admins see the
+gift under **Admin tools → Gifted games** and tick to accept it, or dismiss
+it. A group created after the gift still sees it as pending, because pending
+means that group has not decided yet.
 
 An accepted game appears in that group's Library as authored by **Infuser
 Community**, with a bundled picture. Reactions, saves, and servers for that
@@ -180,18 +187,33 @@ unavailable instead of offering Accept.
 Gift API routes:
 
 - `GET /api/operator/gifts` returns the operator's games, groups, and gifts.
+  Group names are included here. Only an operator can call this route.
 - `POST /api/operator/gifts` takes `{"app":"GAME_ID"}` and gifts that published
-  game to every other group.
-- `DELETE /api/operator/gifts/{id}` withdraws it without deleting receiving
-  groups' reactions or saves.
-- `GET /api/admin/gifts` lists the signed-in admin's pending and accepted gifts.
+  game to every other group. Only an operator can call this route, and it can
+  name any group's game.
+- `DELETE /api/operator/gifts/{id}` withdraws any gift without deleting
+  receiving groups' reactions or saves. Only an operator can call this route.
+- `POST /api/admin/gifts` takes `{"app":"GAME_ID"}` and gifts that published
+  game to every other group when the signed-in admin's group owns it. The
+  offer is the same gift as the operator route. A game owned by another group,
+  including a gifted copy this group accepted, is refused. Gifting a game that
+  already has an active gift is refused, so a second request does not create
+  another gift. Withdraw it before gifting again.
+- `DELETE /api/admin/gifts/{id}` withdraws a gift of the signed-in admin's own
+  group's game. It does not withdraw another group's gift.
+- `GET /api/admin/gifts` lists the signed-in admin's pending and accepted gifts
+  in `gifts`, and gifts of this group's own games in `outgoing` (`id`, `app`,
+  and `title`). Outgoing does not include other groups' names or which groups
+  accepted.
 - `POST /api/admin/gifts/{id}/accept` adds the game to that group.
 - `POST /api/admin/gifts/{id}/dismiss` hides a gift that has not been accepted.
 - `POST /api/admin/gifts/{id}/remove` hides an accepted gift and keeps its
   saved progress.
 
 These admin routes use the caller's own group. They are refused during a visit
-or while an operator is inspecting another group.
+or while an operator is inspecting another group. Creating and withdrawing a
+gift share one check: the caller is the operator, or an admin of the group
+that owns the game.
 
 ## API and agents
 
