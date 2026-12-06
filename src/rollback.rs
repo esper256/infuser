@@ -9,6 +9,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeSet,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
@@ -21,6 +22,466 @@ const CAPTURED: &[&str] = &["platform.sqlite"];
 const RESTORABLE: &[&str] = &["platform.sqlite", "publish-captures/requests.sqlite"];
 const PLAIN_FILES: &[&str] = &["state.json"];
 const GIB: u64 = 1024 * 1024 * 1024;
+const STORAGE_PINS: &str = "storage-rollback-pins.json";
+const STORAGE_LOCK: &str = "storage-rollback.lock";
+const MAX_PIN_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The root-owned snapshot stays private; the daemon receives only artifact
+/// identifiers from the exact verified catalog and the identity of its source.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoragePins {
+    version: u32,
+    snapshot_release: String,
+    snapshot_sha256: String,
+    captured_at: u64,
+    daemon_release: String,
+    #[serde(rename = "build_keys")]
+    builds: BTreeSet<String>,
+}
+
+fn valid_build_key(key: &str) -> bool {
+    key.split_once('/')
+        .is_some_and(|(app, build)| crate::config::slug(app) && crate::config::slug(build))
+}
+
+fn valid_daemon_release(value: &str) -> bool {
+    valid_release(value) || (value == "development" && crate::BUILD_SHA == "development")
+}
+fn validate_pins(pins: &StoragePins) -> Result<()> {
+    ensure!(pins.version == 1, "unsupported storage rollback pins");
+    ensure!(
+        valid_release(&pins.snapshot_release) && valid_daemon_release(&pins.daemon_release),
+        "invalid storage rollback release"
+    );
+    ensure!(
+        pins.snapshot_sha256.len() == 64
+            && pins
+                .snapshot_sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "invalid storage rollback digest"
+    );
+    ensure!(
+        pins.captured_at > 0 && pins.captured_at <= crate::controller::now().saturating_add(60),
+        "invalid storage rollback capture time"
+    );
+    ensure!(
+        pins.builds.iter().all(|key| valid_build_key(key)),
+        "invalid storage rollback build key"
+    );
+    Ok(())
+}
+
+fn owner_of(file: &File, state_dir: &Path) -> Result<()> {
+    let owner = state_dir.metadata()?;
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && meta.nlink() == 1,
+        "storage rollback file must be a regular single-link file"
+    );
+    if meta.uid() != owner.uid() || meta.gid() != owner.gid() {
+        // Change ownership through the descriptor, not an attacker-replaceable
+        // pathname. A non-root daemon that cannot repair ownership fails closed.
+        rustix::fs::fchown(
+            file,
+            Some(rustix::fs::Uid::from_raw(owner.uid())),
+            Some(rustix::fs::Gid::from_raw(owner.gid())),
+        )?;
+    }
+    if meta.permissions().mode() & 0o7777 != 0o600 {
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// The updater/manual snapshot/restore and automatic cleanup must use this
+/// same stable, never-renamed lock file. A busy cleanup may simply skip a pass.
+pub(crate) fn storage_lock(state_dir: &Path, wait: bool) -> Result<Option<File>> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(state_dir.join(STORAGE_LOCK))?;
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && meta.nlink() == 1,
+        "storage rollback lock must be a regular single-link file"
+    );
+    let deadline = std::time::Instant::now() + Duration::from_millis(250);
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock)
+                if wait && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+        }
+    }
+    owner_of(&file, state_dir)?;
+    Ok(Some(file))
+}
+
+fn read_storage_pins(state_dir: &Path) -> Result<Option<StoragePins>> {
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(state_dir.join(STORAGE_PINS))
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let meta = file.metadata()?;
+    let owner = state_dir.metadata()?;
+    ensure!(
+        meta.is_file()
+            && meta.nlink() == 1
+            && meta.uid() == owner.uid()
+            && meta.gid() == owner.gid()
+            && meta.permissions().mode() & 0o7777 == 0o600,
+        "storage rollback pins must be a private regular file owned by the state owner"
+    );
+    ensure!(
+        meta.len() <= MAX_PIN_BYTES,
+        "storage rollback pins exceed size limit"
+    );
+    let mut body = Vec::new();
+    file.take(MAX_PIN_BYTES + 1).read_to_end(&mut body)?;
+    ensure!(
+        body.len() as u64 <= MAX_PIN_BYTES,
+        "storage rollback pins exceed size limit"
+    );
+    let pins: StoragePins = serde_json::from_slice(&body)?;
+    validate_pins(&pins)?;
+    Ok(Some(pins))
+}
+
+/// Caller holds the storage lock through both eligibility and removal.
+pub(crate) fn storage_pins(state_dir: &Path, daemon_release: &str) -> Result<BTreeSet<String>> {
+    let pins = read_storage_pins(state_dir)?.context("storage rollback pins are missing")?;
+    ensure!(
+        valid_daemon_release(daemon_release) && pins.daemon_release == daemon_release,
+        "storage rollback pins belong to a different daemon release"
+    );
+    Ok(pins.builds)
+}
+
+pub(crate) fn invalidate_storage_pins(state_dir: &Path) -> Result<()> {
+    match fs::remove_file(state_dir.join(STORAGE_PINS)) {
+        Ok(()) => File::open(state_dir)?.sync_all()?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
+fn write_storage_pins(state_dir: &Path, pins: &StoragePins) -> Result<()> {
+    validate_pins(pins)?;
+    let bytes = serde_json::to_vec(pins)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_PIN_BYTES,
+        "storage rollback pins exceed size limit"
+    );
+    let mut temp = tempfile::NamedTempFile::new_in(state_dir)?;
+    owner_of(temp.as_file(), state_dir)?;
+    temp.write_all(&bytes)?;
+    temp.as_file().sync_all()?;
+    drop(temp.persist(state_dir.join(STORAGE_PINS))?);
+    File::open(state_dir)?.sync_all()?;
+    Ok(())
+}
+
+// Snapshotting does not depend on a daemon-owned lock. If cleanup is busy,
+// remove its authorization before starting a snapshot and leave pins absent.
+// A physical cleanup already underway has committed its catalog retirement;
+// an in-flight retirement must read the pins again before deleting bytes.
+fn snapshot_storage_guard(state_dir: &Path) -> Result<Option<File>> {
+    let active =
+        crate::platform::storage_lifecycle::mode(state_dir).is_ok_and(|mode| mode != "off");
+    let lock = if active {
+        match storage_lock(state_dir, true) {
+            Ok(lock) => lock,
+            Err(error) => {
+                tracing::warn!(%error, "storage cleanup lock unavailable; snapshot will proceed with cleanup held");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    invalidate_storage_pins(state_dir)?;
+    if active && lock.is_none() {
+        tracing::warn!("storage cleanup is held until a coordinated snapshot refreshes the pins");
+    }
+    Ok(lock)
+}
+
+/// Updater binding happens only after capture and before incoming daemon startup.
+pub(crate) fn bind_storage_pins(state_dir: &Path, daemon_release: &str) -> Result<()> {
+    ensure!(
+        valid_daemon_release(daemon_release),
+        "invalid storage rollback daemon release"
+    );
+    if !crate::platform::storage_lifecycle::mode(state_dir).is_ok_and(|mode| mode != "off") {
+        invalidate_storage_pins(state_dir)?;
+        return Ok(());
+    }
+    let lock = match storage_lock(state_dir, true) {
+        Ok(lock) => lock,
+        Err(error) => {
+            invalidate_storage_pins(state_dir)?;
+            return Err(error);
+        }
+    };
+    let Some(_lock) = lock else {
+        invalidate_storage_pins(state_dir)?;
+        return Ok(());
+    };
+    let Some(mut pins) = read_storage_pins(state_dir)? else {
+        return Ok(());
+    };
+    pins.daemon_release = daemon_release.into();
+    if let Err(error) = write_storage_pins(state_dir, &pins) {
+        // If an atomic rename succeeded but directory sync failed, invalidate.
+        // A failed binding must never leave a marker authorizing cleanup.
+        let _ = invalidate_storage_pins(state_dir);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn retained_snapshot(snapshot_dir: &Path, expected_snapshot_release: &str) -> Result<Snapshot> {
+    let root = snapshot_dir.parent().context("snapshot root missing")?;
+    let latest = read_snapshot(&root.join("latest.json"))?;
+    ensure!(
+        valid_release(expected_snapshot_release)
+            && latest.version == 1
+            && latest.verified
+            && latest.release == expected_snapshot_release
+            && latest.created > 0
+            && latest.created <= crate::controller::now().saturating_add(60)
+            && latest == read_snapshot(&snapshot_dir.join("snapshot.json"))?,
+        "retained snapshot does not match expected rollback lineage"
+    );
+    let mut databases = latest
+        .databases
+        .iter()
+        .filter(|record| record.path == "platform.sqlite");
+    ensure!(
+        databases.next().is_some_and(|record| {
+            record.sha256.len() == 64
+                && record
+                    .sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        }) && databases.next().is_none()
+            && latest
+                .databases
+                .iter()
+                .all(|record| allowed_database(&record.path))
+            && latest.files.iter().all(|record| allowed_file(&record.path)),
+        "retained snapshot has no valid platform database record"
+    );
+    Ok(latest)
+}
+
+fn pins_match_snapshot(state_dir: &Path, latest: &Snapshot, daemon_release: &str) -> bool {
+    let Some(db) = latest
+        .databases
+        .iter()
+        .find(|record| record.path == "platform.sqlite")
+    else {
+        return false;
+    };
+    read_storage_pins(state_dir).is_ok_and(|pins| {
+        pins.is_some_and(|pins| {
+            pins.snapshot_release == latest.release
+                && pins.snapshot_sha256 == db.sha256
+                && pins.captured_at == latest.created
+                && pins.daemon_release == daemon_release
+        })
+    })
+}
+
+/// Cheap root-updater preflight: a correct pin marker needs no health query
+/// or repeated database hashing. Missing, malformed or stale pins do not
+/// authorize a repair; the updater must still prove the running lineage.
+pub(crate) fn storage_pins_match_retained(
+    state_dir: &Path,
+    snapshot_dir: &Path,
+    expected_snapshot_release: &str,
+    daemon_release: &str,
+) -> Result<bool> {
+    ensure!(
+        valid_daemon_release(daemon_release),
+        "invalid storage rollback daemon release"
+    );
+    let latest = retained_snapshot(snapshot_dir, expected_snapshot_release)?;
+    Ok(pins_match_snapshot(state_dir, &latest, daemon_release))
+}
+
+/// Repair a missing or obsolete marker on an otherwise healthy running release.
+/// The updater must first establish current/previous links and the running
+/// daemon's ServingWrites lineage under its update lock. This is never a
+/// daemon-side read of the root-owned rollback directory. Returns true only
+/// when a newly verified marker was published.
+pub(crate) fn refresh_bound_storage_pins(
+    state_dir: &Path,
+    snapshot_dir: &Path,
+    expected_snapshot_release: &str,
+    daemon_release: &str,
+) -> Result<bool> {
+    if crate::platform::storage_lifecycle::mode(state_dir)? == "off" {
+        return Ok(false);
+    }
+    ensure!(
+        valid_release(expected_snapshot_release) && valid_daemon_release(daemon_release),
+        "invalid storage rollback lineage"
+    );
+    let probation_absent = || -> Result<()> {
+        match fs::symlink_metadata(crate::probation::marker_path(state_dir)) {
+            Ok(_) => bail!("storage rollback pins held during update probation"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    };
+    probation_absent()?;
+    let _lock = storage_lock(state_dir, false)?.context("storage rollback lock is held")?;
+    probation_absent()?;
+    if crate::platform::storage_lifecycle::mode(state_dir)? == "off" {
+        return Ok(false);
+    }
+    let result = (|| -> Result<bool> {
+        let latest = retained_snapshot(snapshot_dir, expected_snapshot_release)?;
+        if pins_match_snapshot(state_dir, &latest, daemon_release) {
+            return Ok(false);
+        }
+
+        // A valid marker for the current daemon but the wrong snapshot would
+        // otherwise still authorize cleanup. Remove it before expensive work.
+        invalidate_storage_pins(state_dir)?;
+        let snapshot = verify(snapshot_dir)?;
+        ensure!(
+            snapshot == latest
+                && snapshot == retained_snapshot(snapshot_dir, expected_snapshot_release)?,
+            "verified snapshot is no longer the retained rollback snapshot"
+        );
+        let db = snapshot
+            .databases
+            .iter()
+            .find(|record| record.path == "platform.sqlite")
+            .context("verified snapshot has no platform database")?;
+        let pins = StoragePins {
+            version: 1,
+            snapshot_release: snapshot.release.clone(),
+            snapshot_sha256: db.sha256.clone(),
+            captured_at: snapshot.created,
+            daemon_release: daemon_release.into(),
+            builds: snapshot_build_keys(&snapshot_dir.join("platform.sqlite"))?,
+        };
+        probation_absent()?;
+        ensure!(
+            latest == retained_snapshot(snapshot_dir, expected_snapshot_release)?,
+            "retained rollback snapshot changed while reading storage pins"
+        );
+        if crate::platform::storage_lifecycle::mode(state_dir)? == "off" {
+            return Ok(false);
+        }
+        write_storage_pins(state_dir, &pins)?;
+        Ok(true)
+    })();
+    match result {
+        Ok(repaired) => Ok(repaired),
+        Err(error) => {
+            // Do not leave a stale but daemon-matching marker on any uncertain
+            // lineage or a failed rewrite.
+            invalidate_storage_pins(state_dir)
+                .context("failed to invalidate stale storage rollback pins")?;
+            Err(error)
+        }
+    }
+}
+
+fn snapshot_build_keys(path: &Path) -> Result<BTreeSet<String>> {
+    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    // The old catalog was a table called platform; newer compatible binaries
+    // expose platform as a view over platform_catalog. Only fixed paths/queries
+    // are used and no credentials or other catalog values are exported.
+    let modern: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='platform_catalog' AND type='table')",
+        [],
+        |r| r.get(0),
+    )?;
+    let legacy: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='platform' AND type='table')",
+        [],
+        |r| r.get(0),
+    )?;
+    let (shape_sql, keys_sql) = if modern {
+        (
+            "SELECT json_type(data,'$.builds') FROM platform_catalog WHERE id=1",
+            "SELECT b.key FROM platform_catalog p,json_each(p.data,'$.builds') b WHERE p.id=1",
+        )
+    } else if legacy {
+        (
+            "SELECT json_type(data,'$.builds') FROM platform WHERE id=1",
+            "SELECT b.key FROM platform p,json_each(p.data,'$.builds') b WHERE p.id=1",
+        )
+    } else {
+        bail!("verified snapshot has no platform catalog");
+    };
+    let shape: Option<String> = c.query_row(shape_sql, [], |r| r.get(0))?;
+    ensure!(
+        shape.as_deref() == Some("object"),
+        "invalid snapshot build catalog"
+    );
+    let mut statement = c.prepare(keys_sql)?;
+    let mut result = BTreeSet::new();
+    let mut serialized_bound = 0u64;
+    for row in statement.query_map([], |r| r.get::<_, String>(0))? {
+        let key = row?;
+        ensure!(valid_build_key(&key), "invalid snapshot build key");
+        serialized_bound += key.len() as u64 + 3; // quotes and delimiter
+        ensure!(
+            serialized_bound <= MAX_PIN_BYTES,
+            "snapshot build catalog exceeds size limit"
+        );
+        result.insert(key);
+    }
+    Ok(result)
+}
+
+fn refresh_storage_pins(state_dir: &Path, snapshot_dir: &Path, snapshot: &Snapshot) {
+    let result = (|| -> Result<()> {
+        let db = snapshot
+            .databases
+            .iter()
+            .find(|record| record.path == "platform.sqlite")
+            .context("verified snapshot has no platform database")?;
+        let pins = StoragePins {
+            version: 1,
+            snapshot_release: snapshot.release.clone(),
+            snapshot_sha256: db.sha256.clone(),
+            captured_at: snapshot.created,
+            daemon_release: snapshot.release.clone(),
+            builds: snapshot_build_keys(&snapshot_dir.join("platform.sqlite"))?,
+        };
+        write_storage_pins(state_dir, &pins)
+    })();
+    if let Err(error) = result {
+        // Older test/bootstrap snapshots may have no catalog. A verified
+        // backup remains valid, but cleanup stays off until pins can be made.
+        let _ = invalidate_storage_pins(state_dir);
+        tracing::warn!(%error, "could not refresh storage rollback pins; automatic cleanup paused");
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -89,6 +550,7 @@ fn capture_inner(state_dir: &Path, rollback_root: &Path, release: &str) -> Resul
         !root.starts_with(&state) && !state.starts_with(&root),
         "rollback directory must stay outside platform state"
     );
+    let storage_guard = snapshot_storage_guard(&state)?;
     // Crash leftovers are removed before the free-space check so a retry can see them gone.
     reap_incomplete(&root)?;
     discard_restore_temps(&state)?;
@@ -188,6 +650,9 @@ fn capture_inner(state_dir: &Path, rollback_root: &Path, release: &str) -> Resul
         .iter()
         .chain(&snapshot.files)
         .fold(0u64, |total, file| total.saturating_add(file.bytes));
+    if storage_guard.is_some() {
+        refresh_storage_pins(&state, &final_dir, &snapshot);
+    }
     tracing::info!(release, bytes, "pre-update database snapshot verified");
     Ok(snapshot)
 }
@@ -236,6 +701,7 @@ pub fn restore(snapshot_dir: &Path, state_dir: &Path) -> Result<()> {
         return Ok(());
     }
     let lock = hold_controller(&state)?;
+    let storage_guard = snapshot_storage_guard(&state)?;
     let mut staged = Vec::new();
     let result = (|| -> Result<()> {
         let mut payload = 0u64;
@@ -325,8 +791,11 @@ pub fn restore(snapshot_dir: &Path, state_dir: &Path) -> Result<()> {
             let _ = fs::remove_file(&item.temp);
         }
     }
-    drop(lock);
     result?;
+    if storage_guard.is_some() {
+        refresh_storage_pins(&state, snapshot_dir, &snapshot);
+    }
+    drop(lock);
     tracing::info!(release = %snapshot.release, "restored pre-update database snapshot");
     Ok(())
 }
@@ -773,6 +1242,325 @@ mod tests {
         forged.databases[0].path = "platform.sqlite.link".into();
         write_json(&root.join(&release).join("snapshot.json"), &forged)?;
         assert!(verify(&root.join(&release)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn storage_pins_track_exact_snapshot_and_incoming_release() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = dir.path().join("state");
+        fs::create_dir(&state)?;
+        fs::write(state.join("storage-cleanup.mode"), "report\n")?;
+        let db = state.join("platform.sqlite");
+        let release = "a".repeat(40);
+        let incoming = "b".repeat(40);
+        let root = dir.path().join("rollback");
+        let live = Connection::open(&db)?;
+        live.execute_batch(
+            "CREATE TABLE platform_catalog(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
+             INSERT INTO platform_catalog VALUES(1,'{\"builds\":{\"game/first\":{}}}');",
+        )?;
+        assert!(storage_pins(&state, &release).is_err());
+        // Binding before the first snapshot must not manufacture an empty marker.
+        bind_storage_pins(&state, &incoming)?;
+        assert!(!state.join(STORAGE_PINS).exists());
+        let held = storage_lock(&state, true)?.context("storage lock missing")?;
+        assert!(storage_lock(&state, false)?.is_none());
+        drop(held);
+
+        let snapshot = capture(&state, &root, &release)?;
+        let expected = BTreeSet::from(["game/first".to_owned()]);
+        assert_eq!(storage_pins(&state, &release)?, expected);
+        let marker = read_storage_pins(&state)?.context("pins missing")?;
+        assert_eq!(marker.snapshot_sha256, snapshot.databases[0].sha256);
+        assert_eq!(
+            fs::metadata(state.join(STORAGE_PINS))?.permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(state.join(STORAGE_LOCK))?.permissions().mode() & 0o777,
+            0o600
+        );
+        live.execute(
+            "UPDATE platform_catalog SET data=?1 WHERE id=1",
+            [r#"{"builds":{"game/second":{}}}"#],
+        )?;
+        assert!(storage_pins(&state, &incoming).is_err());
+        bind_storage_pins(&state, &incoming)?;
+        assert!(storage_pins(&state, &release).is_err());
+        assert_eq!(storage_pins(&state, &incoming)?, expected);
+        drop(live);
+        restore(&root.join(&release), &state)?;
+        assert!(storage_pins(&state, &incoming).is_err());
+        assert_eq!(storage_pins(&state, &release)?, expected);
+        assert_eq!(snapshot_build_keys(&db)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn storage_pins_legacy_catalog_and_invalid_marker_fail_closed() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = dir.path().join("state");
+        fs::create_dir(&state)?;
+        fs::write(state.join("storage-cleanup.mode"), "report\n")?;
+        let db = state.join("platform.sqlite");
+        let root = dir.path().join("rollback");
+        let release = "a".repeat(40);
+        let c = Connection::open(&db)?;
+        c.execute_batch(
+            "CREATE TABLE platform(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
+             INSERT INTO platform VALUES(1,'{\"builds\":{\"game/legacy\":{}}}');",
+        )?;
+        capture(&state, &root, &release)?;
+        assert_eq!(
+            storage_pins(&state, &release)?,
+            BTreeSet::from(["game/legacy".to_owned()])
+        );
+        let mut marker = read_storage_pins(&state)?.context("pins missing")?;
+        marker.builds.insert("../invalid".into());
+        fs::write(state.join(STORAGE_PINS), serde_json::to_vec(&marker)?)?;
+        assert!(storage_pins(&state, &release).is_err());
+        assert!(bind_storage_pins(&state, &release).is_err());
+
+        // A failed replacement attempt cannot leave the old valid pins active.
+        drop(c);
+        fs::write(&db, b"not a database")?;
+        assert!(capture(&state, &root, &release).is_err());
+        assert!(!state.join(STORAGE_PINS).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn storage_lock_contention_does_not_hold_snapshot_or_restore() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = dir.path().join("state");
+        fs::create_dir(&state)?;
+        let root = dir.path().join("rollback");
+        let release = "a".repeat(40);
+        let db = Connection::open(state.join("platform.sqlite"))?;
+        db.execute_batch(
+            "CREATE TABLE platform_catalog(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
+             INSERT INTO platform_catalog VALUES(1,'{\"builds\":{}}');",
+        )?;
+        capture(&state, &root, &release)?;
+        assert!(!state.join(STORAGE_LOCK).exists());
+        fs::write(state.join("storage-cleanup.mode"), "delete\n")?;
+        capture(&state, &root, &release)?;
+        assert!(storage_pins(&state, &release).is_ok());
+        let held = storage_lock(&state, false)?.context("storage lock missing")?;
+        let start = std::time::Instant::now();
+        capture(&state, &root, &release)?;
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(storage_pins(&state, &release).is_err());
+        drop(db);
+        let start = std::time::Instant::now();
+        restore(&root.join(&release), &state)?;
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(storage_pins(&state, &release).is_err());
+        drop(held);
+        Ok(())
+    }
+
+    #[test]
+    fn storage_restore_replaces_current_schema_with_verified_legacy_catalog() -> Result<()> {
+        use crate::platform::{Build, Data, Database};
+
+        let dir = tempfile::tempdir()?;
+        let state = dir.path().join("state");
+        fs::create_dir(&state)?;
+        fs::write(state.join("storage-cleanup.mode"), "report\n")?;
+        let db_path = state.join("platform.sqlite");
+        let root = dir.path().join("rollback");
+        let release = "a".repeat(40);
+        let build = Build {
+            manifest: serde_json::from_value(serde_json::json!({
+                "schema_version": 1,
+                "app_id": "game",
+                "title": "Test game",
+                "play_modes": ["solo"],
+                "solo_runtime": "client_only",
+                "multiplayer": null
+            }))?,
+            server: None,
+            spa: false,
+            cross_origin_isolation: false,
+            ready: false,
+            created: 123,
+            files: Default::default(),
+        };
+        let mut legacy = Data::default();
+        legacy.builds.insert("game/legacy".into(), build.clone());
+        let c = Connection::open(&db_path)?;
+        c.execute_batch(
+            "CREATE TABLE platform(id INTEGER PRIMARY KEY CHECK(id=1),data TEXT NOT NULL);",
+        )?;
+        c.execute(
+            "INSERT INTO platform VALUES(1,?1)",
+            [serde_json::to_string(&legacy)?],
+        )?;
+        drop(c);
+        let snapshot = capture(&state, &root, &release)?;
+        let expected = BTreeSet::from(["game/legacy".to_owned()]);
+        assert_eq!(storage_pins(&state, &release)?, expected);
+
+        // Run the real current Database::open migration and a later catalog
+        // edit, not merely a mock of the destination schema.
+        let db = Database::open(&state)?;
+        db.edit(|data| {
+            data.builds.insert("game/new".into(), build);
+            Ok(())
+        })?;
+        let kind: String = db.connection.lock().unwrap().query_row(
+            "SELECT type FROM sqlite_master WHERE name='platform'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(kind, "view");
+        assert!(snapshot_build_keys(&db_path)?.contains("game/new"));
+        drop(db);
+
+        restore(&root.join(&release), &state)?;
+        let c = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let kind: String = c.query_row(
+            "SELECT type FROM sqlite_master WHERE name='platform'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(kind, "table");
+        let modern: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='platform_catalog')",
+            [],
+            |r| r.get(0),
+        )?;
+        assert!(!modern);
+        assert_eq!(snapshot_build_keys(&db_path)?, expected);
+        assert_eq!(storage_pins(&state, &release)?, expected);
+        let pins = read_storage_pins(&state)?.context("restored pins missing")?;
+        assert_eq!(pins.snapshot_sha256, snapshot.databases[0].sha256);
+        assert_eq!(pins.captured_at, snapshot.created);
+        Ok(())
+    }
+
+    #[test]
+    fn repairs_retained_pins_only_after_verifying_snapshot_lineage() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = dir.path().join("state");
+        fs::create_dir(&state)?;
+        let root = dir.path().join("rollback");
+        let outgoing = "a".repeat(40);
+        let incoming = "b".repeat(40);
+        let snapshot_dir = root.join(&outgoing);
+        // Off mode needs neither a lock nor a rollback snapshot.
+        assert!(!refresh_bound_storage_pins(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
+        assert!(!state.join(STORAGE_LOCK).exists());
+        fs::write(state.join("storage-cleanup.mode"), "report\n")?;
+        let db = Connection::open(state.join("platform.sqlite"))?;
+        db.execute_batch(
+            "CREATE TABLE platform_catalog(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
+             INSERT INTO platform_catalog VALUES(1,'{\"builds\":{\"game/one\":{}}}');",
+        )?;
+        capture(&state, &root, &outgoing)?;
+        assert!(!storage_pins_match_retained(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
+
+        fs::write(crate::probation::marker_path(&state), "malformed marker")?;
+        assert!(refresh_bound_storage_pins(&state, &snapshot_dir, &outgoing, &incoming).is_err());
+        fs::remove_file(crate::probation::marker_path(&state))?;
+        let lock = storage_lock(&state, false)?.context("storage lock missing")?;
+        assert!(refresh_bound_storage_pins(&state, &snapshot_dir, &outgoing, &incoming).is_err());
+        drop(lock);
+
+        assert!(refresh_bound_storage_pins(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
+        assert!(storage_pins_match_retained(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
+        assert!(!refresh_bound_storage_pins(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
+        let expected = BTreeSet::from(["game/one".to_owned()]);
+        assert_eq!(storage_pins(&state, &incoming)?, expected);
+
+        // A newer capture can retain the same release name. The sealed digest,
+        // not just the release name or second-resolution time, identifies it.
+        let stale = read_storage_pins(&state)?.context("pins missing")?;
+        db.execute(
+            "UPDATE platform_catalog SET data=?1 WHERE id=1",
+            [r#"{"builds":{"game/two":{}}}"#],
+        )?;
+        let newer = capture(&state, &root, &outgoing)?;
+        assert_ne!(newer.databases[0].sha256, stale.snapshot_sha256);
+        write_storage_pins(&state, &stale)?;
+        assert!(!storage_pins_match_retained(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
+        assert!(refresh_bound_storage_pins(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
+        assert_eq!(
+            storage_pins(&state, &incoming)?,
+            BTreeSet::from(["game/two".to_owned()])
+        );
+        let mut wrong = newer;
+        wrong.created += 1;
+        write_json(&root.join("latest.json"), &wrong)?;
+        assert!(storage_pins_match_retained(&state, &snapshot_dir, &outgoing, &incoming).is_err());
+        assert!(refresh_bound_storage_pins(&state, &snapshot_dir, &outgoing, &incoming).is_err());
+        assert!(storage_pins(&state, &incoming).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn missing_pins_require_full_snapshot_checksum_verification() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = dir.path().join("state");
+        fs::create_dir(&state)?;
+        fs::write(state.join("storage-cleanup.mode"), "report\n")?;
+        let root = dir.path().join("rollback");
+        let outgoing = "a".repeat(40);
+        let incoming = "b".repeat(40);
+        let snapshot_dir = root.join(&outgoing);
+        let db = Connection::open(state.join("platform.sqlite"))?;
+        db.execute_batch(
+            "CREATE TABLE platform_catalog(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
+             INSERT INTO platform_catalog VALUES(1,'{\"builds\":{}}');",
+        )?;
+        capture(&state, &root, &outgoing)?;
+        invalidate_storage_pins(&state)?;
+        assert!(!storage_pins_match_retained(
+            &state,
+            &snapshot_dir,
+            &outgoing,
+            &incoming
+        )?);
+        fs::write(snapshot_dir.join("platform.sqlite"), b"corrupt")?;
+        assert!(refresh_bound_storage_pins(&state, &snapshot_dir, &outgoing, &incoming).is_err());
+        assert!(!state.join(STORAGE_PINS).exists());
         Ok(())
     }
 

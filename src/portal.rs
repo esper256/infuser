@@ -76,6 +76,31 @@ pub fn fault(status: u16, message: &str) -> anyhow::Error {
     }
     .into()
 }
+#[derive(Debug)]
+struct ClaimFault {
+    status: u16,
+    code: &'static str,
+    message: String,
+}
+impl std::fmt::Display for ClaimFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for ClaimFault {}
+fn claim_fault(status: u16, code: &'static str, message: impl Into<String>) -> anyhow::Error {
+    ClaimFault {
+        status,
+        code,
+        message: message.into(),
+    }
+    .into()
+}
+fn already_used_message(app: &str) -> String {
+    format!(
+        "This setup code was already used for app {app}. Look for existing credentials for that app, including in other project directories on this machine. Do not reuse them unless the user confirms it is the same game. Otherwise ask the user to use Refresh code."
+    )
+}
 pub struct Error(anyhow::Error);
 impl From<anyhow::Error> for Error {
     fn from(e: anyhow::Error) -> Self {
@@ -121,6 +146,14 @@ impl IntoResponse for Error {
             )
                 .into_response();
         }
+        if let Some(f) = self.0.downcast_ref::<ClaimFault>() {
+            return (
+                StatusCode::from_u16(f.status).unwrap(),
+                [("Cache-Control", "no-store")],
+                Json(json!({"error": f.message, "code": f.code})),
+            )
+                .into_response();
+        }
         let (status, message) = match self.0.downcast_ref::<Fault>() {
             Some(f) => (f.status, f.message.clone()),
             None => {
@@ -152,6 +185,10 @@ pub struct Platform {
     publication_events: Arc<Mutex<PublicationStates>>,
     publishing: Arc<Mutex<()>>,
     publication_slots: Arc<tokio::sync::Semaphore>,
+    staging_reservations: Arc<Mutex<u64>>,
+    compression_io: Arc<Mutex<()>>,
+    storage_pressure_at: Arc<std::sync::atomic::AtomicU64>,
+    storage_warning_at: Arc<std::sync::atomic::AtomicU64>,
     app_mutations: Arc<Mutex<BTreeMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>>,
     peers: Arc<crate::peers::Rooms>,
     relay: Option<Arc<crate::peers::Relay>>,
@@ -283,6 +320,10 @@ impl Platform {
             publication_slots: Arc::new(tokio::sync::Semaphore::new(
                 crate::publish_limits::ADMISSION_SLOTS,
             )),
+            staging_reservations: Default::default(),
+            compression_io: Default::default(),
+            storage_pressure_at: Default::default(),
+            storage_warning_at: Default::default(),
             app_mutations: Default::default(),
             peers: Arc::new(
                 crate::peers::Rooms::recovering(resume_after).observed(controller.timeline.clone()),
@@ -2369,6 +2410,64 @@ fn decode_path(path: &str) -> Result<String> {
     }
     String::from_utf8(out).map_err(|_| fault(400, "invalid URL"))
 }
+fn reservation_title(label: &str, app: &str) -> Option<String> {
+    if label.trim().is_empty() || label == "Existing game" || label == app {
+        None
+    } else {
+        Some(label.to_owned())
+    }
+}
+fn remembered_title(data: &platform::Data, app: &str) -> Option<String> {
+    data.metadata
+        .get(app)
+        .and_then(|meta| meta.title.as_deref())
+        .and_then(|label| reservation_title(label, app))
+        .or_else(|| {
+            data.setup_claims
+                .values()
+                .find(|claim| claim.app == app)
+                .and_then(|claim| reservation_title(&claim.label, app))
+        })
+        .or_else(|| {
+            data.credentials.values().find_map(|credential| {
+                (credential.app == app && credential.role == "publish")
+                    .then(|| reservation_title(&credential.label, app))
+                    .flatten()
+            })
+        })
+}
+fn setup_response(
+    p: &Platform,
+    catalog: &platform::Data,
+    email: &str,
+    app: &str,
+    code: &str,
+    expires: u64,
+) -> Response {
+    let label = catalog
+        .setup_claims
+        .values()
+        .find(|claim| claim.app == app)
+        .map(|claim| claim.label.as_str())
+        .unwrap_or(app);
+    let title = catalog
+        .metadata
+        .get(app)
+        .and_then(|meta| meta.title.clone())
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| reservation_title(label, app));
+    let slug = catalog.game_urls.get(app).map(|url| url.slug.clone());
+    reply(json!({
+        "app_id": app,
+        "api_url": format!("https://{}", p.domain()),
+        "setup_code": code,
+        "expires_at": expires,
+        "title": title,
+        "slug": slug,
+        "supported_engines": crate::publisher::supported_engines(),
+        "tag_catalog": crate::tags::catalog_in_group(catalog, false, catalog.groups.member(email)),
+    }))
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewGame {
@@ -2409,6 +2508,7 @@ async fn new_game(State(p): State<Platform>, h: HeaderMap, Json(body): Json<NewG
     };
     let expires = now() + SETUP_CODE_SECONDS;
     let token = secret();
+    p.db.prune_setup_tombstones(now())?;
     p.db.edit(|d| {
         ensure!(
             d.owners.values().filter(|owner| **owner == email).count() < 256
@@ -2435,16 +2535,14 @@ async fn new_game(State(p): State<Platform>, h: HeaderMap, Json(body): Json<NewG
         {
             visit.games.insert(app.clone());
         }
-        if let Some(title) = title {
-            crate::game_urls::assign(d, &app, title);
+        if let Some(name) = title {
+            crate::game_urls::assign(d, &app, name);
         }
         Ok(())
     })?;
     let code = format!("infuser_setup_{token}");
     let d = p.db.catalog()?;
-    Ok(reply(
-        json!({"app_id":app,"api_url":format!("https://{}",p.domain()),"setup_code":code,"expires_at":expires,"supported_engines":crate::publisher::supported_engines(),"tag_catalog":crate::tags::catalog_in_group(&d,false,d.groups.member(&email))}),
-    ))
+    Ok(setup_response(&p, &d, &email, &app, &code, expires))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2458,17 +2556,30 @@ async fn claim_setup(
     Json(body): Json<ClaimRequest>,
 ) -> Answer {
     p.main_host(&h)?;
-    ensure!(body.token.len() == 64, fault(401, "invalid setup code"));
-    let (id, token, app) = p.db.edit(|d| {
+    // Commit the prune even when the claim itself fails, matching the
+    // write-path cleanup already used for expired setup_claims.
+    p.db.prune_setup_tombstones(now())?;
+    ensure!(
+        body.token.len() == 64,
+        claim_fault(401, "invalid", "setup code is invalid")
+    );
+    let (id, token, app) = p.db.edit_transaction(|d, tx| {
         let key = hash(&body.token);
-        let claim = d
-            .setup_claims
-            .get(&key)
-            .ok_or_else(|| fault(401, "setup code is invalid or has already been used"))?
-            .clone();
+        let Some(claim) = d.setup_claims.get(&key).cloned() else {
+            // The caller presented the 256-bit token. Already-used versus unknown
+            // tells that holder nothing they could not learn by trying the code.
+            if let Some(app) = platform::consumed_setup_app(tx, &key, now())? {
+                return Err(claim_fault(401, "already_used", already_used_message(&app)));
+            }
+            return Err(claim_fault(401, "invalid", "setup code is invalid"));
+        };
         ensure!(
             claim.expires > now(),
-            fault(410, "setup code expired; copy a new publishing prompt")
+            claim_fault(
+                410,
+                "expired",
+                "setup code expired; copy a new publishing prompt"
+            )
         );
         ensure!(
             body.app_id.as_ref().is_none_or(|app| *app == claim.app),
@@ -2482,6 +2593,7 @@ async fn claim_setup(
         let (id, token) = platform::credential(d, &claim.app, "publish", &claim.label)?;
         d.credentials.get_mut(&id).unwrap().owner = Some(claim.owner);
         d.setup_claims.remove(&key);
+        platform::remember_consumed_setup(tx, &key, &claim.app, now())?;
         Ok((id, token, claim.app))
     })?;
     Ok(reply(
@@ -2494,6 +2606,7 @@ async fn renew_setup(State(p): State<Platform>, Path(app): Path<String>, h: Head
     let email = p.member(&h, true).await?;
     let token = secret();
     let expires = now() + SETUP_CODE_SECONDS;
+    p.db.prune_setup_tombstones(now())?;
     p.db.edit(|d| {
         d.require_app_group(&email, &app)?;
         let owner = d
@@ -2509,6 +2622,7 @@ async fn renew_setup(State(p): State<Platform>, Path(app): Path<String>, h: Head
             d.profile_enabled(&owner),
             fault(403, "publisher membership disabled")
         );
+        let label = remembered_title(d, &app).unwrap_or_else(|| app.clone());
         d.setup_claims
             .retain(|_, claim| claim.app != app && claim.expires > now());
         d.setup_claims.insert(
@@ -2516,7 +2630,7 @@ async fn renew_setup(State(p): State<Platform>, Path(app): Path<String>, h: Head
             platform::SetupClaim {
                 app: app.clone(),
                 owner,
-                label: app.clone(),
+                label,
                 expires,
             },
         );
@@ -2524,9 +2638,7 @@ async fn renew_setup(State(p): State<Platform>, Path(app): Path<String>, h: Head
     })?;
     let code = format!("infuser_setup_{token}");
     let d = p.db.catalog()?;
-    Ok(reply(
-        json!({"app_id":app,"api_url":format!("https://{}",p.domain()),"setup_code":code,"expires_at":expires,"supported_engines":crate::publisher::supported_engines(),"tag_catalog":crate::tags::catalog_in_group(&d,false,d.groups.member(&email))}),
-    ))
+    Ok(setup_response(&p, &d, &email, &app, &code, expires))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -710,13 +710,18 @@ try {
  await page.locator('#hidden-games').evaluate(e=>e.open=true);await page.locator('#hidden-game-list [data-app="firefly-drift"] .game-open').click();await dialog.getByLabel('Admin actions',{exact:true}).click();await dialog.getByRole('button',{name:'Unhide game',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('#visible-games .game').length===3);await close();
  // Presence portrait owns the profile menu, which opens User settings (theme/profile/install/notifications).
  await page.locator('#account-trigger').click();await page.locator('#open-settings').click();await page.locator('#open-profile').click();await page.locator('input[name="avatar"][value="byte-gecko"]').check();await page.locator('#save-profile').click();await page.waitForFunction(()=>!document.querySelector('#profile-dialog').open);assert.equal(me.avatar,'byte-gecko');
- await page.locator('#add-game').click();await page.waitForFunction(()=>document.querySelector('#agent-prompt').value.includes('TEST-ONLY'));await page.locator('#close-add-game').click();
+ await page.locator('#add-game').click();await page.waitForFunction(()=>{const prompt=document.querySelector('#agent-prompt').value;return prompt.includes('TEST-ONLY')&&prompt.includes('not named yet')&&prompt.includes('another project directory must not be reused');});await page.locator('#close-add-game').click();
  await page.emulateMedia({reducedMotion:'reduce'});assert.equal(await card().evaluate(e=>getComputedStyle(e).transitionDuration),'0s');
  await page.emulateMedia({forcedColors:'active'});await open();assert(await dialog.isVisible());await close();await page.emulateMedia({forcedColors:'none'});
  // The same detail UI works read-only in operator inspection.
  me.inspecting=true;me.admin=false;await page.reload();await page.locator('.game-open').first().waitFor();await open();assert(await dialog.locator('.actions > button').isDisabled());assert(await dialog.locator('.creator').isDisabled());assert.equal(await dialog.locator('.reaction-choice:disabled').count(),26);await close();
  await page.locator('#recent-toggle').click();assert.equal(await page.locator('#feed .feed-react-toggle').count(),0,'read-only inspection cannot react to updates');await page.locator('#close-recent').click();
  unauthorized=true;await page.reload();await page.locator('#welcome').waitFor();assert(await page.locator('.google img').isVisible());
+ await page.route('**/api/me',route=>route.fulfill({status:503,json:{error:'Temporarily unavailable'}}),{times:1});
+ await page.reload();
+ const retryStartup=page.locator('#library-startup').getByRole('button',{name:'Try again'});
+ await retryStartup.waitFor();assert(await page.locator('#welcome').isHidden());
+ await retryStartup.click();await page.locator('.google img').waitFor();
  assert.deepEqual(errors,[]);
  console.log('PASS: shared details/cards, both themes at desktop/tablet/320/390, launch/guest/join, pending-art transitions, author search, 28-day attenuated reaction stacks, positive reactions with optional notes and bursts, unread Recently, centered card scaling, tags, activity targets, profile, visibility, text safety, inspection, landing, reduced motion and forced colors.');
 } finally {await browser.close();}

@@ -23,6 +23,9 @@ godot --headless --path examples/godot-web --export-release Web export/index.htm
 infuser publish /private/lantern-lake.credentials.json examples/godot-web --web-dir export --preview
 ```
 
+`infuser.game.json` is CLI input. On the HTTP route, move `cross_origin_isolation`
+to the top level of the build request, beside `spa`; it is not a manifest field.
+
 The publisher also detects the project and runs the Web preset if you omit
 `--web-dir`; `--godot` selects a particular executable. Generated `export/` and
 `.godot/` contents are ignored. Keep credentials outside the project. Do not use

@@ -55,6 +55,7 @@ async fn response(r: reqwest::Response) -> Result<Value> {
         .context("Infuser returned a non-JSON response")?;
     let code = value["error"]["code"]
         .as_str()
+        .or_else(|| value["code"].as_str())
         .map(|c| format!(" ({c})"))
         .unwrap_or_default();
     ensure!(
@@ -595,21 +596,38 @@ pub async fn run(args: &[String]) -> Result<()> {
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     ensure!(files.len() <= limits::FILE_COUNT, "too many exported files");
-    let mut total = 0;
-    for (_, path) in &files {
+    // Use the limits this server already advertised. A higher operator limit
+    // must be accepted; a lower one fails here, naming the file, before upload.
+    let max_file = capabilities["max_file_bytes"]
+        .as_u64()
+        .unwrap_or(limits::FILE_BYTES);
+    let max_build = capabilities["max_build_bytes"]
+        .as_u64()
+        .unwrap_or(limits::BUILD_BYTES);
+    let mut total = 0u64;
+    let mut largest: Option<(String, u64)> = None;
+    for (name, path) in &files {
         let size = path.metadata()?.len();
         ensure!(
-            size <= limits::FILE_BYTES,
-            "{} exceeds the {} MiB per-file limit",
-            path.display(),
-            limits::FILE_BYTES / limits::MIB
+            size <= max_file,
+            "{name} is {size} bytes, over this server's per-file limit of {max_file} bytes (max_file_bytes). Nothing was uploaded."
         );
-        total += size;
+        let bigger = match &largest {
+            None => true,
+            Some((_, biggest)) => size > *biggest,
+        };
+        if bigger {
+            largest = Some((name.clone(), size));
+        }
+        total = total.saturating_add(size);
     }
     ensure!(
-        total <= limits::BUILD_BYTES,
-        "export exceeds {} MiB",
-        limits::BUILD_BYTES / limits::MIB
+        total <= max_build,
+        "this export is {total} bytes, over this server's build limit of {max_build} bytes (max_build_bytes). Largest file: {}. Nothing was uploaded.",
+        largest
+            .as_ref()
+            .map(|(name, _)| name.as_str())
+            .unwrap_or("none")
     );
     let build = format!("b-{}-{}", crate::controller::now(), &secret()[..8]);
     let build_url = format!(

@@ -502,11 +502,24 @@ mod tests {
             .unwrap();
         let (size, _) = conn.recv_from(&mut buf).await.unwrap();
         assert_eq!(&buf[..size], &binding(BINDING_SUCCESS, &transaction));
-        assert!(
-            metrics
-                .text()
-                .contains("infuser_turn_leg_rtt_ms_count{leg=\"peer\"} 1")
-        );
+        let after_peer = metrics.text();
+        assert!(after_peer.contains("infuser_turn_leg_rtt_ms_count{leg=\"peer\"} 1"));
+        assert!(after_peer.contains("infuser_turn_leg_rtt_ms_count{leg=\"client\"} 0"));
+        let client_tx = [9u8; 12];
+        peer.send_to(
+            &binding(BINDING_REQUEST, &client_tx),
+            conn.local_addr().unwrap(),
+        )
+        .await
+        .unwrap();
+        let (size, from) = conn.recv_from(&mut buf).await.unwrap();
+        assert_eq!(&buf[..size], &binding(BINDING_REQUEST, &client_tx));
+        conn.send_to(&binding(BINDING_SUCCESS, &client_tx), from)
+            .await
+            .unwrap();
+        let after_client = metrics.text();
+        assert!(after_client.contains("infuser_turn_leg_rtt_ms_count{leg=\"peer\"} 1"));
+        assert!(after_client.contains("infuser_turn_leg_rtt_ms_count{leg=\"client\"} 1"));
         assert!(
             conn.send_to(b"no", "10.1.2.3:9".parse().unwrap())
                 .await

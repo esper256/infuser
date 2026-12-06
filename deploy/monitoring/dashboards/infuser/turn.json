@@ -9,50 +9,80 @@
   "panels": [
     {
       "id": 1,
-      "title": "Browser round trip",
-      "description": "95th and 50th percentile round trip for the browser path in use: relay, stun, or lan.",
+      "title": "WebRTC path round trip",
+      "description": "95th and 50th percentile of the round trip the game page reported for its selected WebRTC pair, in milliseconds. Relay means at least one candidate was a relay. Stun means a server-reflexive or peer-reflexive candidate and no relay. Lan is everything else, including a direct pair and a report that left the candidate type out. A relay p95 of a few hundred milliseconds is ordinary; staying above about a second feels sluggish. No line means no fresh reports.",
       "type": "timeseries",
       "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, path) (rate(infuser_path_rtt_ms_bucket[5m])))",
-          "legendFormat": "p95 {{path}}"
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(infuser_path_rtt_ms_bucket{path=\"relay\"}[5m])))",
+          "legendFormat": "p95 relay"
         },
         {
           "refId": "B",
-          "expr": "histogram_quantile(0.50, sum by (le, path) (rate(infuser_path_rtt_ms_bucket[5m])))",
-          "legendFormat": "p50 {{path}}"
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(infuser_path_rtt_ms_bucket{path=\"relay\"}[5m])))",
+          "legendFormat": "p50 relay"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(infuser_path_rtt_ms_bucket{path=\"stun\"}[5m])))",
+          "legendFormat": "p95 reflexive"
+        },
+        {
+          "refId": "D",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(infuser_path_rtt_ms_bucket{path=\"stun\"}[5m])))",
+          "legendFormat": "p50 reflexive"
+        },
+        {
+          "refId": "E",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(infuser_path_rtt_ms_bucket{path=\"lan\"}[5m])))",
+          "legendFormat": "p95 other"
+        },
+        {
+          "refId": "F",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(infuser_path_rtt_ms_bucket{path=\"lan\"}[5m])))",
+          "legendFormat": "p50 other"
         }
       ],
       "fieldConfig": {"defaults": {"unit": "ms"}, "overrides": []}
     },
     {
       "id": 2,
-      "title": "Relay leg round trip",
-      "description": "95th and 50th percentile round trip on each relay leg, from consent checks.",
+      "title": "Relay–player round trips (consent checks)",
+      "description": "Client lines are the time, in milliseconds, from the relay forwarding a peer's consent check to the player until that player's reply is sent back. That is the relay-to-player network round trip plus the browser's processing. The relay does not answer these checks. Peer lines are the same kind of measurement for a check the relay forwards out until the reply arrives. When both players use the relay, the peer line mostly reflects the other player's path. Tens of milliseconds are normal on a relay path. A sustained high value or a spike points at that player's network or browser, not the relay.",
       "type": "timeseries",
       "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, leg) (rate(infuser_turn_leg_rtt_ms_bucket[5m])))",
-          "legendFormat": "p95 {{leg}}"
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(infuser_turn_leg_rtt_ms_bucket{leg=\"peer\"}[5m])))",
+          "legendFormat": "p95 peer round trip"
         },
         {
           "refId": "B",
-          "expr": "histogram_quantile(0.50, sum by (le, leg) (rate(infuser_turn_leg_rtt_ms_bucket[5m])))",
-          "legendFormat": "p50 {{leg}}"
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(infuser_turn_leg_rtt_ms_bucket{leg=\"peer\"}[5m])))",
+          "legendFormat": "p50 peer round trip"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(infuser_turn_leg_rtt_ms_bucket{leg=\"client\"}[5m])))",
+          "legendFormat": "p95 client round trip"
+        },
+        {
+          "refId": "D",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(infuser_turn_leg_rtt_ms_bucket{leg=\"client\"}[5m])))",
+          "legendFormat": "p50 client round trip"
         }
       ],
       "fieldConfig": {"defaults": {"unit": "ms"}, "overrides": []}
     },
     {
       "id": 3,
-      "title": "Jitter and gaps",
-      "description": "Jitter percentiles, plus gaps longer than 200 ms between application packets. Turn-based games produce gaps while players think.",
+      "title": "Packet-gap jitter and long gaps",
+      "description": "Jitter is the smoothed change in the time between application packets, in milliseconds, sampled about every 16 packets and mixing both directions. It is not a clock round trip. The gaps line is how often that gap exceeded 200 ms, as a count per second over five minutes, on the right axis. A few milliseconds of jitter is normal. Turn-based games produce gaps while players think; a high gap rate during a realtime game means packets stopped arriving.",
       "type": "timeseries",
       "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
@@ -73,12 +103,23 @@
           "legendFormat": "p50 jitter"
         }
       ],
-      "fieldConfig": {"defaults": {}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {"unit": "ms"},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "gaps/s"},
+            "properties": [
+              {"id": "unit", "value": "ops"},
+              {"id": "custom.axisPlacement", "value": "right"}
+            ]
+          }
+        ]
+      }
     },
     {
       "id": 4,
-      "title": "Allocations and bytes",
-      "description": "Active and idle relay allocations, and bytes per second in each direction.",
+      "title": "Allocations and traffic",
+      "description": "Active is an open relay allocation that moved at least one application packet since the relay last published this sample. It publishes about every five seconds, and a quiet interval counts as idle, which is normal. The byte lines are application payload per second over five minutes, on the right axis: in is received by the relay, out is sent. Consent checks are not included.",
       "type": "timeseries",
       "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
@@ -94,12 +135,23 @@
           "legendFormat": "{{direction}} B/s"
         }
       ],
-      "fieldConfig": {"defaults": {}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {"unit": "short"},
+        "overrides": [
+          {
+            "matcher": {"id": "byRegexp", "options": "B/s"},
+            "properties": [
+              {"id": "unit", "value": "Bps"},
+              {"id": "custom.axisPlacement", "value": "right"}
+            ]
+          }
+        ]
+      }
     },
     {
       "id": 5,
-      "title": "Browser round trip, relay",
-      "description": "How many relay-path round-trip samples fell in each millisecond bucket. Zero cells are hidden.",
+      "title": "WebRTC round trip, relay path",
+      "description": "How many browser-reported relay-path round trips fell in each millisecond bucket during the time column. A relay path means at least one candidate was a relay. This is a count for that column, not a per-second rate. Play usually sits in the lower buckets; a band near 800 ms or above is a slow path. Zero cells are hidden.",
       "type": "heatmap",
       "gridPos": {"x": 0, "y": 16, "w": 8, "h": 8},
       "interval": "1m",
@@ -134,8 +186,8 @@
     },
     {
       "id": 6,
-      "title": "Browser round trip, stun",
-      "description": "How many stun-path round-trip samples fell in each millisecond bucket. Zero cells are hidden.",
+      "title": "WebRTC round trip, reflexive path",
+      "description": "How many browser-reported round trips fell in each millisecond bucket when a candidate was server-reflexive or peer-reflexive and neither side was a relay. This is a count for the time column, not a per-second rate, and it is not the relay's own STUN timer. Zero cells are hidden.",
       "type": "heatmap",
       "gridPos": {"x": 8, "y": 16, "w": 8, "h": 8},
       "interval": "1m",
@@ -170,8 +222,8 @@
     },
     {
       "id": 7,
-      "title": "Browser round trip, lan",
-      "description": "How many lan-path round-trip samples fell in each millisecond bucket. Zero cells are hidden.",
+      "title": "WebRTC round trip, other paths",
+      "description": "How many browser-reported round trips fell in each millisecond bucket when the pair was not a relay and not reflexive. That includes a direct host-to-host pair and a report that left the candidate type out, so a full chart does not by itself prove the players are on one network. This is a count for the time column, not a per-second rate. Zero cells are hidden.",
       "type": "heatmap",
       "gridPos": {"x": 16, "y": 16, "w": 8, "h": 8},
       "interval": "1m",
@@ -206,16 +258,52 @@
     },
     {
       "id": 8,
-      "title": "Relay leg round trip distribution",
-      "description": "How many relay-leg round-trip samples fell in each millisecond bucket, peer and client combined. Zero cells are hidden.",
+      "title": "Peer consent round trip",
+      "description": "How many consent checks the relay forwarded out fell in each millisecond bucket of round-trip time during the time column, measured until the reply arrived. When both players use the relay, this mostly reflects the other player's path. A count, not a per-second rate. Tens of milliseconds are normal. Zero cells are hidden.",
       "type": "heatmap",
-      "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+      "gridPos": {"x": 0, "y": 24, "w": 8, "h": 8},
       "interval": "1m",
       "maxDataPoints": 100,
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
       "targets": [{
         "refId": "A",
-        "expr": "sum by (le) (increase(infuser_turn_leg_rtt_ms_bucket[$__rate_interval]))",
+        "expr": "sum by (le) (increase(infuser_turn_leg_rtt_ms_bucket{leg=\"peer\"}[$__rate_interval]))",
+        "format": "heatmap",
+        "legendFormat": "{{le}}",
+        "interval": "1m"
+      }],
+      "options": {
+        "calculate": false,
+        "cellGap": 1,
+        "color": {
+          "mode": "scheme",
+          "scheme": "Oranges",
+          "fill": "dark-orange",
+          "scale": "exponential",
+          "exponent": 0.5,
+          "steps": 64,
+          "reverse": false
+        },
+        "filterValues": {"le": 1e-9},
+        "legend": {"show": false},
+        "rowsFrame": {"layout": "le"},
+        "tooltip": {"mode": "single", "showColorScale": false, "yHistogram": false},
+        "yAxis": {"axisPlacement": "left", "reverse": false, "unit": "ms"}
+      },
+      "fieldConfig": {"defaults": {}, "overrides": []}
+    },
+    {
+      "id": 14,
+      "title": "Relay–player round trip (replies to peer checks)",
+      "description": "How many replies to a peer's consent check fell in each millisecond bucket during the time column. The bucket is the time from the relay forwarding that check to the player until the player's reply is sent back: the network round trip to the player plus browser processing. A count, not a per-second rate. Tens of milliseconds are normal. A band much higher points at that player's network or browser, not the relay. Zero cells are hidden.",
+      "type": "heatmap",
+      "gridPos": {"x": 8, "y": 24, "w": 8, "h": 8},
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum by (le) (increase(infuser_turn_leg_rtt_ms_bucket{leg=\"client\"}[$__rate_interval]))",
         "format": "heatmap",
         "legendFormat": "{{le}}",
         "interval": "1m"
@@ -242,10 +330,10 @@
     },
     {
       "id": 9,
-      "title": "Jitter distribution",
-      "description": "How many jitter samples fell in each millisecond bucket. Zero cells are hidden.",
+      "title": "Packet-gap jitter distribution",
+      "description": "How many smoothed packet-gap jitter samples fell in each millisecond bucket during the time column. Both directions are mixed. This is the change in spacing between application packets, not a clock round trip, and it is a count rather than a per-second rate. A few milliseconds is normal. Zero cells are hidden.",
       "type": "heatmap",
-      "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+      "gridPos": {"x": 16, "y": 24, "w": 8, "h": 8},
       "interval": "1m",
       "maxDataPoints": 100,
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
@@ -278,8 +366,8 @@
     },
     {
       "id": 10,
-      "title": "TCP round trip",
-      "description": "50th and 95th percentile TCP round trip measured on the relay.",
+      "title": "TURN TCP connection round trip",
+      "description": "50th and 95th percentile of the kernel's smoothed round trip on a TURN-over-TCP connection, in whole milliseconds, sampled when a frame arrives. This is not the browser's WebRTC time and not the UDP relay path. A missing chart is normal when players use UDP. Sub-millisecond times are recorded as 0 and show up in the 5 ms bucket.",
       "type": "timeseries",
       "gridPos": {"x": 0, "y": 32, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
@@ -299,8 +387,8 @@
     },
     {
       "id": 11,
-      "title": "TCP round trip distribution",
-      "description": "How many TCP round-trip samples fell in each millisecond bucket. Zero cells are hidden.",
+      "title": "TURN TCP round trip distribution",
+      "description": "How many TURN-over-TCP kernel round-trip samples fell in each millisecond bucket during the time column. A count, not a per-second rate. UDP play does not appear here. Zero cells are hidden.",
       "type": "heatmap",
       "gridPos": {"x": 12, "y": 32, "w": 12, "h": 8},
       "interval": "1m",
@@ -335,8 +423,8 @@
     },
     {
       "id": 12,
-      "title": "Packets",
-      "description": "Relay packets per second in each direction.",
+      "title": "Application packets per second",
+      "description": "Application packets per second over five minutes. In means the relay received the packet; out means the relay sent it. Consent checks are not counted. A flat zero while people are playing means game traffic is not crossing the relay.",
       "type": "timeseries",
       "gridPos": {"x": 0, "y": 40, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
@@ -351,8 +439,8 @@
     },
     {
       "id": 13,
-      "title": "Refused relays and fingerprint errors",
-      "description": "Allocations the relay refused, and fingerprint file write errors, per second.",
+      "title": "Blocked relay packets and fingerprint file",
+      "description": "Blocked packets are individual packets the relay dropped, per second over five minutes. The address was in a blocked private or special range, it was this host's public address on a port outside the relay range, or the peer was not permitted. This is not a refused allocation, a bad login, or a STUN fingerprint failure. Fingerprint file errors, on the right axis, are failures per second to save the relay's own turn.fingerprint file at startup. Zero is normal. Any fingerprint blip means that file was not saved.",
       "type": "timeseries",
       "gridPos": {"x": 12, "y": 40, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "infuser-prometheus"},
@@ -360,15 +448,26 @@
         {
           "refId": "A",
           "expr": "sum(rate(infuser_turn_denied_total[5m]))",
-          "legendFormat": "refused"
+          "legendFormat": "blocked packets/s"
         },
         {
           "refId": "B",
           "expr": "sum(rate(infuser_turn_fingerprint_write_errors_total[5m]))",
-          "legendFormat": "fingerprint errors"
+          "legendFormat": "fingerprint file errors/s"
         }
       ],
-      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {"unit": "pps"},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "fingerprint file errors/s"},
+            "properties": [
+              {"id": "unit", "value": "ops"},
+              {"id": "custom.axisPlacement", "value": "right"}
+            ]
+          }
+        ]
+      }
     }
   ]
 }

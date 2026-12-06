@@ -15,6 +15,8 @@ Apply the [Godot web agent recipe](../../docs/engines/godot-web.md):
 2. Add autoloads `Infuser="*res://addons/infuser/infuser.gd"` then
    `InfuserProgress="*res://infuser_record.gd"`. Copy `record.gd` from this
    directory to `infuser_record.gd` and copy `infuser.game.json` beside the project.
+   That file is CLI input: an HTTP build request moves `cross_origin_isolation`
+   to the top level, beside `spa`.
 3. At the end of its existing `game_over()` function, add
    `InfuserProgress.save_score(score)`. Preserve the original gameplay code.
 4. Add a Compatibility Web export preset with

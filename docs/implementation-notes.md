@@ -141,6 +141,16 @@ a supported daemon restores the same assignments without reallocating them.
 Deleting a hidden game removes that game's `game_urls` row. A pre-update rollback
 snapshot can still contain it; see [roll back a bad update](update-rollback.md).
 
+## Setup-code tombstones
+
+A consumed setup code is removed from `setup_claims` and recorded in
+`setup_claim_tombstones` as the SHA-256 of the token, the app id, and the time.
+The token is not stored. The row lets a later claim say the code was already
+used instead of unknown. Rows older than 30 days are deleted on the same claim
+and refresh paths that already drop expired setup codes, and deleting a game
+removes that game's rows. An older catalog writer does not see this table, so
+it cannot turn a used code back into a live claim.
+
 ## Admin removal and locked titles
 
 `title_locked` is a column on `game_metadata`. Publisher title writes refuse to

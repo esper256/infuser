@@ -15,6 +15,7 @@ use std::{
     sync::Mutex,
 };
 mod activity;
+pub(crate) mod storage_lifecycle;
 pub(crate) use activity::{SessionEnded, denied};
 pub(crate) mod channels;
 mod chat;
@@ -63,6 +64,38 @@ pub struct SetupClaim {
     pub owner: String,
     pub label: String,
     pub expires: u64,
+}
+/// How long a consumed setup code stays distinguishable from one that never existed.
+pub const SETUP_TOMBSTONE_SECONDS: u64 = 30 * 24 * 60 * 60;
+
+/// App id for a consumed code, when the caller presented that code's hash and the
+/// tombstone is still inside the retention window. The token itself is not stored.
+pub(crate) fn consumed_setup_app(
+    tx: &Transaction<'_>,
+    token_hash: &str,
+    time: u64,
+) -> Result<Option<String>> {
+    let cutoff = time.saturating_sub(SETUP_TOMBSTONE_SECONDS);
+    tx.query_row(
+        "SELECT app FROM setup_claim_tombstones WHERE token_hash=?1 AND consumed>?2",
+        params![token_hash, cutoff],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+pub(crate) fn remember_consumed_setup(
+    tx: &Transaction<'_>,
+    token_hash: &str,
+    app: &str,
+    time: u64,
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO setup_claim_tombstones(token_hash, app, consumed) VALUES(?1, ?2, ?3)",
+        params![token_hash, app, time],
+    )?;
+    Ok(())
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Build {
@@ -573,11 +606,21 @@ impl Database {
         c.execute_batch("CREATE TABLE IF NOT EXISTS voice_settings(profile TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 1, data TEXT NOT NULL);")?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS appearance_settings(profile TEXT PRIMARY KEY, data TEXT NOT NULL);")?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS starred_games(profile TEXT NOT NULL, app TEXT NOT NULL, starred_at INTEGER NOT NULL, PRIMARY KEY(profile, app)) WITHOUT ROWID;")?;
+        // Hash, app id, and consumed time only. A later catalog rewrite cannot
+        // turn a used code back into a live claim, and the token is never stored.
+        c.execute_batch(
+            "CREATE TABLE IF NOT EXISTS setup_claim_tombstones(
+                token_hash TEXT PRIMARY KEY,
+                app TEXT NOT NULL,
+                consumed INTEGER NOT NULL
+            );",
+        )?;
         c.execute(
             "INSERT OR IGNORE INTO platform(id,data) VALUES(1,?1)",
             [serde_json::to_string(&Data::default())?],
         )?;
         activity::initialize(&mut c)?;
+        storage_lifecycle::initialize(&mut c)?;
         member_link::initialize(&c)?;
         let db = Self {
             catalog: Mutex::new(None),
@@ -639,6 +682,15 @@ impl Database {
     }
     pub fn edit<T>(&self, f: impl FnOnce(&mut Data) -> Result<T>) -> Result<T> {
         self.edit_transaction(|data, _| f(data))
+    }
+    /// Same write-path pruning as expired `setup_claims`: drop aged rows without
+    /// rewriting the catalog. Lookup also ignores anything past the window.
+    pub(crate) fn prune_setup_tombstones(&self, time: u64) -> Result<()> {
+        self.connection.lock().unwrap().execute(
+            "DELETE FROM setup_claim_tombstones WHERE consumed<=?1",
+            params![time.saturating_sub(SETUP_TOMBSTONE_SECONDS)],
+        )?;
+        Ok(())
     }
     pub(crate) fn edit_transaction<T>(
         &self,
@@ -775,6 +827,7 @@ impl Database {
             "UPDATE platform_catalog SET data=json_set(data,?1,json(?2)) WHERE id=1",
             params![format!("$.builds.\"{key}\".files"), files],
         )?;
+        storage_lifecycle::touch(&tx, key, now())?;
         let revision: u64 = tx.query_row(
             "SELECT revision FROM catalog_revision WHERE id=1",
             [],
@@ -799,6 +852,7 @@ impl Database {
             "UPDATE server_builds SET declaration=?2 WHERE build_key=?1",
             params![key, declaration],
         )?;
+        storage_lifecycle::touch(&tx, key, now())?;
         let revision: u64 = tx.query_row(
             "SELECT revision FROM catalog_revision WHERE id=1",
             [],

@@ -49,6 +49,43 @@ async fn bounded(mut reader: impl AsyncRead + Unpin, limit: usize) -> Result<Vec
     }
     Ok(result)
 }
+fn check_packaging_space(
+    reserve_mb: u64,
+    state_free: u64,
+    docker_free: u64,
+    same_disk: bool,
+    enabled: bool,
+) -> Result<()> {
+    let mib = crate::publish_limits::MIB;
+    let reserve = reserve_mb.saturating_mul(mib);
+    let docker_work = 2048 * mib;
+    if !enabled {
+        ensure!(
+            docker_free >= reserve.saturating_add(docker_work),
+            "packaging needs 2 GiB of working space above the host disk reserve"
+        );
+        return Ok(());
+    }
+    // Bounded source (128 MiB), dependency tarballs (128 MiB) and export
+    // (640 MiB) can coexist: round to a GiB for metadata and fixed overhead.
+    let state_work = 1024 * mib;
+    let publisher_room =
+        (crate::publish_limits::ADMISSION_SLOTS as u64 + 1) * crate::publish_limits::FILE_BYTES;
+    let state_room = state_work.saturating_add(publisher_room);
+    ensure!(
+        state_free >= reserve.saturating_add(state_room),
+        "packaging needs 1 GiB of state workspace and publisher headroom above the host disk reserve"
+    );
+    ensure!(
+        docker_free
+            >= reserve
+                .saturating_add(docker_work)
+                .saturating_add(if same_disk { state_room } else { 0 }),
+        "packaging needs 2 GiB of Docker working space plus shared-filesystem staging above the host disk reserve"
+    );
+    Ok(())
+}
+
 impl DockerWorker {
     fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new("docker");
@@ -177,16 +214,30 @@ impl DockerWorker {
         );
         let info: Value =
             serde_json::from_str(&self.run(&["info", "--format", "{{json .}}"], 15).await?)?;
-        let disk = rustix::fs::statvfs(
+        let docker_root = Path::new(
             info["DockerRootDir"]
                 .as_str()
                 .context("Docker filesystem missing")?,
-        )?;
-        ensure!(
-            disk.f_bavail.saturating_mul(disk.f_frsize)
-                >= (self.settings.disk_reserve_mb + 2048) * 1024 * 1024,
-            "packaging needs 2 GiB of working space above the host disk reserve"
         );
+        let docker_disk = rustix::fs::statvfs(docker_root)?;
+        let docker_free = docker_disk.f_bavail.saturating_mul(docker_disk.f_frsize);
+        let enabled = crate::platform::storage_lifecycle::enabled(&self.settings.state_dir);
+        let (state_free, same_disk) = if enabled {
+            let state_disk = rustix::fs::statvfs(&self.settings.state_dir)?;
+            (
+                state_disk.f_bavail.saturating_mul(state_disk.f_frsize),
+                fs::metadata(docker_root)?.dev() == fs::metadata(&self.settings.state_dir)?.dev(),
+            )
+        } else {
+            (0, false)
+        };
+        check_packaging_space(
+            self.settings.disk_reserve_mb,
+            state_free,
+            docker_free,
+            same_disk,
+            enabled,
+        )?;
         let lock = fs::read(source.join("package-lock.json"))
             .context("server source needs package-lock.json")?;
         let packages = dependencies(&fs::read(source.join("package.json"))?, &lock)?;
@@ -537,6 +588,31 @@ impl Engine for DockerWorker {
                 self.run(&[object_kind, "rm", "--force", id], 30).await?;
             }
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod storage_preflight_tests {
+    use super::*;
+    #[test]
+    fn same_device_requires_combined_working_space() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let state = root.path().join("state");
+        let docker = root.path().join("docker");
+        fs::create_dir(&state)?;
+        fs::create_dir(&docker)?;
+        let same = fs::metadata(&state)?.dev() == fs::metadata(&docker)?.dev();
+        assert!(same);
+        let mib = crate::publish_limits::MIB;
+        let reserve = 64;
+        let state_floor = (reserve + 1024 + 3 * 128) * mib;
+        let docker_floor = (reserve + 2048) * mib;
+        let combined = state_floor + 2048 * mib;
+        assert!(check_packaging_space(reserve, combined - 1, combined - 1, same, true).is_err());
+        check_packaging_space(reserve, combined, combined, same, true)?;
+        check_packaging_space(reserve, state_floor, docker_floor, false, true)?;
+        check_packaging_space(reserve, 0, docker_floor, same, false)?;
         Ok(())
     }
 }

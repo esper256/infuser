@@ -237,12 +237,20 @@ sum by (direction) (rate(infuser_turn_bytes_total[5m]))
 ```
 
 `path` is `relay`, `stun`, or `lan` from the browser's selected pair.
-`leg` is `peer` or `client` from consent checks on the relay. The Infuser
+`leg="client"` is the time from the relay forwarding a peer's consent check to
+the player until that player's reply is sent back: the relay-to-player network
+round trip plus browser processing. The relay does not answer the check.
+`leg="peer"` is the same measurement for a check the relay forwards out until
+the reply arrives. When both players use the relay, that mostly reflects the
+other player's path. Neither line is time spent inside the relay. The Infuser
 dashboard folder includes a Relay page with the same series. Heatmaps under
-those charts show the full relay, stun, and lan player-path distributions, plus
-the relay-leg and jitter distributions. That page also charts TCP round trip,
-packet rates, refused allocations, and fingerprint write errors. No query should
-group by a username, peer id, or address.
+those charts show the relay, stun, and lan player-path distributions, plus each
+consent-check leg and the jitter distribution. That page also charts TCP round
+trip, application packet rates, packets dropped on the relay ports because the
+peer was not permitted or the address is blocked, and failures to save the
+relay's own `turn.fingerprint` file at startup. Dropped packets are not refused
+allocations, and the fingerprint count is not a STUN fingerprint failure. No
+query should group by a username, peer id, or address.
 
 The collector keeps a current report, not an incident database. The separate
 stable binary used for backup recovery is described in the backup guide; the

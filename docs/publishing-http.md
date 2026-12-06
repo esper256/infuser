@@ -54,9 +54,7 @@ string. Save the whole successful response in the reserved credentials file
 (mode 600), then remove the temporary claim and response files. The resulting
 connection also works with `infuser publish` if the CLI is installed later.
 
-A code is single-use and lasts three hours. A 401 means invalid/already used; 410
-means expired. Check the current project's existing credentials before requesting **Refresh
-code** for the same app. Never reuse credentials found in another project unless the user confirms it is the same game. Do not create a duplicate game. If the request times out
+A code is single-use and lasts three hours. Failures keep `error` as text and add `code`: `invalid` (401, not a current code), `already_used` (401, this code was consumed), or `expired` (410). For `already_used`, look for existing credentials for that app, including other project directories on the machine. Do not reuse them unless the user confirms it is the same game; otherwise ask the user to use **Refresh code** for that app. Each Add-a-game prompt reserves a new app ID, so pasting several prompts for the same project leaves unused reservations. Reuse the existing connection and ignore the new code. If the request times out
 after the server consumed it and no complete response was saved, a fresh setup
 code is needed. Do not blindly retry a claim or discard a successful response.
 
@@ -87,8 +85,11 @@ only runtime files in a separate export directory. Preserve the game's name.
 When capabilities list `game_metadata.orientations`, include the game’s intended
 `portrait` or `landscape` layout in the build manifest. Omission defaults to landscape.
 
-Prepare `.local/build.json` with the actual game's manifest. The project's `infuser.game.json` is a CLI input, not a ready-made HTTP `manifest`. In particular, put `cross_origin_isolation` and `spa` at the request's top level, not inside `manifest`; add `schema_version` and the connected `app_id` to the manifest. Likewise, `server` or `server_recipe` belongs at the request level. Keep orientation, resolution, tags, SDK, play modes and declared save features inside `manifest`. Minimal single-player
-web example (replace APP and title, add real tags and feature declarations):
+Prepare `.local/build.json` with the actual game's manifest. The project's `infuser.game.json` is a CLI input, not a ready-made HTTP `manifest`. In particular, put `cross_origin_isolation` and `spa` at the request's top level, not inside `manifest`; add `schema_version` and the connected `app_id` to the manifest. Likewise, `server` or `server_recipe` belongs at the request level. Keep orientation, resolution, tags, SDK, play modes and declared save features inside `manifest`.
+
+A manifest accepts only these fields: `schema_version`, `app_id`, `title`, `orientation`, `resolution`, `sdk`, `tags`, `play_modes`, `solo_runtime`, `multiplayer`, `launch_intents`, `server_start`, `cloud_saves`, `sessions`, and `server_connection`.
+
+Minimal single-player web example (replace APP and title, add real tags and feature declarations):
 
 ```json
 {
@@ -112,6 +113,45 @@ the Godot recipe for cross-origin isolation. Do not declare a multiplayer game
 as single-player to get it uploaded. Follow [cloud saves](cloud-save-design.md)
 and [multiplayer](agents.md#explicit-play-modes) for the actual features.
 
+Single-player Godot web game with two JSON checkpoints:
+
+```json
+{
+  "manifest": {
+    "schema_version": 1,
+    "app_id": "APP",
+    "title": "The Game's Existing Name",
+    "orientation": "landscape",
+    "resolution": "hd",
+    "tags": ["adventure", "3d"],
+    "play_modes": ["solo"],
+    "solo_runtime": "client_only",
+    "sdk": {
+      "major": 1,
+      "api_major": 1,
+      "required_capabilities": ["identity.v1", "cloud_checkpoints.v1"]
+    },
+    "cloud_saves": {
+      "groups": [{
+        "id": "progress",
+        "label": "Progress",
+        "files": [
+          {"path": "progress.json", "format": "json"},
+          {"path": "settings.json", "format": "json"}
+        ]
+      }]
+    }
+  },
+  "server": null,
+  "spa": false,
+  "cross_origin_isolation": false
+}
+```
+
+Replace APP, the title, tags, and save paths. A threaded Godot export sets
+`cross_origin_isolation` to true. `resolution` is `hd` or `native`; see the
+[Godot recipe](engines/godot-web.md).
+
 Ensure the staged UTF-8 `index.html` contains this module script for SDK major 1:
 
 ```html
@@ -121,6 +161,11 @@ Ensure the staged UTF-8 `index.html` contains this module script for SDK major 1
 The CLI normally injects it; this route must include it explicitly. Do not include
 the legacy SDK script as well. Integrate the relevant runtime APIs—the script
 alone does not implement saves or multiplayer for the game.
+
+Uploading `index.html` still succeeds when that script is missing. The response
+then includes `warnings` with code `missing_sdk_script` and the `script` path this
+manifest requires (`/_infuser/sdk/v1.js` when `sdk` is set, otherwise
+`/_infuser/sdk.js`). Publish still returns 422 until `index.html` contains that path.
 
 For a managed Node server, follow the [Node recipe](engines/node-server.md) and
 require `server_packaging.enabled`. In the build request, replace `server:null`
