@@ -65,9 +65,10 @@ admin screen with its email and display name. That creates a normal pending
 invitation in that group. Do not use `infuser member` for this: that command
 adds accounts to Home and is the bootstrap path, not a group invitation.
 
-The operator mints the sign-in link from **Admin tools**, next to that pending
-invitation (or next to an assistant that already signs in by member link).
-Group admins can open Admin tools, but only an operator sees **Sign-in link**.
+The operator mints the sign-in link from **Operator tools → Sign-in and pictures**,
+next to that pending invitation (or next to an assistant that already signs in
+by member link). Group admins open **Admin tools** for invitations and handles.
+Only an operator sees **Sign-in link**, and only in Operator tools.
 A member link permanently claims the invitation, so Google can never claim it
 afterwards. That is a stronger grant than inviting someone, and it stays with
 the operator.
@@ -75,7 +76,7 @@ the operator.
 The button shows the URL once, with **Copy link** and the expiry time. It is
 single-use and lasts 30 minutes. Minting another link deletes unused ones.
 Infuser does not log the URL and does not store the raw token, only a SHA-256
-hash. The same row records who created it and when it was redeemed. Admin
+hash. The same row records who created it and when it was redeemed. Operator
 tools shows that in one short line, plus any active sessions (when they
 started and when they expire) and **Revoke**. Revoke ends those sessions and
 deletes unused links.
@@ -105,7 +106,7 @@ session end.
 Accounts that already sign in with Google never get the button, and the API
 refuses a link for them.
 
-If Admin tools is unavailable, the same operator commands remain as a
+If Operator tools is unavailable, the same operator commands remain as a
 break-glass path. Run them as the `infuser` user. After an update,
 `/usr/local/bin/infuser` follows `/opt/infuser/current` when bootstrap
 installed that symlink. Confirm `infuser version` matches `/healthz`. Identify
@@ -176,7 +177,7 @@ identity fields to make an old binary start. Restore the snapshot instead.
 ## Hidden profile pictures
 
 Origami Unicorn does not appear in the profile picture picker, and a member
-cannot choose it. An operator assigns it from **Admin tools**: open **Members**,
+cannot choose it. An operator assigns it from **Operator tools → Sign-in and pictures**:
 choose **Picture** on that person's row, and save **Origami Unicorn**. The
 picture still shows on their profile, in presence, and anywhere else that member
 appears. The control is on the row labeled with their name, including a member

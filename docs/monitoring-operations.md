@@ -3,7 +3,7 @@
 Audience: server operators.
 
 Infuser exports current health to Prometheus. Grafana OSS supplies charts, alert
-rules, notification policies and silences. The website's **Groups → Host health**
+rules, notification policies and silences. The website's **Operator tools → Host health**
 view is available only to installation operators, not group admins or players.
 
 ## Install
@@ -259,7 +259,7 @@ the health unit when upgrading from an older unit that used the stable binary.
 
 ## Responding to an alert
 
-- **Dependency or website:** open **Groups → Host health** for the failing check
+- **Dependency or website:** open **Operator tools → Host health** for the failing check
   and suggested action. If the website is unavailable, inspect
   `journalctl -u infuser-health -u infuser --since '15 minutes ago'` over SSH,
   then the affected container's logs. Check Caddy and DNS for HTTPS failures.

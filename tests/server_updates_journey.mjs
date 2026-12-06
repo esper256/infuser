@@ -6,9 +6,11 @@ try {
  const page=await browser.newPage({viewport:{width:390,height:844}});
  await page.route('https://updates.test/**',async route=>{
   const path=new URL(route.request().url()).pathname;
-  if(path==='/')return route.fulfill({contentType:'text/html',body:'<link rel="stylesheet" href="/themes/nightglass.css"><link rel="stylesheet" href="/clubhouse.css"><div class="account-menu" id="profile"></div><dialog id="admin" class="admin"><div class="panel-heading"><h2>Admin tools</h2></div><div class="admin-panel"></div></dialog>'});
-  const body=await readFile(new URL('../web'+path,import.meta.url),'utf8');
-  await route.fulfill({contentType:path.endsWith('.js')?'text/javascript':'text/css',body});
+  if(path==='/')return route.fulfill({contentType:'text/html',body:'<link rel="stylesheet" href="/themes/nightglass.css"><link rel="stylesheet" href="/clubhouse.css"><div class="account-menu" id="profile"></div><dialog id="admin" class="admin"><div class="panel-heading"><h2>Admin tools</h2></div><div class="admin-panel"></div></dialog><dialog id="operator" class="admin"><div class="panel-heading"><h2>Operator tools</h2><p class="tool-scope">Operator tools: affect the whole server and every group.</p></div><div class="admin-panel" id="operator-panel"><p id="operator-gifts-status"></p></div></dialog>'});
+  const file=path.startsWith('/assets/themes/')?path.slice('/assets'.length):path;
+  const body=await readFile(new URL('../web'+file,import.meta.url));
+  const type=path.endsWith('.js')?'text/javascript':path.endsWith('.svg')?'image/svg+xml':path.endsWith('.woff2')?'font/woff2':'text/css';
+  await route.fulfill({contentType:type,body});
  });
  await page.goto('https://updates.test/');
  await page.evaluate(async()=>{
@@ -33,20 +35,22 @@ try {
    }
    return structuredClone(window.state);
   };
-  const panel=document.querySelector('.admin-panel');
+  const panel=document.querySelector('#operator-panel');
   initServerUpdates({panel,api,me:{operator:false,admin:true}});
   if(document.querySelector('#server-update'))throw Error('Group admin got server controls');
   if(document.querySelector('#rollback-notice'))throw Error('Group admin got the rollback notice');
   window.refresh=initServerUpdates({panel,api,me:{operator:true}});
-  document.querySelector('#admin').showModal();
+  document.querySelector('#operator').showModal();
  });
  await page.getByRole('heading',{name:'Server updates'}).waitFor();
  await page.getByText('Rolled back dddddddddddd. candidate failed its version-aware health check',{exact:true}).waitFor();
  await page.getByRole('heading',{name:'Recent updates'}).waitFor();
  assert.equal(await page.locator('#rollback-notice').count(),1);
- assert.equal(await page.locator('#admin #rollback-notice').count(),1);
+ assert.equal(await page.locator('#operator #rollback-notice').count(),1);
+ assert.equal(await page.locator('#admin #server-update').count(),0);
  assert.equal(await page.locator('#profile #server-update').count(),0);
- assert.equal(await page.locator('#admin #server-update').count(),1);
+ assert.equal(await page.locator('#operator #server-update').count(),1);
+ assert(await page.evaluate(()=>{const status=document.querySelector('#operator-gifts-status'),update=document.querySelector('#server-update');return Boolean(status.compareDocumentPosition(update)&Node.DOCUMENT_POSITION_FOLLOWING);}));
  await page.getByText('Update waiting 1 h 2 min',{exact:true}).waitFor();
  await page.getByText('Receiving “Rocket Game” from an agent, started 3 min ago.',{exact:true}).waitFor();
  await page.getByText('Alex has “Pond” open in the browser.',{exact:true}).waitFor();
@@ -83,7 +87,7 @@ try {
  assert.equal(await page.evaluate(()=>posts.length),0);
  await page.getByRole('button',{name:'Update anyway',exact:true}).click();
  await mkdir('.local/operator-update',{recursive:true});
- await page.screenshot({path:'.local/operator-update/admin-mobile.png'});
+ await page.screenshot({path:'.local/operator-update/operator-mobile.png'});
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  // New releases may arrive while the confirmation is open; approval is for
  // one activation from this running build, not a stale candidate.

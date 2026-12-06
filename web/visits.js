@@ -23,22 +23,37 @@ export async function initVisits({me,api}){
   const heading=el('div');heading.className='panel-heading';const close=el('button','×');close.className='close';close.setAttribute('aria-label','Close visits');close.onclick=()=>dialog.close();heading.append(el('h2','Visits'),close);
   const list=el('div'),error=el('p');error.setAttribute('role','status');dialog.append(heading,list,error);document.body.append(dialog);
   async function load(){
-    list.replaceChildren();const data=await api(me.operator?'/api/operator/visits':'/api/visits');
+    list.replaceChildren();const data=await api('/api/visits');
     for(const v of data.visits.filter(v=>v.active)){
       const row=el('section');row.append(el('h3',v.name),el('p','Ends '+new Date(v.expires_at*1000).toLocaleString()));
-      if(!me.operator || v.host_group===me.home_group || v.participants.some(p=>p.id===me.player_id&&!p.ended)){
-        const join=el('button',v.id===selectedVisit?'Return home':'Visit');join.onclick=()=>v.id===selectedVisit?returnHome():enter(v.id);row.append(join);
-      }
-      if(me.operator){
-        const end=el('button','End visit');end.onclick=async()=>{try{await api('/api/operator/visits/'+v.id,{method:'DELETE'});await load();}catch(e){error.textContent=e.message;}};
-        const extend=el('button','Add an hour');extend.onclick=async()=>{try{await api('/api/operator/visits/'+v.id,{method:'PUT',body:JSON.stringify({expires_at:v.expires_at+3600})});await load();}catch(e){error.textContent=e.message;}};
-        row.append(extend,end);
-        for(const person of v.participants.filter(p=>!p.ended)){const remove=el('button','End visit for '+person.name);remove.onclick=async()=>{try{await api(`/api/operator/visits/${v.id}/participants/${person.id}`,{method:'DELETE'});await load();}catch(e){error.textContent=e.message;}};row.append(remove);}
-      }
+      const join=el('button',v.id===selectedVisit?'Return home':'Visit');join.onclick=()=>v.id===selectedVisit?returnHome():enter(v.id);row.append(join);
       list.append(row);
     }
-    if(!me.operator){if(!list.childElementCount)list.append(el('p','No visits right now.'));return;}
-    if(!data.enabled){list.append(el('p','Enable visits in the host configuration to begin.'));return;}
+    if(!list.childElementCount)list.append(el('p','No visits right now.'));
+  }
+  button.onclick=async()=>{button.closest('details').open=false;dialog.showModal();error.textContent='';try{await load();}catch(e){error.textContent=e.message;}};
+}
+export function initOperatorVisits({panel,api,me}){
+  if(!me?.operator||me.inspecting||!panel)return ()=>{};
+  const details=el('details');details.id='operator-visits';details.className='admin-region';
+  const body=el('div');body.className='admin-region-body';
+  const error=el('p');error.setAttribute('role','status');
+  details.append(el('summary','Visits'),body);panel.append(details);
+  async function load(){
+    body.replaceChildren(error);error.textContent='';
+    const data=await api('/api/operator/visits');
+    for(const v of data.visits.filter(v=>v.active)){
+      const row=el('section');row.append(el('h3',v.name),el('p','Ends '+new Date(v.expires_at*1000).toLocaleString()));
+      if(v.host_group===me.home_group || v.participants.some(p=>p.id===me.player_id&&!p.ended)){
+        const join=el('button',v.id===selectedVisit?'Return home':'Visit');join.onclick=()=>v.id===selectedVisit?returnHome():enter(v.id);row.append(join);
+      }
+      const end=el('button','End visit');end.onclick=async()=>{try{await api('/api/operator/visits/'+v.id,{method:'DELETE'});await load();}catch(e){error.textContent=e.message;}};
+      const extend=el('button','Add an hour');extend.onclick=async()=>{try{await api('/api/operator/visits/'+v.id,{method:'PUT',body:JSON.stringify({expires_at:v.expires_at+3600})});await load();}catch(e){error.textContent=e.message;}};
+      row.append(extend,end);
+      for(const person of v.participants.filter(p=>!p.ended)){const remove=el('button','End visit for '+person.name);remove.onclick=async()=>{try{await api(`/api/operator/visits/${v.id}/participants/${person.id}`,{method:'DELETE'});await load();}catch(e){error.textContent=e.message;}};row.append(remove);}
+      body.append(row);
+    }
+    if(!data.enabled){body.append(el('p','Enable visits in the host configuration to begin.'));return;}
     const form=el('form');form.className='group-form';
     function field(label,input){const l=el('label',label);l.append(input);form.append(l);return input;}
     const name=field('Visit name',el('input'));name.required=true;name.maxLength=60;name.name='name';
@@ -53,7 +68,8 @@ export async function initVisits({me,api}){
     form.onsubmit=async event=>{event.preventDefault();error.textContent='';create.disabled=true;try{
       await api('/api/operator/visits',{method:'POST',body:JSON.stringify({name:name.value,host_group:host.value,expires_at:Math.floor(new Date(end.value).getTime()/1000),participants:[...people.querySelectorAll('input:checked')].map(i=>i.value),games:[...games.querySelectorAll('input:checked')].map(i=>i.value)})});await load();
     }catch(e){error.textContent=e.message;}finally{create.disabled=false;}};
-    list.append(form);
+    body.append(form);
   }
-  button.onclick=async()=>{button.closest('details').open=false;dialog.showModal();error.textContent='';try{await load();}catch(e){error.textContent=e.message;}};
+  details.addEventListener('toggle',()=>{if(details.open)load().catch(e=>{error.textContent=e.message;});});
+  return ()=>{if(details.open)load().catch(e=>{error.textContent=e.message;});};
 }

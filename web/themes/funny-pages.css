@@ -758,9 +758,11 @@
 }
 [data-theme="funny-pages"] .admin h3,
 [data-theme="funny-pages"] #members > div,
+[data-theme="funny-pages"] #operator-members > div,
 [data-theme="funny-pages"] #credentials > div,
 [data-theme="funny-pages"] #admin-games .admin-game { color: var(--ink); }
 [data-theme="funny-pages"] #members > div,
+[data-theme="funny-pages"] #operator-members > div,
 [data-theme="funny-pages"] #credentials > div,
 [data-theme="funny-pages"] #admin-games .admin-game { border-bottom-color: var(--line); }
 

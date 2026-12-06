@@ -9,7 +9,9 @@ export function humanWait(since, now=Date.now()/1000) {
 export function initServerUpdates({panel,api,me}) {
   if(!me.operator)return ()=>{};
   const node=(tag,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;return n;};
-  const section=node('section');section.id='server-update';section.hidden=true;panel.prepend(section);
+  const section=node('section');section.id='server-update';section.hidden=true;
+  const anchor=panel.querySelector('#operator-gifts-status');
+  if(anchor)anchor.after(section);else panel.prepend(section);
   const dialog=panel.closest('dialog');
   const title=node('h3','Server updates');title.id='server-update-title';
   section.setAttribute('aria-labelledby',title.id);

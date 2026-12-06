@@ -320,16 +320,20 @@ img.avatar { object-fit: cover; }
 .dialog-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 22px; }
 #tag-selection-count { font-size: 12px; color: #b0c7c0; font-variant-numeric: tabular-nums; }
 
-/* Administration and user settings share the same quiet sectioned modal chrome. */
-#admin, #user-settings { width: calc(100% - 48px); max-width: none; height: calc(100dvh - 48px); max-height: none; padding: 0; overflow: hidden; scrollbar-gutter: auto; background: var(--panel); }
+/* Administration, operator tools, and user settings share the same quiet sectioned modal chrome. */
+#admin, #operator, #user-settings { width: calc(100% - 48px); max-width: none; height: calc(100dvh - 48px); max-height: none; padding: 0; overflow: hidden; scrollbar-gutter: auto; background: var(--panel); }
 #user-settings { width: min(740px, calc(100% - 48px)); height: fit-content; max-height: min(840px, calc(100dvh - 48px)); }
-#admin[open], #user-settings[open] { display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
-#admin > .panel-heading, #user-settings > .panel-heading { margin: 0; padding: 20px 28px; border-bottom: 1px solid var(--line); }
-#admin-title, #settings-title { margin: 0; font-size: 26px; }
-#admin .close, #user-settings .close { flex: none; font-size: 25px; }
+#admin[open], #operator[open], #user-settings[open] { display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
+#admin > .panel-heading, #operator > .panel-heading, #user-settings > .panel-heading { margin: 0; padding: 20px 28px; border-bottom: 1px solid var(--line); align-items: flex-start; }
+.panel-heading .panel-title { display: grid; gap: 4px; min-width: 0; }
+.tool-scope { margin: 0; max-width: 62ch; color: var(--quiet); font-size: 14px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+#admin-title, #operator-title, #settings-title { margin: 0; font-size: 26px; }
+#admin .close, #operator .close, #user-settings .close { flex: none; font-size: 25px; }
 .admin-panel { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 28px; }
-#admin-status, #settings-status { margin: 0; padding: 16px 28px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-#admin-status:empty, #settings-status:empty { display: none; }
+#admin-status, #operator-status, #settings-status { margin: 0; padding: 16px 28px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#admin-status:empty, #operator-status:empty, #settings-status:empty { display: none; }
+#operator-gifts-status { margin: 0 0 16px; max-width: 65ch; }
+#operator-gifts-status:empty { display: none; }
 .settings-field { display: grid; gap: 8px; margin: 0; color: var(--ink); font-size: 13px; font-weight: 600; }
 .settings-field select { display: block; width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); color: var(--ink); font-size: 14px; font-weight: 500; }
 .settings-subpanel { display: grid; gap: 12px; margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
@@ -371,18 +375,18 @@ form.admin-region-body { margin: 0; }
 .admin h3 { font-size: 13px; font-weight: 600; margin-top: 26px; color: #c3d2cd; }
 .admin label { line-height: 1.5; }
 .admin button { font-size: 12px; }
-#members > div, #credentials > div, #admin-games .admin-game { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #30444a; color: #bacbc8; font-size: 12px; overflow-wrap: anywhere; }
+#members > div, #operator-members > div, #credentials > div, #admin-games .admin-game { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #30444a; color: #bacbc8; font-size: 12px; overflow-wrap: anywhere; }
 #admin-games .admin-game { flex-wrap: wrap; align-items: flex-start; }
 #admin-games ul { margin: 8px 0 12px; padding-left: 18px; }
 #admin-games li { margin: 4px 0; }
 .admin button.danger { background: #8f3030; color: #fff; }
 .admin button.danger:hover { background: #a84444; }
 .admin button.danger:disabled { opacity: .45; }
-#members > div > span, #credentials > div > span { min-width: 0; }
-#members button, #credentials button { min-height: 36px; padding: 7px 10px; font-size: 11px; }
-#members > div { flex-wrap: wrap; }
+#members > div > span, #operator-members > div > span, #credentials > div > span { min-width: 0; }
+#members button, #operator-members button, #credentials button { min-height: 36px; padding: 7px 10px; font-size: 11px; }
+#members > div, #operator-members > div { flex-wrap: wrap; }
 .member-actions { display: flex; flex: none; gap: 8px; }
-#members .member-actions { flex-wrap: wrap; max-width: 100%; align-items: center; }
+#members .member-actions, #operator-members .member-actions { flex-wrap: wrap; max-width: 100%; align-items: center; }
 .admin .member-communication { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
 .admin .member-communication input { width: auto; min-height: auto; margin: 0; }
 .member-handle { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%; }
@@ -420,10 +424,11 @@ form.admin-region-body { margin: 0; }
   #emoji span { height: 76px; font-size: 48px; }
   .prompt-card { padding: 10px; }
   .prompt-card textarea { min-height: 170px; }
-  #admin { width: calc(100% - 24px); height: calc(100dvh - 24px); }
+  #admin, #operator { width: calc(100% - 24px); height: calc(100dvh - 24px); }
   #user-settings { width: calc(100% - 24px); max-height: calc(100dvh - 24px); }
-  #admin > .panel-heading, #admin-status, #user-settings > .panel-heading, #settings-status { padding: 14px 18px; }
+  #admin > .panel-heading, #admin-status, #operator > .panel-heading, #operator-status, #user-settings > .panel-heading, #settings-status { padding: 14px 18px; }
   .admin-panel { padding: 18px; }
+  .group-row, .group-rename { flex-wrap: wrap; align-items: flex-start; }
   .settings-panel { padding: 12px; }
   .settings-dialog .admin-region { margin-bottom: 8px; }
   .settings-dialog .admin-region > summary { padding: 11px 14px; font-size: 15px; }
@@ -436,7 +441,7 @@ form.admin-region-body { margin: 0; }
   .custom-color-title { font-size: 11px; line-height: 1.2; }
   .custom-color-control { flex-direction: column; gap: 4px; }
   .color-hex { font-size: 11px; }
-  #members > div, #credentials > div { flex-wrap: wrap; }
+  #members > div, #operator-members > div, #credentials > div { flex-wrap: wrap; }
   .new-tag-form { gap: 7px; }
 }
 @media (pointer:coarse) { button { min-height: 44px; } .actions select { min-height: 44px; flex-basis: 34px; width: 34px; } .game-tags .tag-chip, .edit-tags { min-height: 32px; } }
@@ -714,10 +719,8 @@ form.admin-region-body { margin: 0; }
 .tag-overflow-panel > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .tag-overflow-panel .edit-tags { opacity: 1; pointer-events: auto; }
 @media (pointer:coarse) { .tag-more, .game-tags .tag-more { min-height: 44px; min-width: 44px; } }
-/* Operator tools stay separate from normal group membership. */
-#operator-groups{margin-bottom:20px}
+/* Operator inspection stays separate from normal group membership. */
 #group-inspection{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.8rem 1.2rem;border-bottom:1px solid var(--line,#45536a);background:var(--surface,#172234)}
-#groups-dialog{width:min(94vw,30rem)}
 .group-row{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.65rem 0}
 .group-row > span{flex:1;min-width:0;overflow-wrap:anywhere}
 .group-rename{display:flex;align-items:center;gap:.5rem;width:100%}
@@ -726,12 +729,12 @@ form.admin-region-body { margin: 0; }
 .group-form label{display:grid;gap:.3rem}
 #visit-banner{flex-wrap:wrap;padding:.7rem 1rem;border-bottom:1px solid var(--line)}
 #visit-banner span{min-width:0;overflow-wrap:anywhere}
-#visits-dialog section{padding:.5rem 0;border-bottom:1px solid var(--line)}
-#visits-dialog section button{margin:0 .5rem .5rem 0}
-#visits-dialog fieldset{min-width:0;border:1px solid var(--line);border-radius:.5rem}
-#visits-dialog fieldset label{display:flex;align-items:center;gap:.5rem;padding:.3rem 0}
-#visits-dialog input[type=checkbox]{width:auto;flex:none}
-#visits-dialog input,#visits-dialog select{min-width:0;max-width:100%}
+#visits-dialog section, #operator-visits section{padding:.5rem 0;border-bottom:1px solid var(--line)}
+#visits-dialog section button, #operator-visits section button{margin:0 .5rem .5rem 0}
+#visits-dialog fieldset, #operator-visits fieldset{min-width:0;border:1px solid var(--line);border-radius:.5rem}
+#visits-dialog fieldset label, #operator-visits fieldset label{display:flex;align-items:center;gap:.5rem;padding:.3rem 0}
+#visits-dialog input[type=checkbox], #operator-visits input[type=checkbox]{width:auto;flex:none}
+#visits-dialog input, #visits-dialog select, #operator-visits input, #operator-visits select, .group-form input, .group-form select{min-width:0;max-width:100%}
 body[data-inspecting] #add-game,body[data-inspecting] #chat-form{display:none}
 @media(max-width:480px){#group-inspection{align-items:flex-start;flex-direction:column;font-size:.85rem}}
 
