@@ -14,6 +14,10 @@ pub struct Bucket {
     rate: f64,
     capacity: f64,
     state: Mutex<(f64, Instant)>,
+    /// When set, refill uses this instant. Release builds have no field and
+    /// always read the wall clock.
+    #[cfg(test)]
+    clock: Mutex<Option<Instant>>,
 }
 
 impl Bucket {
@@ -22,6 +26,8 @@ impl Bucket {
             rate,
             capacity,
             state: Mutex::new((capacity, Instant::now())),
+            #[cfg(test)]
+            clock: Mutex::new(None),
         }
     }
 
@@ -44,7 +50,7 @@ impl Bucket {
 
     pub fn allow(&self, bytes: usize) -> bool {
         let mut state = self.state.lock().unwrap();
-        let now = Instant::now();
+        let now = self.now();
         let elapsed = now.saturating_duration_since(state.1);
         let refill = duration_secs(elapsed) * self.rate;
         state.0 = (state.0 + refill).min(self.capacity);
@@ -60,12 +66,29 @@ impl Bucket {
     /// True once this source has been idle long enough for the bucket to refill.
     pub fn refilled(&self) -> bool {
         let mut state = self.state.lock().unwrap();
-        let now = Instant::now();
+        let now = self.now();
         let elapsed = now.saturating_duration_since(state.1);
         let refill = duration_secs(elapsed) * self.rate;
         state.0 = (state.0 + refill).min(self.capacity);
         state.1 = now;
         state.0 >= self.capacity
+    }
+
+    /// Wall time, unless a unit test has pinned an instant with `set_now`.
+    #[cfg_attr(not(test), allow(unused_variables))]
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = *self.clock.lock().unwrap() {
+            return now;
+        }
+        Instant::now()
+    }
+
+    /// Pin refill to `now` until the next call. Elapsed time is the gap
+    /// between these instants, not the wall clock.
+    #[cfg(test)]
+    pub fn set_now(&self, now: Instant) {
+        *self.clock.lock().unwrap() = Some(now);
     }
 
     #[cfg(test)]
@@ -102,5 +125,20 @@ mod tests {
         assert!(!stopped.allow(1));
         stopped.refund(1);
         assert!(stopped.allow(1));
+    }
+
+    /// 1024 bytes at the server rate is 122.07 microseconds. The relay tests
+    /// used to lose that race against the wall clock.
+    #[test]
+    fn a_small_spend_stays_until_the_test_advances_the_clock() {
+        let bucket = Bucket::global();
+        let start = Instant::now();
+        bucket.set_now(start);
+        assert!(bucket.allow(1024));
+        assert!(!bucket.allow(GLOBAL_BYTES_PER_SECOND as usize));
+        bucket.set_now(start + Duration::from_micros(122));
+        assert!(!bucket.allow(GLOBAL_BYTES_PER_SECOND as usize));
+        bucket.set_now(start + Duration::from_millis(1));
+        assert!(bucket.allow(GLOBAL_BYTES_PER_SECOND as usize));
     }
 }
