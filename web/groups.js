@@ -29,8 +29,12 @@ export function initGroups({me,api,onRename}) {
     if(anchor)anchor.before(node);else panel.append(node);
   }
   const list=el('div');list.className='group-list';
-  const error=el('p');error.id='operator-groups-status';error.setAttribute('role','status');
-  const groupsBody=el('div');groupsBody.append(list,error);
+  const renameStatus=el('p');renameStatus.id='operator-groups-status';renameStatus.setAttribute('role','status');
+  const groupsBody=el('div');groupsBody.append(list,renameStatus);
+  function actionStatus(message){
+    const status=document.getElementById('operator-status');
+    if(status)status.textContent=message;
+  }
   const groupsRegion=region('Groups',groupsBody);groupsRegion.id='operator-groups';
   place(groupsRegion);
   const healthBody=el('div');
@@ -62,7 +66,7 @@ export function initGroups({me,api,onRename}) {
       const source=gifts.groups[gift.source_group]||gift.source_group;
       const row=el('div'),label=el('span',gift.title+' · '+source),withdraw=el('button','Withdraw');
       row.className='group-row';withdraw.type='button';withdraw.setAttribute('aria-label','Withdraw '+gift.title);
-      withdraw.onclick=async()=>{try{await api('/api/operator/gifts/'+encodeURIComponent(gift.id),{method:'DELETE'});await load();}catch(problem){error.textContent=problem.message;}};
+      withdraw.onclick=async()=>{try{await api('/api/operator/gifts/'+encodeURIComponent(gift.id),{method:'DELETE'});await load();}catch(problem){actionStatus(problem.message);}};
       row.append(label,withdraw);giftBody.append(row);
     }
     const form=el('form'),games=el('fieldset'),submit=el('button','Gift to every group');
@@ -83,20 +87,20 @@ export function initGroups({me,api,onRename}) {
     form.onsubmit=async event=>{
       event.preventDefault();
       const chosen=[...games.querySelectorAll('input:checked')].map(input=>input.value);
-      if(!chosen.length){error.textContent='Choose a game to gift.';return;}
-      submit.disabled=true;error.textContent='';
+      if(!chosen.length){actionStatus('Choose a game to gift.');return;}
+      submit.disabled=true;actionStatus('');
       try{for(const app of chosen)await api('/api/operator/gifts',{method:'POST',body:JSON.stringify({app})});await load();}
-      catch(problem){error.textContent=problem.message;}
+      catch(problem){actionStatus(problem.message);}
       finally{submit.disabled=false;}
     };
     giftBody.append(form);
   }
   async function load(){
-    const result=await api('/api/operator/groups');list.replaceChildren();error.textContent='';
+    const result=await api('/api/operator/groups');list.replaceChildren();renameStatus.textContent='';
     for(const group of result.groups){
       const row=el('div'),label=el('span',group.name),view=el('button',group.home?'Home':'View');
       row.className='group-row';
-      view.type='button';view.onclick=()=>{try{if(group.home)home();else inspect(group.id);}catch{error.textContent='This browser needs session storage to open a temporary view.';}};
+      view.type='button';view.onclick=()=>{try{if(group.home)home();else inspect(group.id);}catch{renameStatus.textContent='This browser needs session storage to open a temporary view.';}};
       row.append(label,view);
       if(!me.inspecting){
         const rename=el('button','Rename');
@@ -119,18 +123,18 @@ export function initGroups({me,api,onRename}) {
     const form=el('form'),input=el('input'),save=el('button','Save'),cancel=el('button','Cancel');
     input.required=true;input.value=group.name;input.setAttribute('aria-label','New name for '+group.name);
     form.className='group-rename';cancel.type='button';
-    function finish(){error.textContent='';row.replaceChildren(label,rename,view);rename.focus();}
+    function finish(){renameStatus.textContent='';row.replaceChildren(label,rename,view);rename.focus();}
     cancel.onclick=finish;
     input.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();finish();}};
     form.onsubmit=async event=>{
       event.preventDefault();if(save.disabled)return;
-      save.disabled=cancel.disabled=input.disabled=true;error.textContent='';
+      save.disabled=cancel.disabled=input.disabled=true;renameStatus.textContent='';
       try{
         const updated=await api('/api/operator/groups/'+encodeURIComponent(group.id),{method:'PUT',body:JSON.stringify({name:input.value})});
         group.name=updated.name;label.textContent=updated.name;rename.setAttribute('aria-label','Rename '+updated.name);onRename(updated);finish();
-      }catch(problem){error.textContent=problem.message;save.disabled=cancel.disabled=input.disabled=false;input.focus();}
+      }catch(problem){renameStatus.textContent=problem.message;save.disabled=cancel.disabled=input.disabled=false;input.focus();}
     };
-    form.append(input,save,cancel);row.replaceChildren(form);error.textContent='';input.focus();input.select();
+    form.append(input,save,cancel);row.replaceChildren(form);renameStatus.textContent='';input.focus();input.select();
   }
   if(!me.inspecting){
     const form=el('form');form.className='group-form';
@@ -140,9 +144,9 @@ export function initGroups({me,api,onRename}) {
     const add=region('Add a group',form);place(add);
     giftBody=el('div');
     const giftDetails=region('Gift a game',giftBody);place(giftDetails);
-    form.onsubmit=async event=>{event.preventDefault();create.disabled=true;error.textContent='';
-      try{await api('/api/operator/groups',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(form)))});form.reset();add.open=false;await load();error.textContent='Created. Their admin can sign in with that Google account. No email is sent.';}
-      catch(problem){error.textContent=problem.message;}finally{create.disabled=false;}};
+    form.onsubmit=async event=>{event.preventDefault();create.disabled=true;actionStatus('');
+      try{await api('/api/operator/groups',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(form)))});form.reset();add.open=false;await load();actionStatus('Created. Their admin can sign in with that Google account. No email is sent.');}
+      catch(problem){actionStatus(problem.message);}finally{create.disabled=false;}};
   }
   if(me.inspecting){
     document.body.dataset.inspecting='true';

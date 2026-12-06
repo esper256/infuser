@@ -6,7 +6,7 @@ import http from 'node:http';
 import {mkdir} from 'node:fs/promises';
 const {chromium}=await import(process.env.INFUSER_PLAYWRIGHT||'../services/peerjs/node_modules/playwright/index.mjs');
 const [base,group]=process.argv.slice(2), errors=[];
-let page;
+let page,presentGifts=false;
 const browser=await chromium.launch({headless:true,...(process.env.INFUSER_CHROMIUM?{executablePath:process.env.INFUSER_CHROMIUM}:{})});
 try {
   const context=await browser.newContext();
@@ -21,6 +21,10 @@ try {
       });proxy.on('error',reject);proxy.end(request.postDataBuffer()||undefined);
     });
     if(url.pathname==='/assets/themes.js'){response.body=ordinaryThemeCalendar(response.body.toString());delete response.headers['content-length'];}
+    if(presentGifts && request.method()==='GET' && (url.pathname==='/api/admin/gifts' || url.pathname==='/api/operator/gifts')){
+      const payload=JSON.parse(response.body.toString());payload.enabled=true;
+      response.body=Buffer.from(JSON.stringify(payload));delete response.headers['content-length'];
+    }
     await route.fulfill(response);
   });
   page=await context.newPage();page.setDefaultTimeout(10000);page.on('console',m=>{if(m.type()==='error')console.error('Browser console:',m.text());});page.on('pageerror',error=>errors.push(error.message));
@@ -111,6 +115,24 @@ try {
     await page.locator('#operator .admin-panel').evaluate(e=>e.scrollTop=0);
   }
   await page.setViewportSize({width:1280,height:850});
+  // Add a group and Gift a game report outside the Groups section, which stays closed.
+  if(await page.locator('#operator-groups').evaluate(el=>el.open))await page.locator('#operator-groups > summary').click();
+  assert.equal(await page.locator('#operator-groups').evaluate(el=>el.open),false);
+  await page.getByText('Add a group',{exact:true}).click();
+  await page.getByLabel('Group name',{exact:true}).fill('Browser family');
+  await page.getByLabel('Admin’s Google email',{exact:true}).fill('again@example.com');
+  await page.getByLabel('Admin’s display name',{exact:true}).fill('Again');
+  await page.getByRole('button',{name:'Create group',exact:true}).click();
+  await page.locator('#operator-status').getByText('Another group already uses that name.',{exact:true}).waitFor();
+  assert(await page.locator('#operator-status').isVisible());
+  assert.equal(await page.locator('#operator-groups').evaluate(el=>el.open),false);
+  await page.getByLabel('Group name',{exact:true}).fill('Panel family');
+  await page.getByLabel('Admin’s Google email',{exact:true}).fill('panel-admin@example.com');
+  await page.getByLabel('Admin’s display name',{exact:true}).fill('Panel admin');
+  await page.getByRole('button',{name:'Create group',exact:true}).click();
+  await page.locator('#operator-status').getByText('Created. Their admin can sign in with that Google account. No email is sent.',{exact:true}).waitFor();
+  assert(await page.locator('#operator-status').isVisible());
+  assert.equal(await page.locator('#operator-groups').evaluate(el=>el.open),false);
   await page.locator('#close-operator').click();
   await page.locator('#account-trigger').click();await page.locator('#open-admin').click();
   await page.getByText('Admin tools: manage your group.',{exact:true}).waitFor();
@@ -121,6 +143,23 @@ try {
   await page.getByText('Gifting is turned off on this server.',{exact:true}).waitFor();
   assert.equal(await page.locator('#admin').getByRole('button',{name:'Gift',exact:true}).count(),0);
   await page.locator('#close-admin').click();
+  // The gifts list is rewritten only in the browser so both copies can be checked on one server.
+  presentGifts=true;
+  await page.reload();await page.locator('#games .game').waitFor();
+  await page.locator('#account-trigger').click();await page.locator('#open-operator').click();
+  assert.equal(await page.locator('#operator-groups').evaluate(el=>el.open),false);
+  await page.getByText('Gift a game',{exact:true}).click();
+  await page.getByRole('button',{name:'Gift to every group',exact:true}).click();
+  await page.locator('#operator-status').getByText('Choose a game to gift.',{exact:true}).waitFor();
+  assert(await page.locator('#operator-status').isVisible());
+  assert.equal(await page.locator('#operator-groups').evaluate(el=>el.open),false);
+  await page.locator('#close-operator').click();
+  await page.locator('#account-trigger').click();await page.locator('#open-admin').click();
+  await page.locator('#admin summary').filter({hasText:'Games'}).click();
+  await page.locator('#admin').getByRole('button',{name:/^Gift /}).first().waitFor();
+  assert.equal(await page.getByText('Gifting is turned off on this server.',{exact:true}).count(),0);
+  await page.locator('#close-admin').click();
+  presentGifts=false;
   await page.evaluate(g=>sessionStorage.setItem('infuser.group-inspection',JSON.stringify({group:g,expires:Date.now()-1})),group);
   await page.reload();await page.locator('#games .game').waitFor();
   assert.equal(await page.locator('#group-inspection').count(),0);
