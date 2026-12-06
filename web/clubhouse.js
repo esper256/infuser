@@ -3,7 +3,7 @@ import { automaticLayout, connectedPads, captureGamepadLayouts, gamepadLaunchUrl
 import { watchInput } from '/assets/activity-input.js';
 import { initFeedback } from '/assets/feedback.js';
 import { screenshotTile, fillScreenshotPicker, attachmentDraft } from '/assets/screenshots.js';
-import { selectedVisit, visitHeaders, initVisits, updateVisit, returnHome } from '/assets/visits.js';
+import { selectedVisit, visitHeaders, initVisits, initOperatorVisits, updateVisit, returnHome } from '/assets/visits.js';
 import { setupPwa, clearNotifications } from '/assets/pwa.js';
 import { profileFetch, pinProfile, chooser } from '/assets/profiles.js';
 import { inspection, inspectionHeaders, initGroups } from '/assets/groups.js';
@@ -14,7 +14,7 @@ import { initServerUpdates } from '/assets/server-updates.js';
 const $ = id => document.getElementById(id);
 const gameCount = $("game-count");
 let tagHold, heldCard, suppressContextUntil=0;
-let noticeTimer,adminLoaded=false,adminLoading=false,networkHealthBusy=false;
+let noticeTimer,adminLoaded=false,adminLoading=false,networkHealthBusy=false,reloadOperatorGroups=async()=>{},refreshOperatorVisits=()=>{};
 let refreshServerUpdates=()=>{},voiceApi=null;
 let me, library, currentReaction, refreshing = false, refreshQueued = false, activeTag = "", editingTags, selectedTags = new Set();
 let seenEvents,filterSignature;
@@ -1356,18 +1356,25 @@ async function loadGiftTools(){
   }
 }
 async function openAdmin(){
-  refreshServerUpdates();
-  if(!me?.admin&&!me?.operator)return;
+  if(!me?.admin)return;
   $('admin').showModal();refreshNetworkHealth();loadAuthorTools().catch(showError);loadHouseCallTools().catch(showError);loadGiftTools().catch(showError);
-  if(!me.admin||adminLoaded||adminLoading)return;
+  if(adminLoaded||adminLoading)return;
   adminLoading=true;$('admin-status').textContent='Loading admin tools…';
   try{
     await adminRefresh();adminLoaded=true;$('admin-controls').hidden=false;$('admin-status').textContent='';
   }catch(error){showError(error);}
   finally{adminLoading=false;}
 }
+async function openOperator(){
+  if(!me?.operator)return;
+  $('operator').showModal();refreshServerUpdates();refreshOperatorVisits();$('operator-status').textContent='';
+  try{await reloadOperatorGroups();}catch(error){if(!$('operator-groups-status')?.textContent)$('operator-status').textContent=error.message;}
+  loadOperatorMembers().catch(showError);
+}
 $('close-admin').onclick=()=>$('admin').close();
 $('admin').addEventListener('close',()=>{$('house-calls')?.closest('.admin-region').remove();$('account-trigger')?.focus({preventScroll:true});});
+$('close-operator').onclick=()=>$('operator').close();
+$('operator').addEventListener('close',()=>$('account-trigger')?.focus({preventScroll:true}));
 async function adminRefresh(){
   const [members,credentials]=await Promise.all([api('/api/admin/members'),api('/api/admin/credentials')]);
   $('members').replaceChildren();
@@ -1376,21 +1383,6 @@ async function adminRefresh(){
     const updateLabel=()=>{label.textContent=`${m.name} · ${m.contact_email||email}${m.admin?' · admin':''}${m.enabled?'':' · disabled'}`;rename.setAttribute('aria-label','Rename '+m.name);};updateLabel();
     rename.type='button';rename.onclick=()=>openMemberRename(row,actions,email,m,updateLabel,rename);actions.append(rename);
     if(!m.admin){const toggle=el('button',m.enabled?'Disable':'Enable','secondary');toggle.onclick=async()=>{try{await api('/api/admin/members',{method:'POST',body:JSON.stringify({email,name:m.name,admin:m.admin,enabled:!m.enabled})});await adminRefresh();}catch(error){showError(error);}};actions.append(toggle);}
-    if(me.operator&&(me.portraits||[]).length){
-      const picture=el('button','Picture','secondary');picture.type='button';picture.setAttribute('aria-label','Assign hidden picture for '+m.name);
-      picture.onclick=()=>openHiddenPicture(row,email,m,picture);actions.append(picture);
-    }
-    if(me.operator&&m.sign_in&&m.sign_in.kind!=='google'){
-      const mint=el('button','Sign-in link','secondary');mint.type='button';mint.setAttribute('aria-label','Sign-in link for '+m.name);
-      mint.onclick=async()=>{
-        mint.disabled=true;
-        try{
-          const minted=await api('/api/operator/members/'+encodeURIComponent(email)+'/sign-in-link',{method:'POST',body:'{}'});
-          showMemberLink(row,email,m,minted);
-        }catch(error){showError(error);mint.disabled=false;}
-      };
-      actions.append(mint);
-    }
     const communication=el('label'), limit=document.createElement('input');
     limit.type='checkbox';limit.checked=!!m.limited_communication;
     limit.onchange=async()=>{
@@ -1405,14 +1397,51 @@ async function adminRefresh(){
     communication.title='Allow game publishing and emoji reactions. Hide chat, voice, and reaction notes and screenshots.';
     actions.append(communication);
     row.append(label,actions);
-    if(me.operator&&m.sign_in){
-      const nodes=memberLinkLines(email,m.sign_in,null);
-      if(nodes.length){const panel=el('div',undefined,'member-link-panel');panel.append(...nodes);row.append(panel);}
-    }
     $('members').append(row);
   }
   $('credentials').replaceChildren();for(const c of credentials.credentials){const row=el('div'),button=el('button','Revoke','secondary');row.append(el('span',c.label+' · '+c.app),button);button.onclick=async()=>{try{await api('/api/admin/credentials/'+c.id,{method:'DELETE'});await adminRefresh();}catch(error){showError(error);}};$('credentials').append(row);}
   await Promise.all([loadGameTools(),loadHouseCallTools()]);
+}
+async function loadOperatorMembers(){
+  if(!me?.operator||!me.admin||me.inspecting||!$('operator').open)return;
+  const members=await api('/api/admin/members');
+  if(!$('operator').open)return;
+  let section=$('operator-members');
+  if(!section){
+    section=el('section');section.id='operator-members';
+    $('operator-panel').append(adminRegion('Sign-in and pictures',section));
+  }
+  section.replaceChildren(el('p','Only the operator can mint a sign-in link or assign a hidden picture.','quiet'));
+  const portraits=(me.portraits||[]).length>0;
+  let shown=false;
+  for(const[email,m]of Object.entries(members.members)){
+    const linkable=m.sign_in&&m.sign_in.kind!=='google';
+    if(!portraits&&!m.sign_in)continue;
+    shown=true;
+    const row=el('div'),label=el('span',`${m.name} · ${m.contact_email||email}`),actions=el('div',undefined,'member-actions');
+    if(portraits){
+      const picture=el('button','Picture','secondary');picture.type='button';picture.setAttribute('aria-label','Assign hidden picture for '+m.name);
+      picture.onclick=()=>openHiddenPicture(row,email,m,picture);actions.append(picture);
+    }
+    if(linkable){
+      const mint=el('button','Sign-in link','secondary');mint.type='button';mint.setAttribute('aria-label','Sign-in link for '+m.name);
+      mint.onclick=async()=>{
+        mint.disabled=true;
+        try{
+          const minted=await api('/api/operator/members/'+encodeURIComponent(email)+'/sign-in-link',{method:'POST',body:'{}'});
+          showMemberLink(row,email,m,minted);
+        }catch(error){showError(error);mint.disabled=false;}
+      };
+      actions.append(mint);
+    }
+    row.append(label,actions);
+    if(m.sign_in){
+      const nodes=memberLinkLines(email,m.sign_in,null);
+      if(nodes.length){const panel=el('div',undefined,'member-link-panel');panel.append(...nodes);row.append(panel);}
+    }
+    section.append(row);
+  }
+  if(!shown)section.append(el('p','No sign-in links or hidden pictures to assign.','quiet'));
 }
 function memberLinkLines(email,info,minted){
   const nodes=[];
@@ -1425,7 +1454,7 @@ function memberLinkLines(email,info,minted){
   for(const session of info.sessions||[])nodes.push(el('p','Signed in '+new Date(session.created*1000).toLocaleString()+' until '+new Date(session.expires*1000).toLocaleString()+'.','quiet'));
   if((info.sessions||[]).length){
     const revoke=el('button','Revoke','secondary');revoke.type='button';revoke.setAttribute('aria-label','Revoke sign-in links and sessions');
-    revoke.onclick=async()=>{try{await api('/api/operator/members/'+encodeURIComponent(email)+'/sign-in',{method:'DELETE'});notice('Signed out. Unused links were removed.');await adminRefresh();}catch(error){showError(error);}};
+    revoke.onclick=async()=>{try{await api('/api/operator/members/'+encodeURIComponent(email)+'/sign-in',{method:'DELETE'});notice('Signed out. Unused links were removed.');await loadOperatorMembers();}catch(error){showError(error);}};
     nodes.push(revoke);
   }
   const latest=(info.links||[])[0];
@@ -1443,14 +1472,15 @@ async function loadGameTools(force){
   if(!me.admin||me.inspecting)return;
   if(!force&&$('admin-games')?.contains(document.activeElement))return;
   const data=await api('/api/admin/games');
-  let gifts={enabled:false,outgoing:[]};
-  try{gifts=await api('/api/admin/gifts');}
+  let gifts={enabled:false,outgoing:[]},giftsKnown=false;
+  try{gifts=await api('/api/admin/gifts');giftsKnown=true;}
   catch(error){showError(error);}
   if(!$('admin').open||(!force&&$('admin-games')?.contains(document.activeElement)))return;
   let host=$('admin-games');
   if(!host){host=el('section');host.id='admin-games';$('admin-controls').append(adminRegion('Games',host));}
   const intro='Rename changes the Library name and keeps it when an agent publishes again. The web address stays the same, so old links and browser saves keep working. Delete is only for a game that is already hidden.';
-  host.replaceChildren(el('p',gifts.enabled?intro+' Gift offers a published game to every other group. Their admins accept or dismiss it.':intro,'quiet'));
+  host.replaceChildren(el('p',giftsKnown&&gifts.enabled?intro+' Gift offers a published game to every other group. Their admins accept or dismiss it.':intro,'quiet'));
+  if(giftsKnown&&!gifts.enabled)host.append(el('p','Gifting is turned off on this server.','quiet'));
   if(!data.games.length){host.append(el('p','No published games.','quiet'));return;}
   const outgoing=new Map((gifts.outgoing||[]).map(gift=>[gift.app,gift]));
   for(const game of data.games){
@@ -1820,11 +1850,17 @@ function setupAccount(){
     switcher.onclick=async()=>{switcher.disabled=true;try{await clearNotifications();chooser('/library');}catch(error){notice(error.message||'Could not switch profiles. Try again.');switcher.disabled=false;}};
     panel.append(switcher);
   }
-  if(me.admin||me.operator){
+  if(me.operator){
+    const operator=el('button','Operator tools');operator.id='open-operator';operator.type='button';operator.setAttribute('aria-haspopup','dialog');operator.setAttribute('aria-controls','operator');
+    operator.onclick=()=>{menu.open=false;openOperator();};panel.append(operator);
+  }
+  if(me.admin){
     const admin=el('button','Admin tools');admin.id='open-admin';admin.type='button';admin.setAttribute('aria-haspopup','dialog');admin.setAttribute('aria-controls','admin');
     admin.onclick=()=>{menu.open=false;openAdmin();};panel.append(admin);
   }
-  refreshServerUpdates=initServerUpdates({panel:$('admin').querySelector('.admin-panel'),api,me});
+  const operatorPanel=$('operator-panel');
+  refreshServerUpdates=initServerUpdates({panel:operatorPanel,api,me});
+  refreshOperatorVisits=initOperatorVisits({panel:operatorPanel,api,me});
   const ownGames=el('p',undefined,'friend-status');ownGames.id='account-playing';ownGames.hidden=true;
   const menuGroup=el('p',undefined,'account-group');menuGroup.id='account-group';menuGroup.hidden=true;
   panel.prepend(menuGroup,ownGames);
@@ -1934,7 +1970,7 @@ try {
     const launch = controllerLaunches.get(button);
     if (launch) launch(); else button.click();
   });
-  setupAccount();initGroups({me,api,onRename:group=>{
+  setupAccount();reloadOperatorGroups=initGroups({me,api,onRename:group=>{
     if(me.group?.id===group.id)me.group.name=group.name;
     if(me.home_group===group.id)me.home_group_name=group.name;
     renderAccount();

@@ -39,9 +39,16 @@ Append `--revoke` to remove the role. This local command is the only way to gran
 operator access. Being a family admin does not grant it. The role does not change
 the account’s home group or its ordinary player behavior.
 
-Operators open their profile picture menu, then **Admin tools → Groups**. This entry is hidden from other players,
-including family admins without the operator role. During read-only inspection,
-the dropdown contains only Groups; family-management controls stay hidden.
+Operators open their profile picture menu, then **Operator tools**. The line under
+the title says these controls affect the whole server and every group. That screen
+holds **Server updates**, **Groups**, **Host health**, **Add a group**, **Gift a game**,
+**Visits**, and, when the operator is also a group admin, **Sign-in and pictures**.
+**Operator tools** is hidden from other players, including family admins without
+the operator role. An operator who is also a group admin also sees **Admin tools**.
+That screen only manages the signed-in group: invitations, members, games, and
+incoming gifts. Its line says it manages your group. During read-only inspection,
+the menu shows **Operator tools** and not **Admin tools**. Rename, add, and gift
+stay hidden while inspecting.
 **Rename** changes the display name of any group, including the initial **Home** group. Members, games, and chat stay with the same group ID.
 Group names must be unique (ignoring case) and cannot be blank or contain invisible characters. Other signed-in members see the new name on their next page load.
 **Add a group** creates an empty group and invites its first admin by Google email. That admin
@@ -92,15 +99,16 @@ and restart Infuser. Keep both flags enabled afterward;
 older binaries must not serve a database with visits. Back up the full state
 directory before upgrading. Do not remove the flags to bypass a rollback failure.
 
-Open **profile menu → Visits**. Only the installation operator can start a visit:
+Open **Operator tools → Visits**. Only the installation operator can start a visit:
 select its host group, individual visitors, games to bring, and an end time within
 seven days. All selected visitors are admitted immediately. One group can host
 one active visit; a person can visit one group at a time. Selected visitors choose
-**Visit** in their own profile menu. This choice affects only that browser tab.
+**Visit** from **profile menu → Visits**. That menu joins a visit; it does not
+start, extend, or end one. This choice affects only that browser tab.
 **Return home** restores their normal Library. Hosts see brought games in their
 ordinary Library automatically.
 
-The operator can extend an active visit, end it, or remove individual visitors.
+From **Operator tools → Visits**, the operator can extend an active visit, end it, or remove individual visitors.
 Removing the last visitor ends the visit. To return later, start another visit
 with the desired people and games. Each brought game always resumes its previous
 progress at that host group; its first visit starts fresh. The game's home
@@ -151,14 +159,20 @@ visits and private groups. Older binaries reject the new setting, so they
 refuse to start instead of hiding gifted games and their saves. Keep the flag
 enabled afterward. Do not remove it to make an older binary start.
 
-An operator opens **Admin tools → Groups → Gift a game**, chooses published
-games, and gifts each one to every other group. A group's admin can do the
-same for that group's own published games from **Admin tools → Games**.
+An operator opens **Operator tools → Gift a game**, chooses published
+games, and gifts each one to every other group. That list names the source
+group. **Withdraw** is on the same list and names the source group too.
+A group's admin can gift that group's own published games from **Admin tools → Games**.
 **Gift** offers the game to every other group. The admin screen does not list
 or name those groups. **Withdraw** beside a game takes that gift back. An
 admin cannot gift or withdraw another group's game, including a game their
 group accepted as a gift. The operator can still gift any published game and
 withdraw any gift.
+
+Operator tools always says whether gifting is on or off, with the host setting
+`gifts = true` next to `visits = true`. The website does not change that setting.
+When gifting is off, **Admin tools → Games** says gifting is turned off and does
+not offer **Gift** or **Withdraw**.
 
 Nothing is added to those libraries automatically. Each group's admins see the
 gift under **Admin tools → Gifted games** and tick to accept it, or dismiss

@@ -865,8 +865,9 @@
 [data-theme="castle-keep"] #chat-empty,
 [data-theme="castle-keep"] .chat-empty { color: var(--quiet); }
 
-/* Admin tools and user settings are chambers in the same keep. */
+/* Admin tools, operator tools, and user settings are chambers in the same keep. */
 [data-theme="castle-keep"] #admin,
+[data-theme="castle-keep"] #operator,
 [data-theme="castle-keep"] #user-settings {
   background-color: #141c26;
   background-image: url("/assets/themes/castle-keep/stone.svg");
@@ -875,15 +876,19 @@
   border-color: var(--gold);
 }
 [data-theme="castle-keep"] #admin > .panel-heading,
+[data-theme="castle-keep"] #operator > .panel-heading,
 [data-theme="castle-keep"] #user-settings > .panel-heading {
   background: #0e141a;
   color: var(--gold);
   border-bottom: 5px solid var(--heart);
 }
 [data-theme="castle-keep"] #admin-title,
+[data-theme="castle-keep"] #operator-title,
 [data-theme="castle-keep"] #settings-title { color: var(--gold); }
 [data-theme="castle-keep"] #admin-status,
+[data-theme="castle-keep"] #operator-status,
 [data-theme="castle-keep"] #settings-status { background: var(--manuscript); color: var(--manuscript-ink); }
+[data-theme="castle-keep"] .tool-scope { color: #d5dde4; }
 [data-theme="castle-keep"] .admin-region {
   background: var(--manuscript) url("/assets/themes/castle-keep/parchment.svg");
   color: var(--manuscript-ink);
@@ -903,9 +908,11 @@
 [data-theme="castle-keep"] .settings-dialog .notification-hint { color: var(--manuscript-ink); }
 [data-theme="castle-keep"] .admin h3,
 [data-theme="castle-keep"] #members > div,
+[data-theme="castle-keep"] #operator-members > div,
 [data-theme="castle-keep"] #credentials > div,
 [data-theme="castle-keep"] #admin-games .admin-game { color: var(--manuscript-ink); }
 [data-theme="castle-keep"] #members > div,
+[data-theme="castle-keep"] #operator-members > div,
 [data-theme="castle-keep"] #credentials > div,
 [data-theme="castle-keep"] #admin-games .admin-game { border-bottom-color: #c9b48a; }
 [data-theme="castle-keep"] .admin button.danger,

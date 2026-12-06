@@ -572,7 +572,7 @@ fn update_wait(updater_dir: &Path, state_dir: &Path, holding: &[String]) -> Chec
         "update-wait",
         fresh,
         format!("Update waiting to install: {sentence}{overdue}"),
-        "Open Admin tools to see what it is waiting on. Authorizing one update skips that wait.",
+        "Open Operator tools to see what it is waiting on. Authorizing one update skips that wait.",
     )
 }
 fn clip_reason(value: &str) -> String {

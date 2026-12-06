@@ -55,7 +55,7 @@ package compatibility from the bridge's mock transport tests.
 ## Unattended operation
 
 `node tests/server_updates_journey.mjs` uses the existing `INFUSER_PLAYWRIGHT` and
-`INFUSER_CHROMIUM` paths to check the operator's Admin tools update controls,
+`INFUSER_CHROMIUM` paths to check the operator's Operator tools update controls,
 confirmation, single submission, elapsed wait and stale/offline/failure states.
 The HTTP authorization and replay checks are in `groups_journey`; `update_journey`
 checks staging during maintenance and refusal to activate a superseded candidate.

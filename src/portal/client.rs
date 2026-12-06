@@ -31,6 +31,7 @@ pub fn version() -> &'static str {
                 include_str!("../../web/desktop.js"),
                 include_str!("../../web/sw.js"),
                 include_str!("../../web/groups.js"),
+                include_str!("../../web/visits.js"),
                 include_str!("../../web/client-updates.js"),
                 include_str!("../../web/server-updates.js"),
                 include_str!("../../web/themes.js"),

@@ -30,8 +30,13 @@ try {
   await page.locator('#games .game').waitFor();
   assert.equal(await page.locator('#games .game').count(),1);
   assert.equal(await page.locator('#operator-groups').isVisible(),false);
-  await page.locator('#account-trigger').click();await page.locator('#open-admin').click();
-  await page.locator('#admin .admin-panel').getByRole('button',{name:'Groups',exact:true}).click();
+  await page.locator('#account-trigger').click();await page.locator('#open-operator').click();
+  await page.getByText('Operator tools: affect the whole server and every group.',{exact:true}).waitFor();
+  await page.locator('#operator-gifts-status').getByText('Gifting is off. Set gifts = true next to visits = true.',{exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Server updates',exact:true}).waitFor();
+  assert.equal(await page.locator('#admin #server-update').count(),0);
+  assert.equal(await page.locator('#operator #server-update').count(),1);
+  await page.locator('#operator-groups > summary').click();
   const homeRow=page.locator('.group-row').filter({has:page.getByRole('button',{name:'Home',exact:true})});
   await homeRow.getByRole('button',{name:'Rename'}).click();
   const homeName=page.getByRole('textbox',{name:'New name for Family Arcade'});
@@ -40,7 +45,7 @@ try {
   await homeRow.getByRole('button',{name:'Rename'}).click();
   const editing=page.getByRole('textbox',{name:'New name for Arcade Club'});
   await editing.fill('OTHER FAMILY');await editing.press('Enter');
-  const dialog=page.locator('#groups-dialog');
+  const dialog=page.locator('#operator');
   await dialog.getByText('Another group already uses that name.',{exact:true}).waitFor();
   assert(await editing.isEditable());
   assert(await dialog.getByRole('button',{name:'Save',exact:true}).isEnabled());
@@ -67,17 +72,15 @@ try {
   await page.getByText('Other family only',{exact:true}).waitFor();
   assert.equal(await page.locator('#chat-form').isVisible(),false);
   await page.locator('#chat-log').press('Escape');
-  await page.locator('#account-trigger').click();await page.locator('#open-admin').click();
+  await page.locator('#account-trigger').click();await page.locator('#open-operator').click();
+  assert.equal(await page.locator('#open-admin').count(),0);
   assert.equal(await page.locator('#operator-groups').isVisible(),true);
   assert.equal(await page.locator('#invite-form').isVisible(),false);
   assert.equal(await page.locator('#credential-form').isVisible(),false);
-  await page.locator('#operator-groups').click();
+  await page.locator('#operator-groups > summary').click();
   await page.locator('.group-row').first().waitFor();
-  assert.equal(await page.locator('#groups-dialog').getByRole('button',{name:'Rename'}).count(),0);
-  await page.getByRole('button',{name:'Close groups',exact:true}).click();
-  await page.waitForFunction(()=>document.activeElement===document.querySelector('#operator-groups'));
-  assert(await page.locator('#admin').isVisible());
-  await page.locator('#close-admin').click();
+  assert.equal(await page.locator('#operator').getByRole('button',{name:'Rename'}).count(),0);
+  await page.locator('#close-operator').click();
   await page.waitForFunction(()=>document.activeElement===document.querySelector('#account-trigger'));
   // Narrow view must keep the return control usable, without horizontal overflow.
   await page.setViewportSize({width:390,height:844});
@@ -87,8 +90,8 @@ try {
   assert.equal(await page.getByRole('button',{name:'Play',exact:true}).isDisabled(),false);
   assert.equal(await page.locator('#group-inspection').count(),0);
   assert.equal(await page.locator('#operator-groups').isVisible(),false);
-  await page.locator('#account-trigger').click();await page.locator('#open-admin').click();
-  await page.locator('#admin .admin-panel').getByRole('button',{name:'Groups',exact:true}).click();
+  await page.locator('#account-trigger').click();await page.locator('#open-operator').click();
+  await page.locator('#operator-groups > summary').click();
   await homeRow.getByText('Arcade Club',{exact:true}).waitFor();
   await page.getByText('Add a group',{exact:true}).click();
   await page.getByLabel('Group name',{exact:true}).fill('Browser family');
@@ -96,15 +99,40 @@ try {
   await page.getByLabel('Admin’s display name',{exact:true}).fill('Browser admin');
   await page.getByRole('button',{name:'Create group',exact:true}).click();
   await page.locator('.group-row').filter({hasText:'Browser family'}).waitFor();
-  await page.getByRole('button',{name:'Close groups',exact:true}).click();
+  for(const width of [1280,390,320]){
+    await page.setViewportSize({width,height:850});
+    const bounds=await page.locator('#operator').boundingBox();
+    assert(bounds.width>=width-50&&bounds.height>=800,'operator tools use almost the full viewport');
+    assert(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=width&&bounds.y+bounds.height<=850);
+    assert(await page.locator('#operator').evaluate(d=>d.scrollWidth<=d.clientWidth),'operator dialog has no horizontal overflow');
+    const before=await page.locator('#close-operator').boundingBox();
+    await page.locator('#operator .admin-panel').evaluate(e=>e.scrollTop=e.scrollHeight);
+    assert.deepEqual(await page.locator('#close-operator').boundingBox(),before,'operator close control stays fixed while tools scroll');
+    await page.locator('#operator .admin-panel').evaluate(e=>e.scrollTop=0);
+  }
+  await page.setViewportSize({width:1280,height:850});
+  await page.locator('#close-operator').click();
+  await page.locator('#account-trigger').click();await page.locator('#open-admin').click();
+  await page.getByText('Admin tools: manage your group.',{exact:true}).waitFor();
+  assert.equal(await page.locator('#admin').getByText('Groups',{exact:true}).count(),0);
+  assert.equal(await page.locator('#admin #server-update').count(),0);
+  assert.equal(await page.locator('#admin').getByText('Host health',{exact:true}).count(),0);
+  await page.locator('#admin summary').filter({hasText:'Games'}).click();
+  await page.getByText('Gifting is turned off on this server.',{exact:true}).waitFor();
+  assert.equal(await page.locator('#admin').getByRole('button',{name:'Gift',exact:true}).count(),0);
+  await page.locator('#close-admin').click();
   await page.evaluate(g=>sessionStorage.setItem('infuser.group-inspection',JSON.stringify({group:g,expires:Date.now()-1})),group);
   await page.reload();await page.locator('#games .game').waitFor();
   assert.equal(await page.locator('#group-inspection').count(),0);
   // A family admin without the operator role has ordinary admin tools, no Groups.
   await context.clearCookies();await context.addCookies([{name:'member',value:'admin',url:'https://games.example.com'}]);
   await page.reload();await page.locator('#open-admin').waitFor({state:'attached'});
+  assert.equal(await page.locator('#open-operator').count(),0);
   assert.equal(await page.locator('#operator-groups').count(),0);
   await page.locator('#account-trigger').click();await page.locator('#open-admin').click();
+  await page.getByText('Admin tools: manage your group.',{exact:true}).waitFor();
+  await page.locator('#admin summary').filter({hasText:'Games'}).click();
+  await page.getByText('Gifting is turned off on this server.',{exact:true}).waitFor();
   await page.locator('#admin summary').filter({hasText:'Invite a player'}).click();
   await page.locator('#invite-form').waitFor();
   // The modal stays nearly full-screen, with an always-reachable close button.
@@ -139,8 +167,10 @@ try {
   await page.reload();await page.locator('#clubhouse').waitFor();
   assert.equal(await page.locator('#admin').isVisible(),false);
   assert.equal(await page.locator('#open-admin').count(),0);
+  assert.equal(await page.locator('#open-operator').count(),0);
+  assert.equal(await page.locator('#operator').isVisible(),false);
   assert.deepEqual(await headerInSameTheme(),headerBounds,'admin and player headers have the same layout');
   assert.equal(await page.locator('#operator-groups').count(),0);
   assert.deepEqual(errors,[]);
-  console.log('Browser: inspect, cover, read-only chat, return home, mobile, rename and create groups, expiry, operator-only admin menu and focus return passed.');
+  console.log('Browser: inspect, cover, read-only chat, return home, mobile, rename and create groups, expiry, operator tools separate from admin tools, and focus return passed.');
 } catch(error){console.error('Page errors:',errors,'Login:',await page?.locator('body').innerText(),'URL:',page?.url());throw error;} finally {await browser.close();}

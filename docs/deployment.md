@@ -157,9 +157,9 @@ source can silently undo a later adoption. Keep archived inventories and previou
 executables for deliberate recovery, not routine apply. This procedure does not
 enable backup timers or configure backup storage.
 
-## Update from Admin tools
+## Update from Operator tools
 
-The server operator sees **Server updates** inside **Admin tools**, including when
+The server operator sees **Server updates** inside **Operator tools**, including when
 no update is waiting. A failed release that was rolled back leaves a short notice
 there, with the release and the reason, until the operator dismisses it. Recent
 activations and rollbacks stay listed under that notice. Group admins and players
