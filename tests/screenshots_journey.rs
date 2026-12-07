@@ -34,6 +34,28 @@ async fn serve(router: Router) -> Result<(String, Server)> {
         })),
     ))
 }
+fn tagged_webp(exif: Option<&[u8]>, xmp: Option<&[u8]>) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut encoder = image_webp::WebPEncoder::new(&mut bytes);
+    if let Some(exif) = exif {
+        encoder.set_exif_metadata(exif.to_vec());
+    }
+    if let Some(xmp) = xmp {
+        encoder.set_xmp_metadata(xmp.to_vec());
+    }
+    encoder.encode(&[255, 0, 0], 1, 1, image_webp::ColorType::Rgb8)?;
+    Ok(bytes)
+}
+fn chunk_names(bytes: &[u8]) -> Vec<&[u8]> {
+    let mut names = Vec::new();
+    let mut offset = 12usize;
+    while offset + 8 <= bytes.len() {
+        names.push(&bytes[offset..offset + 4]);
+        let size = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        offset += 8 + size + (size & 1);
+    }
+    names
+}
 async fn ok(request: reqwest::RequestBuilder) -> Result<Value> {
     let r = request.send().await?;
     let status = r.status();
@@ -108,6 +130,7 @@ async fn captures_rotate_and_attachments_follow_chat_reaction_and_visit_access()
             .bearer_auth("game-token")
             .json(body)
     };
+    let post_shot = |body: &Value| req(Method::POST, "/api/screenshots", "one").json(body);
     let bytes = include_bytes!("../assets/avatars/circuit-fox-128.webp");
     let encoded = STANDARD.encode(bytes);
     let id = "00000000-0000-4000-8000-000000000001";
@@ -314,6 +337,208 @@ async fn captures_rotate_and_attachments_follow_chat_reaction_and_visit_access()
         )?,
         10
     );
+    p.db.connection
+        .lock()
+        .unwrap()
+        .execute("UPDATE screenshots SET created=0", [])?;
+    let before = ok(req(Method::GET, "/api/screenshots", "one")).await?;
+    let gallery = before["screenshots"].as_array().unwrap();
+    let oldest = gallery.last().unwrap()["id"].as_str().unwrap().to_owned();
+    let uploaded_body =
+        json!({"id":"00000000-0000-4000-8000-0000000000a1","image":encoded,"thumbnail":encoded});
+    let saved = ok(post_shot(&uploaded_body)).await?;
+    let uploaded = saved["id"].as_str().unwrap().to_owned();
+    let list = ok(req(Method::GET, "/api/screenshots", "one")).await?;
+    let shots = list["screenshots"].as_array().unwrap();
+    assert_eq!(shots.len(), 10);
+    assert_eq!(shots[0]["id"], uploaded);
+    assert!(shots[0]["app"].is_null());
+    assert_eq!(shots[1]["app"], "pond");
+    assert!(shots.iter().all(|shot| shot["id"] != oldest));
+    assert_eq!(
+        req(Method::GET, &format!("/api/screenshots/{oldest}"), "one")
+            .send()
+            .await?
+            .status(),
+        404,
+        "an 11th image prunes the oldest"
+    );
+    assert_eq!(
+        p.db.connection.lock().unwrap().query_row(
+            "SELECT app FROM screenshots WHERE id=?1",
+            [uploaded.as_str()],
+            |row| row.get::<_, String>(0)
+        )?,
+        platform::screenshots::UPLOADED_APP
+    );
+    let message = ok(req(Method::POST, "/api/chat", "one").json(&json!({
+        "client_id": "message-upload-0001",
+        "text": "From my camera",
+        "screenshot": uploaded,
+    })))
+    .await?;
+    ok(req(
+        Method::GET,
+        &format!("/api/screenshots/{uploaded}?chat={}", message["id"]),
+        "two",
+    ))
+    .await?;
+    assert_eq!(
+        ok(post_shot(&uploaded_body)).await?["id"],
+        uploaded,
+        "retrying the same upload does not create another image"
+    );
+    p.db.connection
+        .lock()
+        .unwrap()
+        .execute("UPDATE screenshots SET created=?1", [now() + 86_400])?;
+    let limited = post_shot(
+        &json!({"id":"00000000-0000-4000-8000-0000000000a2","image":encoded,"thumbnail":encoded}),
+    )
+    .send()
+    .await?;
+    assert_eq!(limited.status(), 429);
+    assert_eq!(
+        limited.json::<Value>().await?["error"],
+        "Wait a moment before taking another screenshot."
+    );
+    p.db.connection
+        .lock()
+        .unwrap()
+        .execute("UPDATE screenshots SET created=0", [])?;
+    let not_webp = json!({"id":"00000000-0000-4000-8000-0000000000a3","image":STANDARD.encode(b"\x89PNG\r\n\x1a\n"),"thumbnail":encoded});
+    let rejected = post_shot(&not_webp).send().await?;
+    assert_eq!(rejected.status(), 422);
+    assert_eq!(
+        rejected.json::<Value>().await?["error"],
+        "Use a WebP screenshot."
+    );
+    let stored_before: usize = p.db.connection.lock().unwrap().query_row(
+        "SELECT count(*) FROM screenshots",
+        [],
+        |row| row.get(0),
+    )?;
+    let served = ok(req(
+        Method::GET,
+        &format!("/api/screenshots/{uploaded}"),
+        "one",
+    ))
+    .await?;
+    let served_bytes = STANDARD.decode(
+        served["image"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("data:image/webp;base64,")
+            .unwrap(),
+    )?;
+    let served_chunks = chunk_names(&served_bytes);
+    assert!(
+        served_chunks
+            .iter()
+            .all(|name| *name != b"EXIF" && *name != b"XMP "),
+        "a stored screenshot is served without EXIF or XMP"
+    );
+    let clean = STANDARD.decode(encoded.as_bytes())?;
+    let mut exif = tagged_webp(Some(b"GPSLatitude"), None)?;
+    let mut xmp = tagged_webp(None, Some(b"<x:xmpmeta>GPSLatitude</x:xmpmeta>"))?;
+    // Drop the VP8X flag so rejection is from the chunk itself.
+    exif[20] &= !0b0000_1100;
+    xmp[20] &= !0b0000_1100;
+    let mut flagged = tagged_webp(Some(b"GPSLatitude"), None)?;
+    let exif_at = flagged.windows(4).position(|w| w == b"EXIF").unwrap();
+    flagged[exif_at..exif_at + 4].copy_from_slice(b"xxxx");
+    let mut malformed = clean.clone();
+    let mut claimed = u32::from_le_bytes(malformed[16..20].try_into().unwrap());
+    claimed += 64;
+    malformed[16..20].copy_from_slice(&claimed.to_le_bytes());
+    for (index, (label, image, thumb)) in [
+        ("exif", exif.as_slice(), clean.as_slice()),
+        ("xmp", xmp.as_slice(), clean.as_slice()),
+        ("thumbnail exif", clean.as_slice(), exif.as_slice()),
+        ("exif flag", flagged.as_slice(), clean.as_slice()),
+        ("malformed chunk", malformed.as_slice(), clean.as_slice()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let body = json!({
+            "id": format!("00000000-0000-4000-8000-{:012}", index + 0x20),
+            "image": STANDARD.encode(image),
+            "thumbnail": STANDARD.encode(thumb),
+        });
+        for (route, response) in [
+            ("upload", post_shot(&body).send().await?),
+            ("capture", capture(&body).send().await?),
+        ] {
+            assert_eq!(response.status(), 422, "{route} {label}");
+            let error = response.json::<Value>().await?["error"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            if label == "malformed chunk" {
+                assert_eq!(error, "Screenshot is incomplete.", "{route} {label}");
+            } else {
+                assert_eq!(
+                    error, "Screenshot has metadata. Try again.",
+                    "{route} {label}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        p.db.connection.lock().unwrap().query_row(
+            "SELECT count(*) FROM screenshots",
+            [],
+            |row| row.get::<_, usize>(0)
+        )?,
+        stored_before,
+        "rejected metadata is not stored"
+    );
+    let large_upload = json!({"id":"00000000-0000-4000-8000-0000000000a4","image":STANDARD.encode(vec![0; 2 * 1024 * 1024]),"thumbnail":encoded});
+    assert_eq!(
+        post_shot(&large_upload).send().await?.status(),
+        422,
+        "upload accepts bodies past the default 2 MiB, then validates the image"
+    );
+    let oversized = format!(
+        r#"{{"id":"00000000-0000-4000-8000-0000000000a5","image":"{}","thumbnail":"YQ=="}}"#,
+        "a".repeat(9 * 1024 * 1024)
+    );
+    assert!(oversized.len() > 9 * 1024 * 1024);
+    assert_eq!(
+        http.post(format!("{url}/api/screenshots"))
+            .header("host", "games.example.com")
+            .header("origin", "https://games.example.com")
+            .header("cookie", "member=one")
+            .header("content-type", "application/json")
+            .body(oversized)
+            .send()
+            .await?
+            .status(),
+        413
+    );
+    p.db.edit(|d| d.set_operator("one@example.com", true))?;
+    let inspected = req(Method::POST, "/api/screenshots", "one")
+        .header("x-infuser-inspect-group", "away")
+        .json(&uploaded_body)
+        .send()
+        .await?;
+    assert_eq!(inspected.status(), 403);
+    assert_eq!(
+        inspected.json::<Value>().await?["error"],
+        "Return home to see your screenshots."
+    );
+    assert_eq!(
+        http.post(format!("{url}/api/screenshots"))
+            .header("host", "games.example.com")
+            .header("origin", "https://wrong.example")
+            .header("cookie", "member=one")
+            .json(&uploaded_body)
+            .send()
+            .await?
+            .status(),
+        403
+    );
     let bad = json!({"id":"00000000-0000-4000-8000-000000000012","image":"not-an-image","thumbnail":encoded});
     p.db.connection
         .lock()
@@ -366,6 +591,7 @@ async fn captures_rotate_and_attachments_follow_chat_reaction_and_visit_access()
         Ok(())
     })?;
     assert_eq!(capture(&upload).send().await?.status(), 403);
+    assert_eq!(post_shot(&uploaded_body).send().await?.status(), 403);
     // Reopening performs the additive migration safely and retains the ten images.
     let reopened = platform::Database::open(dir.path())?;
     assert_eq!(

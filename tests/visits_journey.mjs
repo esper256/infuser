@@ -78,6 +78,7 @@ try{
       '/_infuser/client-updates.js':'../web/client-updates.js',
       '/_infuser/activity-input.js':'../web/activity-input.js',
       '/_infuser/screenshot-capture.js':'../web/screenshot-capture.js',
+      '/_infuser/screenshot-webp.js':'../web/screenshot-webp.js',
       '/_infuser/telemetry.js':'../web/telemetry.js',
     };
     if(shipped[path])return route.fulfill({contentType:'text/javascript',body:await readFile(new URL(shipped[path],import.meta.url))});

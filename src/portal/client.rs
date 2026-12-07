@@ -19,6 +19,7 @@ pub fn version() -> &'static str {
                 include_str!("../../web/chat-reads.js"),
                 include_str!("../../web/chat-emoji.js"),
                 include_str!("../../web/screenshots.js"),
+                include_str!("../../web/screenshot-webp.js"),
                 include_str!("../../web/vendor/emoji-picker/picker.js"),
                 include_str!("../../web/vendor/emoji-picker/database.js"),
                 include_str!("../../web/vendor/emoji-picker/picker.css"),
