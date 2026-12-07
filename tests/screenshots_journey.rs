@@ -34,6 +34,28 @@ async fn serve(router: Router) -> Result<(String, Server)> {
         })),
     ))
 }
+fn tagged_webp(exif: Option<&[u8]>, xmp: Option<&[u8]>) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut encoder = image_webp::WebPEncoder::new(&mut bytes);
+    if let Some(exif) = exif {
+        encoder.set_exif_metadata(exif.to_vec());
+    }
+    if let Some(xmp) = xmp {
+        encoder.set_xmp_metadata(xmp.to_vec());
+    }
+    encoder.encode(&[255, 0, 0], 1, 1, image_webp::ColorType::Rgb8)?;
+    Ok(bytes)
+}
+fn chunk_names(bytes: &[u8]) -> Vec<&[u8]> {
+    let mut names = Vec::new();
+    let mut offset = 12usize;
+    while offset + 8 <= bytes.len() {
+        names.push(&bytes[offset..offset + 4]);
+        let size = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        offset += 8 + size + (size & 1);
+    }
+    names
+}
 async fn ok(request: reqwest::RequestBuilder) -> Result<Value> {
     let r = request.send().await?;
     let status = r.status();
@@ -390,6 +412,87 @@ async fn captures_rotate_and_attachments_follow_chat_reaction_and_visit_access()
     assert_eq!(
         rejected.json::<Value>().await?["error"],
         "Use a WebP screenshot."
+    );
+    let stored_before: usize = p.db.connection.lock().unwrap().query_row(
+        "SELECT count(*) FROM screenshots",
+        [],
+        |row| row.get(0),
+    )?;
+    let served = ok(req(
+        Method::GET,
+        &format!("/api/screenshots/{uploaded}"),
+        "one",
+    ))
+    .await?;
+    let served_bytes = STANDARD.decode(
+        served["image"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("data:image/webp;base64,")
+            .unwrap(),
+    )?;
+    let served_chunks = chunk_names(&served_bytes);
+    assert!(
+        served_chunks
+            .iter()
+            .all(|name| *name != b"EXIF" && *name != b"XMP "),
+        "a stored screenshot is served without EXIF or XMP"
+    );
+    let clean = STANDARD.decode(encoded.as_bytes())?;
+    let mut exif = tagged_webp(Some(b"GPSLatitude"), None)?;
+    let mut xmp = tagged_webp(None, Some(b"<x:xmpmeta>GPSLatitude</x:xmpmeta>"))?;
+    // Drop the VP8X flag so rejection is from the chunk itself.
+    exif[20] &= !0b0000_1100;
+    xmp[20] &= !0b0000_1100;
+    let mut flagged = tagged_webp(Some(b"GPSLatitude"), None)?;
+    let exif_at = flagged.windows(4).position(|w| w == b"EXIF").unwrap();
+    flagged[exif_at..exif_at + 4].copy_from_slice(b"xxxx");
+    let mut malformed = clean.clone();
+    let mut claimed = u32::from_le_bytes(malformed[16..20].try_into().unwrap());
+    claimed += 64;
+    malformed[16..20].copy_from_slice(&claimed.to_le_bytes());
+    for (index, (label, image, thumb)) in [
+        ("exif", exif.as_slice(), clean.as_slice()),
+        ("xmp", xmp.as_slice(), clean.as_slice()),
+        ("thumbnail exif", clean.as_slice(), exif.as_slice()),
+        ("exif flag", flagged.as_slice(), clean.as_slice()),
+        ("malformed chunk", malformed.as_slice(), clean.as_slice()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let body = json!({
+            "id": format!("00000000-0000-4000-8000-{:012}", index + 0x20),
+            "image": STANDARD.encode(image),
+            "thumbnail": STANDARD.encode(thumb),
+        });
+        for (route, response) in [
+            ("upload", post_shot(&body).send().await?),
+            ("capture", capture(&body).send().await?),
+        ] {
+            assert_eq!(response.status(), 422, "{route} {label}");
+            let error = response.json::<Value>().await?["error"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            if label == "malformed chunk" {
+                assert_eq!(error, "Screenshot is incomplete.", "{route} {label}");
+            } else {
+                assert_eq!(
+                    error, "Screenshot has metadata. Try again.",
+                    "{route} {label}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        p.db.connection.lock().unwrap().query_row(
+            "SELECT count(*) FROM screenshots",
+            [],
+            |row| row.get::<_, usize>(0)
+        )?,
+        stored_before,
+        "rejected metadata is not stored"
     );
     let large_upload = json!({"id":"00000000-0000-4000-8000-0000000000a4","image":STANDARD.encode(vec![0; 2 * 1024 * 1024]),"thumbnail":encoded});
     assert_eq!(

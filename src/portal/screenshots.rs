@@ -65,6 +65,58 @@ struct Upload {
     image: String,
     thumbnail: String,
 }
+fn le_u32(bytes: &[u8]) -> Result<usize> {
+    let raw: [u8; 4] = bytes
+        .try_into()
+        .map_err(|_| fault(422, "Screenshot is incomplete."))?;
+    Ok(u32::from_le_bytes(raw) as usize)
+}
+/// EXIF and XMP can carry phone GPS. ICCP is only a color profile, and the
+/// canvas encoder does not need it, so a profile chunk stays allowed.
+fn metadata_free(bytes: &[u8]) -> Result<()> {
+    ensure!(
+        bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP",
+        fault(422, "Use a WebP screenshot.")
+    );
+    let riff_size = le_u32(&bytes[4..8])?;
+    ensure!(
+        riff_size == bytes.len() - 8,
+        fault(422, "Screenshot is incomplete.")
+    );
+    let mut offset = 12usize;
+    while offset < bytes.len() {
+        ensure!(
+            bytes.len() - offset >= 8,
+            fault(422, "Screenshot is incomplete.")
+        );
+        let fourcc = &bytes[offset..offset + 4];
+        let size = le_u32(&bytes[offset + 4..offset + 8])?;
+        let padded = size
+            .checked_add(size & 1)
+            .ok_or_else(|| fault(422, "Screenshot is incomplete."))?;
+        let payload = offset
+            .checked_add(8)
+            .ok_or_else(|| fault(422, "Screenshot is incomplete."))?;
+        let next = payload
+            .checked_add(padded)
+            .ok_or_else(|| fault(422, "Screenshot is incomplete."))?;
+        ensure!(next <= bytes.len(), fault(422, "Screenshot is incomplete."));
+        ensure!(
+            fourcc != b"EXIF" && fourcc != b"XMP ",
+            fault(422, "Screenshot has metadata. Try again.")
+        );
+        if fourcc == b"VP8X" {
+            // VP8X is a 10-byte header. Bit 2 is XMP and bit 3 is EXIF.
+            ensure!(size == 10, fault(422, "Screenshot is incomplete."));
+            ensure!(
+                bytes[payload] & 0b0000_1100 == 0,
+                fault(422, "Screenshot has metadata. Try again.")
+            );
+        }
+        offset = next;
+    }
+    Ok(())
+}
 fn decode(encoded: &str, limit: usize, pixels: u64, side: u32) -> Result<(Vec<u8>, u32, u32)> {
     ensure!(
         encoded.len() <= limit * 4 / 3 + 4,
@@ -74,6 +126,7 @@ fn decode(encoded: &str, limit: usize, pixels: u64, side: u32) -> Result<(Vec<u8
         .decode(encoded)
         .map_err(|_| fault(422, "Invalid screenshot."))?;
     ensure!(bytes.len() <= limit, fault(413, "Screenshot is too large."));
+    metadata_free(&bytes)?;
     let mut decoder =
         WebPDecoder::new(Cursor::new(&bytes)).map_err(|_| fault(422, "Use a WebP screenshot."))?;
     let (w, h) = decoder.dimensions();
