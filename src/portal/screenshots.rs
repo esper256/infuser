@@ -3,25 +3,39 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use image_webp::WebPDecoder;
 use std::io::Cursor;
 
+const BODY_LIMIT: usize = 9 * 1024 * 1024;
+static DECODING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+fn javascript(body: &'static str) -> impl IntoResponse {
+    (
+        [
+            ("content-type", "text/javascript"),
+            ("cache-control", "no-cache"),
+        ],
+        body,
+    )
+}
+
 pub(super) fn routes() -> Router<Platform> {
     Router::new()
         .route(
             "/_infuser/screenshot-capture.js",
-            get(|| async {
-                (
-                    [
-                        ("content-type", "text/javascript"),
-                        ("cache-control", "no-cache"),
-                    ],
-                    include_str!("../../web/screenshot-capture.js"),
-                )
-            }),
+            get(|| async { javascript(include_str!("../../web/screenshot-capture.js")) }),
         )
-        .route("/api/screenshots", get(list))
+        .route(
+            "/_infuser/screenshot-webp.js",
+            get(|| async { javascript(include_str!("../../web/screenshot-webp.js")) }),
+        )
+        .route(
+            "/api/screenshots",
+            get(list)
+                .post(upload)
+                .layer(DefaultBodyLimit::max(BODY_LIMIT)),
+        )
         .route("/api/screenshots/{id}", get(image))
         .route(
             "/_infuser/screenshots",
-            post(capture).layer(DefaultBodyLimit::max(9 * 1024 * 1024)),
+            post(capture).layer(DefaultBodyLimit::max(BODY_LIMIT)),
         )
         .route(
             "/assets/screenshots.js",
@@ -30,6 +44,16 @@ pub(super) fn routes() -> Router<Platform> {
                     &h,
                     "text/javascript",
                     include_bytes!("../../web/screenshots.js"),
+                )
+            }),
+        )
+        .route(
+            "/assets/screenshot-webp.js",
+            get(|h: HeaderMap| async move {
+                conditional::static_asset(
+                    &h,
+                    "text/javascript",
+                    include_bytes!("../../web/screenshot-webp.js"),
                 )
             }),
         )
@@ -69,35 +93,33 @@ fn decode(encoded: &str, limit: usize, pixels: u64, side: u32) -> Result<(Vec<u8
         .map_err(|_| fault(422, "Screenshot is incomplete."))?;
     Ok((bytes, w, h))
 }
-async fn capture(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Upload>) -> Answer {
-    static DECODING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let _permit = DECODING
-        .try_acquire()
-        .map_err(|_| fault(429, "Another screenshot is saving. Try again shortly."))?;
-    p.origin(&h, host(&h))?;
-    let (_, launch) = p.game(&h)?;
+fn stored_id(owner: &str, marker: &str, body: &Upload) -> Result<String> {
     ensure!(
         body.id.len() == 36 && body.id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'),
         fault(422, "Invalid screenshot ID.")
     );
     // The client supplies a retry nonce, never the stored image's identity.
     // Evicted IDs cannot be reused to replace an old attachment with new pixels.
-    let id = hash(&format!(
+    Ok(hash(&format!(
         "{}:{}:{}:{}:{}",
-        launch.email,
-        launch.app,
+        owner,
+        marker,
         body.id,
         hash(&body.image),
         hash(&body.thumbnail)
-    ));
-    let stored_id = id.clone();
-    let upload = tokio::task::spawn_blocking(move || -> Result<_> {
+    )))
+}
+async fn decoded(body: Upload, id: String) -> Result<platform::screenshots::ScreenshotUpload> {
+    let permit = DECODING
+        .try_acquire()
+        .map_err(|_| fault(429, "Another screenshot is saving. Try again shortly."))?;
+    tokio::task::spawn_blocking(move || -> Result<_> {
         // Keep decoding bounded even if the requesting browser disconnects.
-        let _permit = _permit;
+        let _permit = permit;
         let (image, width, height) = decode(&body.image, 6 * 1024 * 1024, 8_294_400, 4096)?;
         let (thumbnail, _, _) = decode(&body.thumbnail, 96 * 1024, 320 * 320, 320)?;
         Ok(platform::screenshots::ScreenshotUpload {
-            id: stored_id,
+            id,
             image,
             thumbnail,
             width,
@@ -105,18 +127,38 @@ async fn capture(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Uploa
         })
     })
     .await
-    .map_err(anyhow::Error::from)??;
+    .map_err(anyhow::Error::from)?
+}
+async fn capture(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Upload>) -> Answer {
+    p.origin(&h, host(&h))?;
+    let (_, launch) = p.game(&h)?;
+    let id = stored_id(&launch.email, &launch.app, &body)?;
+    let upload = decoded(body, id.clone()).await?;
     // Recheck the live launch after decoding; visits may have ended meanwhile.
     p.game(&h)?;
     p.db.screenshot_store(&launch.email, &launch.app, upload)?;
     Ok(reply(json!({"id":id,"saved":true})))
 }
-async fn list(State(p): State<Platform>, h: HeaderMap) -> Answer {
-    let owner = p.member(&h, false).await?;
+async fn gallery_owner(p: &Platform, h: &HeaderMap) -> Result<String> {
+    let owner = p.member(h, false).await?;
     ensure!(
         !h.contains_key(groups::INSPECT),
         fault(403, "Return home to see your screenshots.")
     );
+    Ok(owner)
+}
+async fn upload(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Upload>) -> Answer {
+    let owner = gallery_owner(&p, &h).await?;
+    p.origin(&h, host(&h))?;
+    let id = stored_id(&owner, platform::screenshots::UPLOADED_APP, &body)?;
+    let stored = decoded(body, id.clone()).await?;
+    // Membership can be disabled while the image decodes.
+    let owner = gallery_owner(&p, &h).await?;
+    p.db.screenshot_store(&owner, platform::screenshots::UPLOADED_APP, stored)?;
+    Ok(reply(json!({"id":id,"saved":true})))
+}
+async fn list(State(p): State<Platform>, h: HeaderMap) -> Answer {
+    let owner = gallery_owner(&p, &h).await?;
     Ok(reply(p.db.screenshot_list(&owner)?))
 }
 #[derive(Deserialize)]

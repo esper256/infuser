@@ -373,6 +373,10 @@ async fn remove_containers(p: &Platform, plan: &Plan) -> Result<()> {
 }
 
 fn purge(data: &mut platform::Data, tx: &rusqlite::Transaction<'_>, app: &str) -> Result<()> {
+    // Uploaded photos share the screenshots table under a sentinel that is not a game.
+    if app == platform::screenshots::UPLOADED_APP {
+        return Ok(());
+    }
     let ids = runtime_ids(data, app);
     let ids_json = serde_json::to_string(&ids)?;
     let shots = {

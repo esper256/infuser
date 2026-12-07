@@ -3,6 +3,10 @@ use super::*;
 use crate::portal::fault;
 use serde_json::{Value, json};
 
+/// Clubhouse uploads have no game. This is not a valid app id (`slug` requires a
+/// leading letter), so deleting a game never matches these rows.
+pub const UPLOADED_APP: &str = "-";
+
 pub(super) fn initialize(c: &Connection) -> Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS screenshots (
       sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
@@ -106,7 +110,11 @@ impl Database {
     pub fn screenshot_list(&self, owner: &str) -> Result<Value> {
         let c = self.connection.lock().unwrap();
         let mut s=c.prepare("SELECT id,app,created,width,height FROM screenshots WHERE owner=?1 ORDER BY sequence DESC LIMIT 10")?;
-        let rows=s.query_map([owner],|r|Ok(json!({"id":r.get::<_,String>(0)?,"app":r.get::<_,String>(1)?,"created":r.get::<_,u64>(2)?,"width":r.get::<_,u32>(3)?,"height":r.get::<_,u32>(4)?})))?;
+        let rows=s.query_map([owner],|r|{
+            let app=r.get::<_,String>(1)?;
+            // JSON null so an upload is not mistaken for a game id.
+            Ok(json!({"id":r.get::<_,String>(0)?,"app":(app!=UPLOADED_APP).then_some(app),"created":r.get::<_,u64>(2)?,"width":r.get::<_,u32>(3)?,"height":r.get::<_,u32>(4)?}))
+        })?;
         Ok(json!({"screenshots":rows.collect::<rusqlite::Result<Vec<_>>>()?,"limit":10}))
     }
     #[allow(clippy::too_many_arguments)]
