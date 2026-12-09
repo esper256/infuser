@@ -81,25 +81,24 @@ up to 48 characters, beginning with a letter. Upload a UTF-8 `index.html` includ
 declaration, or `/_infuser/sdk.js` for legacy builds; the CLI adds it for you.
 The `index.html` upload still returns 200 when that script tag is absent. Its JSON then
 includes `warnings` with code `missing_sdk_script` and the required `script` path.
-Publish still rejects the build until `index.html` has a `<script>` element whose
-`src` is that path. A mention in a comment, a longer name such as `sdk.js.map`, or
-the same markup inside `<script>`, `<style>`, `<template>`, `<textarea>`,
-`<noscript>`, or `<title>` does not count.
+Publish still rejects the build until `index.html` loads that path from a `<script src>`
+or from an inline module `import` / `import()`. A `./` path and an absolute URL whose
+path is that script count. A comment, a longer name such as `sdk.js.map`, or the same
+markup inside `<template>`, `<textarea>`, `<noscript>`, `<style>`, or `<title>` does not.
 Files are limited to 128 MiB, builds to 512 MiB and 8,192 files, and each app to 12 builds.
-An upload that sends no bytes for 240 seconds is closed. When the request includes
-Content-Length, the deadline is the longer of 240 seconds and the time to send
-`min(Content-Length, the per-file maximum)` at 32,000 bytes per second (256 kbit/s),
-plus 120 seconds. A body longer than the declared length is rejected. A declared
-length above the per-file maximum (128 MiB for a web file, 16 MiB for server source)
-is rejected immediately. A 79 MB file is therefore allowed about 43 minutes. With no
-Content-Length, including a chunked body, the 240-second silence limit still applies.
-After those 240 seconds the server also closes the upload once the elapsed time is
-longer than that same budget for the bytes received so far, so a trickle cannot hold
-an upload slot for the maximum-file budget. The publisher CLI sends Content-Length
-and sets each file's request timeout to that budget for the file's real size, so the
-client and the server agree. The separate publish request still
-waits 240 seconds, which covers server compression of files up to 64 MiB. Larger files,
-and an uploaded `.br` or `.gz`, are not compressed again on that request.
+An upload that sends no bytes for 240 seconds is closed. After those 240 seconds the
+server also closes it when the elapsed time is longer than the budget for the bytes
+received so far: the longer of 240 seconds and the time to send those bytes at 32,000
+bytes per second (256 kbit/s), plus 120 seconds. That rule is the same with or without
+Content-Length, so declaring a large length and trickling bytes cannot hold an upload
+slot for the maximum-file budget. Content-Length only caps the deadline at that budget
+for `min(Content-Length, the per-file maximum)`. A declared length above the maximum
+(128 MiB for a web file, 16 MiB for server source) is rejected before an upload slot
+is taken. A 79 MB file sent at that minimum rate is allowed about 43 minutes. The
+publisher CLI sends Content-Length and sets each file's request timeout to the budget
+for the file's real size, so the client and the server agree. The separate publish
+request still waits 240 seconds, which covers server compression of files up to 64 MiB.
+Larger files, and an uploaded `.br` or `.gz`, are not compressed again on that request.
 The installation also has an aggregate content budget and a free-disk reserve.
 Drafts can be resumed by checking the file inventory. Published files are immutable.
 No arbitrary remote URLs are fetched and no build scripts execute on the host.

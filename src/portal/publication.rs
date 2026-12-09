@@ -69,6 +69,23 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
     if let Err(error) = authorization {
         return Error(error).into_response();
     }
+    // Reject a bad or over-cap length before the slot and the app lock, so a
+    // header cannot hold either while the body is refused.
+    let upload = if route.ends_with("/files/{*path}") {
+        let limit = if route.contains("/server/files/") {
+            crate::server_package::SOURCE_FILE_BYTES as u64
+        } else {
+            limits::FILE_BYTES
+        };
+        match content_length_header(&parts.headers)
+            .and_then(|declared| capped_content_length(declared, limit))
+        {
+            Ok(declared) => Some((limit, declared)),
+            Err(error) => return Error(error).into_response(),
+        }
+    } else {
+        None
+    };
     let Ok(slot) = p.publication_slots.clone().try_acquire_owned() else {
         let mut response = Error(fault(
             503,
@@ -124,16 +141,7 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
             }
         };
     parts.extensions.insert(guard.clone());
-    if route.ends_with("/files/{*path}") {
-        let limit = if route.contains("/server/files/") {
-            crate::server_package::SOURCE_FILE_BYTES as u64
-        } else {
-            limits::FILE_BYTES
-        };
-        let declared = match content_length_header(&parts.headers) {
-            Ok(value) => value,
-            Err(error) => return Error(error).into_response(),
-        };
+    if let Some((limit, declared)) = upload {
         match stage(&p, body, limit, declared).await {
             Ok(staged) => {
                 parts.extensions.insert(staged);
@@ -342,61 +350,42 @@ fn capped_content_length(declared: Option<u64>, limit: u64) -> Result<Option<u64
     Ok(Some(declared.min(limit)))
 }
 
-fn account_upload_chunk(
-    bytes: u64,
-    chunk_len: u64,
-    limit: u64,
-    declared: Option<u64>,
-) -> Result<u64> {
-    let bytes = bytes.saturating_add(chunk_len);
-    anyhow::ensure!(bytes <= limit, fault(413, "file exceeds the upload limit"));
-    if let Some(declared) = declared {
-        anyhow::ensure!(
-            bytes <= declared,
-            fault(400, "Upload is longer than Content-Length.")
-        );
-    }
-    Ok(bytes)
-}
-
-/// How long to wait for the next chunk before rechecking.
+/// How long to wait for the next chunk, or fail when the transfer is already over.
 ///
-/// `Err` means the upload is already over the idle limit or the size budget.
-/// A shorter `Ok` is only a wake-up: chunked transfers recheck the bytes
-/// received so far, and silence is still the full idle interval.
+/// One rule for a declared length and a chunked body. Silence of 240 seconds
+/// fails. After that floor, so does a pace slower than the budget for the bytes
+/// received so far. `cap_bytes` is `min(Content-Length, the route limit)`, or
+/// the route limit when the length is absent, and caps the whole transfer.
 fn next_upload_wait(
     elapsed: std::time::Duration,
     since_byte: std::time::Duration,
     bytes_received: u64,
-    declared: Option<u64>,
+    cap_bytes: u64,
 ) -> Result<std::time::Duration, ()> {
     let idle = std::time::Duration::from_secs(limits::UPLOAD_IDLE_SECONDS);
     if since_byte >= idle {
         return Err(());
     }
-    let idle_left = idle - since_byte;
-    let wait = if let Some(declared) = declared {
-        let budget = std::time::Duration::from_secs(limits::upload_budget_seconds(declared));
-        if elapsed >= budget {
-            return Err(());
-        }
-        idle_left.min(budget - elapsed)
-    } else {
-        let floor = std::time::Duration::from_secs(limits::REQUEST_SECONDS);
-        let allowed = std::time::Duration::from_secs(limits::upload_budget_seconds(bytes_received));
-        // The budget is already at least the floor. The extra comparison keeps
-        // the rate check from applying during the first 240 seconds.
-        if elapsed > floor && elapsed > allowed {
-            return Err(());
-        }
-        let until_over = allowed.saturating_sub(elapsed) + std::time::Duration::from_millis(1);
-        idle_left.min(until_over)
-    };
-    Ok(wait.max(std::time::Duration::from_millis(1)))
+    let floor = std::time::Duration::from_secs(limits::REQUEST_SECONDS);
+    let pace = std::time::Duration::from_secs(limits::upload_budget_seconds(bytes_received));
+    if elapsed > floor && elapsed > pace {
+        return Err(());
+    }
+    let cap = std::time::Duration::from_secs(limits::upload_budget_seconds(cap_bytes));
+    if elapsed >= cap {
+        return Err(());
+    }
+    let until_pace = pace.saturating_sub(elapsed) + std::time::Duration::from_millis(1);
+    let until_cap = cap - elapsed;
+    Ok(idle
+        .saturating_sub(since_byte)
+        .min(until_pace)
+        .min(until_cap)
+        .max(std::time::Duration::from_millis(1)))
 }
 
 async fn stage(p: &Platform, body: Body, limit: u64, declared: Option<u64>) -> Result<Staged> {
-    let declared = capped_content_length(declared, limit)?;
+    let cap_bytes = declared.unwrap_or(limit);
     let root = p.config().controller.state_dir.join("upload-staging");
     tokio::fs::create_dir_all(&root).await?;
     let enabled = p.storage_enabled();
@@ -409,10 +398,9 @@ async fn stage(p: &Platform, body: Body, limit: u64, declared: Option<u64>) -> R
     let started = tokio::time::Instant::now();
     let mut last_byte = started;
     loop {
-        let wait = next_upload_wait(started.elapsed(), last_byte.elapsed(), bytes, declared)
+        let wait = next_upload_wait(started.elapsed(), last_byte.elapsed(), bytes, cap_bytes)
             .map_err(|_| fault(408, "Upload timed out; retry the file."))?;
-        // Dropping this wait leaves the body stream in place. A chunked upload
-        // wakes early to enforce the rate, which is not the idle timeout.
+        // The sleep is a recheck, not a failure. Dropping it leaves the body stream.
         let chunk = tokio::select! {
             biased;
             chunk = input.next() => chunk,
@@ -424,7 +412,8 @@ async fn stage(p: &Platform, body: Body, limit: u64, declared: Option<u64>) -> R
             continue;
         }
         last_byte = tokio::time::Instant::now();
-        bytes = account_upload_chunk(bytes, chunk.len() as u64, limit, declared)?;
+        bytes = bytes.saturating_add(chunk.len() as u64);
+        anyhow::ensure!(bytes <= limit, fault(413, "file exceeds the upload limit"));
         if enabled {
             reservation.check(p, &root)?;
         }
@@ -1703,106 +1692,59 @@ mod storage_tests {
     }
 
     #[test]
-    fn content_length_budget_follows_the_declared_size() {
+    fn declared_length_cannot_trickle_past_bytes_received() {
         use std::time::Duration;
-        let tiny = next_upload_wait(Duration::ZERO, Duration::ZERO, 0, Some(16)).unwrap();
-        assert_eq!(tiny, Duration::from_secs(limits::REQUEST_SECONDS));
+        let floor = Duration::from_secs(limits::REQUEST_SECONDS);
+        let max = limits::FILE_BYTES;
+        // A declared maximum still dies once 240s have passed and almost no bytes arrived.
         assert!(
             next_upload_wait(
-                Duration::from_secs(limits::REQUEST_SECONDS),
+                floor + Duration::from_secs(1),
                 Duration::from_secs(1),
-                16,
-                Some(16),
+                1,
+                max
             )
             .is_err()
         );
-        let cap = limits::upload_budget_seconds(limits::FILE_BYTES);
-        assert!(cap > limits::REQUEST_SECONDS + 1);
+        // The same instant is fine while the bytes received justify the pace.
         assert!(
             next_upload_wait(
-                Duration::from_secs(limits::REQUEST_SECONDS + 1),
+                floor + Duration::from_secs(1),
                 Duration::from_secs(1),
-                1,
-                Some(limits::FILE_BYTES),
+                4_000_000,
+                max
             )
             .is_ok()
         );
+        // The declared size remains an overall cap, including for a tiny file.
+        assert!(next_upload_wait(floor, Duration::from_secs(1), 16, 16).is_err());
+        let cap = limits::upload_budget_seconds(max);
         assert!(
-            next_upload_wait(
-                Duration::from_secs(cap),
-                Duration::from_secs(1),
-                limits::FILE_BYTES,
-                Some(limits::FILE_BYTES),
-            )
-            .is_err()
+            next_upload_wait(Duration::from_secs(cap), Duration::from_secs(1), max, max).is_err()
         );
-        // On pace, the next wake is the grace checkpoint, not a failure.
         let on_pace = next_upload_wait(
             Duration::from_secs(1_000),
             Duration::from_secs(1),
             32_000 * 1_000,
-            None,
+            max,
         )
         .unwrap();
         assert_eq!(on_pace, Duration::from_secs(120) + Duration::from_millis(1));
-    }
-
-    #[test]
-    fn chunked_trickle_stops_after_the_floor_and_silence_still_ends_it() {
-        use std::time::Duration;
-        assert!(
-            next_upload_wait(
-                Duration::from_secs(limits::REQUEST_SECONDS),
-                Duration::from_secs(1),
-                1,
-                None,
-            )
-            .is_ok()
-        );
-        assert!(
-            next_upload_wait(
-                Duration::from_secs(limits::REQUEST_SECONDS + 1),
-                Duration::from_secs(1),
-                1,
-                None,
-            )
-            .is_err()
-        );
-        assert!(
-            next_upload_wait(
-                Duration::from_secs(limits::REQUEST_SECONDS + 1),
-                Duration::from_secs(1),
-                4_000_000,
-                None,
-            )
-            .is_ok()
-        );
-        assert!(
-            next_upload_wait(Duration::from_secs(10_000), Duration::from_secs(1), 1, None,)
-                .is_err()
-        );
+        // The first 240 seconds are not a rate failure, and silence still is.
+        assert!(next_upload_wait(floor, Duration::from_secs(1), 1, max).is_ok());
         assert!(
             next_upload_wait(
                 Duration::from_secs(30),
                 Duration::from_secs(limits::UPLOAD_IDLE_SECONDS),
                 50_000_000,
-                None,
-            )
-            .is_err()
-        );
-        assert!(
-            next_upload_wait(
-                Duration::from_secs(30),
-                Duration::from_secs(limits::UPLOAD_IDLE_SECONDS),
-                1,
-                Some(limits::FILE_BYTES),
+                max
             )
             .is_err()
         );
     }
 
     #[test]
-    fn declared_length_rejects_a_longer_body_and_an_oversize_header() {
+    fn content_length_over_the_cap_is_rejected_before_any_body() {
         let over_header = capped_content_length(Some(limits::FILE_BYTES + 1), limits::FILE_BYTES);
         assert_eq!(
             over_header
@@ -1820,19 +1762,6 @@ mod storage_tests {
             capped_content_length(None, limits::FILE_BYTES).unwrap(),
             None
         );
-        let too_long = account_upload_chunk(3, 1, 100, Some(3)).unwrap_err();
-        assert_eq!(too_long.downcast_ref::<Fault>().unwrap().status, 400);
-        assert!(
-            too_long
-                .downcast_ref::<Fault>()
-                .unwrap()
-                .message
-                .contains("Content-Length")
-        );
-        let over_limit = account_upload_chunk(100, 1, 100, Some(100)).unwrap_err();
-        assert_eq!(over_limit.downcast_ref::<Fault>().unwrap().status, 413);
-        assert_eq!(account_upload_chunk(2, 1, 100, Some(3)).unwrap(), 3);
-
         let mut headers = HeaderMap::new();
         assert_eq!(content_length_header(&headers).unwrap(), None);
         headers.insert(header::CONTENT_LENGTH, " 16 ".parse().unwrap());
