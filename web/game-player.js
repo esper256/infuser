@@ -77,7 +77,7 @@ function onViewportResize(){syncResolutionButton();fitViewport();}
 if(typeof ResizeObserver!=='undefined')new ResizeObserver(onViewportResize).observe(viewport);
 addEventListener('resize',onViewportResize);
 let sessionEnded=false;
-let deviceFrame=null,deviceOrigin=null,deviceReady=false;
+let deviceFrame=null,deviceOrigin=null,relayLive=false,deviceMemory=null,deviceProfile=null;
 const deviceQueue=[],deviceLocal=new Set(),deviceForwarded=new Map();
 let deviceSeq=0,onDeviceReady=null;
 const DEVICE_OPS=new Set(['get','set','remove','all','persisted']);
@@ -86,9 +86,22 @@ function postToRelay(message){
   deviceFrame.contentWindow.postMessage(message,deviceOrigin);
   return true;
 }
+function answerFromMemory(item){
+  try{
+    if(item.op==='get')replyToGame(item.gameId,{ok:true,value:deviceMemory.get(item.key),persisted:false});
+    else if(item.op==='set')replyToGame(item.gameId,{ok:true,persisted:deviceMemory.set(item.key,item.value).persisted});
+    else if(item.op==='remove')replyToGame(item.gameId,{ok:true,persisted:deviceMemory.remove(item.key).persisted});
+    else if(item.op==='all')replyToGame(item.gameId,{ok:true,value:deviceMemory.all(),persisted:false});
+    else if(item.op==='persisted')replyToGame(item.gameId,{ok:true,persisted:false});
+    else if(item.op==='resolution-set')deviceMemory.setResolution(item.value);
+  }catch(error){
+    if(!item.local)replyToGame(item.gameId,{ok:false,error:{message:error.message||'Device settings failed.',code:error.code||'device_unavailable'}});
+  }
+}
 function flushDeviceQueue(){
-  if(!deviceReady)return;
+  if(!relayLive&&!deviceMemory)return;
   for(const item of deviceQueue.splice(0)){
+    if(!relayLive){answerFromMemory(item);continue;}
     const id=(item.local?'player-':'game-')+(++deviceSeq);
     if(item.local)deviceLocal.add(id);else deviceForwarded.set(id,item.gameId);
     const message={type:'infuser-device',id,op:item.op};
@@ -96,6 +109,18 @@ function flushDeviceQueue(){
     if(item.value!==undefined)message.value=item.value;
     postToRelay(message);
   }
+}
+async function startMemoryFallback(){
+  if(relayLive||deviceMemory||!currentAppId||!deviceProfile)return;
+  try{
+    const {createDeviceStore,memoryStorage}=await import('/_infuser/sdk/v1/device-store.js');
+    if(relayLive||deviceMemory)return;
+    deviceMemory=createDeviceStore(memoryStorage(),{app:currentAppId,profile:deviceProfile,persisted:false});
+  }catch{
+    const unavailable=()=>{const error=new Error('Device settings are unavailable in this player.');error.code='device_unavailable';throw error;};
+    deviceMemory={get:unavailable,set:unavailable,remove:unavailable,all(){return {};},setResolution(){return {persisted:false};}};
+  }
+  flushDeviceQueue();
 }
 function replyToGame(id,result){
   const message={type:'infuser-device-result',id,ok:result.ok===true,persisted:result.persisted===true};
@@ -145,9 +170,17 @@ function deviceRelayUrl(session){
   let library;
   try{library=new URL(session.library_url);}catch{return null;}
   if(library.protocol!=='https:'&&library.protocol!=='http:')return null;
+  deviceProfile=profile;
   const url=new URL('/device-settings',library.origin);
-  url.hash=new URLSearchParams({app:currentAppId,profile}).toString();
+  url.hash=new URLSearchParams({app:currentAppId,profile,parent:location.origin}).toString();
   return url;
+}
+function applyStoredResolution(resolution){
+  if(sessionEnded||resolutionTouched||(resolution!=='hd'&&resolution!=='max'))return;
+  hdCap=resolution!=='max';
+  syncResolutionButton();
+  fitViewport();
+  try{game.contentWindow?.dispatchEvent(new Event('resize'));}catch{}
 }
 function openDeviceRelay(url){
   deviceOrigin=url.origin;
@@ -160,7 +193,10 @@ function openDeviceRelay(url){
   const pending=new Promise(resolve=>{
     let settled=false;
     const finish=info=>{if(!settled){settled=true;resolve(info);}};
-    setTimeout(()=>finish(null),800);
+    setTimeout(()=>{
+      if(!relayLive)void startMemoryFallback();
+      finish(null);
+    },800);
     onDeviceReady=finish;
   });
   deviceFrame.src=url.href;
@@ -186,14 +222,21 @@ addEventListener('message',event=>{
   const data=event.data;
   if(!data||typeof data!=='object')return;
   if(data.type==='infuser-device-ready'){
-    deviceReady=true;
+    if(sessionEnded)return;
     const resolution=data.resolution==='hd'||data.resolution==='max'?data.resolution:null;
-    if(!resolution&&!resolutionTouched){
-      const legacy=legacyResolution();
-      if(legacy)enqueueDevice({local:true,op:'resolution-set',value:legacy});
+    applyStoredResolution(resolution);
+    if(!deviceMemory){
+      relayLive=true;
+      if(!resolution&&!resolutionTouched){
+        const legacy=legacyResolution();
+        if(legacy){
+          applyStoredResolution(legacy);
+          enqueueDevice({local:true,op:'resolution-set',value:legacy});
+        }
+      }
+      onDeviceReady?.({persisted:data.persisted===true,resolution});
+      flushDeviceQueue();
     }
-    onDeviceReady?.({persisted:data.persisted===true,resolution});
-    flushDeviceQueue();
     return;
   }
   if(data.type!=='infuser-device-result'||typeof data.id!=='string')return;
@@ -489,7 +532,7 @@ try{
     if(sessionEnded)return;
     sessionEnded=true;tabNotice.hidden=true;
     chatFrame?.remove();muteChat.hidden=true;
-    deviceFrame?.remove();deviceFrame=null;deviceReady=false;
+    deviceFrame?.remove();deviceFrame=null;relayLive=false;
     diagnostics?.link('launch').set('ended',linkReason,{status:httpStatus});
     clearInterval(hookTimer);clearInterval(checkTimer);
     gameOrientation=null;releaseOrientation();game.inert=true;
@@ -544,13 +587,14 @@ try{
     game.contentWindow.focus();
     startChatOverlay();
   },{once:true});
-  const stored=await deviceSettled;
-  if(!resolutionTouched){
-    const mode=stored?.resolution||legacyResolution()||(session.manifest?.resolution==='native'?'max':'hd');
-    hdCap=mode!=='max';
-  }
-  syncResolutionButton();
-  game.hidden=false;fitViewport();game.src='/'+location.search;
+  function openGame(stored){
+    if(sessionEnded)return;
+    if(!resolutionTouched){
+      const mode=stored?.resolution||legacyResolution()||(session.manifest?.resolution==='native'?'max':'hd');
+      hdCap=mode!=='max';
+    }
+    syncResolutionButton();
+    game.hidden=false;fitViewport();game.src='/'+location.search;
   if(session.visit){
     let checking=false;
     async function check(){
@@ -577,6 +621,8 @@ try{
     checkTimer=setInterval(check,5000);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)void check();});
   }
+  }
+  openGame(await deviceSettled);
 }catch(error){diagnostics?.loadFailed(error);title.textContent='Game unavailable';message(error.message);}
 const connection=document.createElement('span');connection.id='connection';connection.hidden=true;
 connection.setAttribute('role','img');button.before(connection);

@@ -5,6 +5,7 @@ import {DeviceSettingsError, createDeviceStore, memoryStorage, validAppId, valid
 const params = new URLSearchParams(location.hash.slice(1));
 const app = params.get('app') || '';
 const profile = params.get('profile') || '';
+const parentOrigin = params.get('parent') || '';
 const opened = validAppId(app) && validProfile(profile);
 const queue = [];
 let ready = false;
@@ -73,11 +74,13 @@ async function boot() {
     catch { store = null; }
   }
   ready = true;
-  parent.postMessage({
-    type: 'infuser-device-ready',
-    persisted: store?.persisted === true,
-    resolution: store?.resolution() ?? null,
-  }, '*');
+  if (parentOriginOk(parentOrigin)) {
+    parent.postMessage({
+      type: 'infuser-device-ready',
+      persisted: store?.persisted === true,
+      resolution: store?.resolution() ?? null,
+    }, parentOrigin);
+  }
   for (const event of queue.splice(0)) handle(event);
 }
 

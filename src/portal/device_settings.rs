@@ -1,5 +1,9 @@
 //! Library-origin page that holds one game's device settings in localStorage.
 //! The player embeds it. Values never reach the server.
+//!
+//! `session_auth` only gates `/api/*` on this host, so this page and its
+//! scripts load with no Library session. Guests, Join friend, and visits can
+//! embed them. The page has no server data.
 use super::*;
 
 pub(super) async fn page(State(p): State<Platform>, h: HeaderMap) -> Answer {

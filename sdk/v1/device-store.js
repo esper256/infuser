@@ -111,20 +111,47 @@ function readSettings(value) {
   return settings;
 }
 
+function readBlob(raw) {
+  const empty = {settings: Object.create(null), resolution: null};
+  if (!raw) return empty;
+  try {
+    const parsed = JSON.parse(raw);
+    const resolution = parsed?.platform?.resolution;
+    return {
+      settings: readSettings(parsed?.settings),
+      resolution: resolution === 'hd' || resolution === 'max' ? resolution : null,
+    };
+  } catch {
+    return empty;
+  }
+}
+
 export function createDeviceStore(storage, {app, profile, persisted}) {
   const key = storageKey(app, profile);
+  let durable = persisted === true;
   let state = {settings: Object.create(null), resolution: null};
-  let raw = null;
-  try { raw = storage.getItem(key); }
-  catch { persisted = false; }
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw);
-      state.settings = readSettings(parsed?.settings);
-      const resolution = parsed?.platform?.resolution;
-      if (resolution === 'hd' || resolution === 'max') state.resolution = resolution;
-    } catch { /* A corrupt entry is replaced on the next write. */ }
+
+  // Re-read on every operation. A cached blob would let a second tab, or the
+  // HD/MAX toggle, overwrite keys it never saw.
+  function load() {
+    let raw = null;
+    try { raw = storage.getItem(key); }
+    catch {
+      durable = false;
+      state = {settings: Object.create(null), resolution: null};
+      return state;
+    }
+    state = readBlob(raw);
+    return state;
   }
+  load();
+  try {
+    if (typeof window !== 'undefined' && window.localStorage === storage) {
+      window.addEventListener('storage', event => {
+        if (event.key === key || event.key === null) load();
+      });
+    }
+  } catch { /* Blocked storage cannot be subscribed. Ops re-read anyway. */ }
 
   function commit(next) {
     const payload = {v: 1, settings: next.settings};
@@ -137,15 +164,17 @@ export function createDeviceStore(storage, {app, profile, persisted}) {
   }
 
   return {
-    get persisted() { return persisted === true; },
+    get persisted() { return durable; },
     get(name) {
       validKey(name);
-      return Object.hasOwn(state.settings, name) ? state.settings[name] : null;
+      const current = load();
+      return Object.hasOwn(current.settings, name) ? current.settings[name] : null;
     },
     set(name, value) {
       validKey(name);
       const parsed = jsonValue(value);
-      const settings = copySettings(state.settings);
+      const current = load();
+      const settings = copySettings(current.settings);
       if (!Object.hasOwn(settings, name) && Object.keys(settings).length >= LIMITS.maxKeys) {
         fail(`This game can store at most ${LIMITS.maxKeys} device settings.`, 'device_quota');
       }
@@ -153,28 +182,30 @@ export function createDeviceStore(storage, {app, profile, persisted}) {
       if (byteLength(settings) > LIMITS.maxBytes) {
         fail(`Device settings are limited to ${LIMITS.maxBytes} bytes for this game on this device.`, 'device_quota');
       }
-      commit({settings, resolution: state.resolution});
-      return {persisted: persisted === true};
+      commit({settings, resolution: current.resolution});
+      return {persisted: durable};
     },
     remove(name) {
       validKey(name);
-      if (Object.hasOwn(state.settings, name)) {
-        const settings = copySettings(state.settings);
+      const current = load();
+      if (Object.hasOwn(current.settings, name)) {
+        const settings = copySettings(current.settings);
         delete settings[name];
-        commit({settings, resolution: state.resolution});
+        commit({settings, resolution: current.resolution});
       }
-      return {persisted: persisted === true};
+      return {persisted: durable};
     },
     all() {
-      return JSON.parse(JSON.stringify(state.settings));
+      return JSON.parse(JSON.stringify(load().settings));
     },
     resolution() {
-      return state.resolution;
+      return load().resolution;
     },
     setResolution(mode) {
       if (mode !== 'hd' && mode !== 'max') fail('Resolution must be HD or MAX.', 'device_value');
-      commit({settings: state.settings, resolution: mode});
-      return {persisted: persisted === true};
+      const current = load();
+      commit({settings: current.settings, resolution: mode});
+      return {persisted: durable};
     },
   };
 }

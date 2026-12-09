@@ -19,6 +19,7 @@ function memoryTransport() {
 
 export function createPostMessageTransport(host, timeoutMs = 5000) {
   const pending = new Map();
+  const prefix = host.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
   let nextId = 0;
   host.addEventListener('message', event => {
     if (event.origin !== host.location.origin || event.source !== host.parent) return;
@@ -35,7 +36,7 @@ export function createPostMessageTransport(host, timeoutMs = 5000) {
     ));
   });
   return (op, fields) => new Promise((resolve, reject) => {
-    const id = String(++nextId);
+    const id = `${prefix}-${++nextId}`;
     const timer = setTimeout(() => {
       pending.delete(id);
       reject(new DeviceSettingsError('Device settings are unavailable in this player.', 'device_unavailable'));
@@ -53,13 +54,20 @@ export function createPostMessageTransport(host, timeoutMs = 5000) {
   });
 }
 
-function browserTransport() {
+// A cross-origin parent throws on location access. Posting to this origin would
+// be dropped, so use memory immediately instead of waiting out the timeout.
+export function embeddedTransport(host) {
   try {
-    if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
-      return createPostMessageTransport(window);
+    if (host?.parent && host.parent !== host && host.parent.location.origin === host.location.origin) {
+      return createPostMessageTransport(host);
     }
-  } catch { /* A foreign embed has no Infuser player to persist into. */ }
+  } catch { /* Cross-origin parent. */ }
   return memoryTransport();
+}
+
+function browserTransport() {
+  if (typeof window === 'undefined') return memoryTransport();
+  return embeddedTransport(window);
 }
 
 export function createDeviceApi(transport) {

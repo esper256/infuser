@@ -903,6 +903,27 @@ async fn publish_play_save_guest_react_update_and_revoke() -> Result<()> {
             .contains("connect-src 'none'")
     );
     assert!(relay.text().await?.contains("/assets/device-settings.js"));
+    // No member cookie and no bearer token: guests embed this page from a game origin.
+    for path in [
+        "/device-settings",
+        "/assets/device-settings.js",
+        "/assets/device-store.js",
+    ] {
+        let open = http
+            .get(format!("{url}{path}"))
+            .header("host", HOST)
+            .send()
+            .await?;
+        assert_eq!(open.status(), 200, "{path} loads without a library session");
+    }
+    assert_eq!(
+        http.get(format!("{url}/api/me"))
+            .header("host", HOST)
+            .send()
+            .await?
+            .status(),
+        401
+    );
     assert!(player.text().await?.contains("<iframe"));
     assert_eq!(
         http.get(format!("{url}/_infuser/play"))

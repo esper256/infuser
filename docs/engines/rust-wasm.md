@@ -295,23 +295,36 @@ not every frame.
 ## Device settings
 
 `Infuser.device` keeps a few small preferences on this browser across builds.
-Wait until `window.Infuser` exists. `get` resolves to the JSON value or `null`.
-`set` resolves to `{persisted}`. `persisted === false` means this page is using
-memory because the browser blocked Library storage; keep the value for this
-visit and expect it to be gone on reload. A rejected `set` carries `message`
-and `code`. `device_quota` means the game is over 32 keys or 8192 bytes; keep
-the previous settings. The helper below is the same `call` shape as the save
-example. `JsValue` stays in the async task.
+Beta and live share one bag, so version the key (`settings.v1`) or put a schema
+version in the value. A build that does not understand the value must leave it
+in place. Names starting with `infuser.` are reserved, and so are `__proto__`,
+`constructor`, and `prototype`.
+
+Apply defaults first. Do not block startup on `Infuser.device` for more than
+about a second. The player shows the game after at most 800 ms, then applies a
+saved graphics choice when the Library page answers. `get` resolves to the JSON
+value or `null`. `set` resolves to `{persisted}`. `persisted === false` means
+this page is using memory; keep the value for this visit and expect it to be
+gone on reload. A rejected call carries `message` and `code`. `device_quota`
+means the bag is over 32 keys or 8192 bytes. The helper below is the same
+`call` shape as the save example. `JsValue` stays in the async task.
 
 ```rust
 use js_sys::{Array, Function, Promise, Reflect};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast, JsValue};
-use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Settings { graphics: String, ambience: bool }
+struct Settings { schema: u32, graphics: String, ambience: bool }
 
+fn apply(settings: &Settings) { /* Set the game's graphics and volume. */ }
+fn device_error(error: JsValue) -> (String, String) {
+    let code = Reflect::get(&error, &"code".into()).ok().and_then(|value| value.as_string()).unwrap_or_default();
+    let message = Reflect::get(&error, &"message".into()).ok().and_then(|value| value.as_string())
+        .unwrap_or_else(|| "could not use device settings".into());
+    (code, message)
+}
 async fn call(this: &JsValue, method: &str, args: &[JsValue]) -> Result<JsValue, JsValue> {
     let fun: Function = Reflect::get(this, &method.into())?.dyn_into()?;
     let list = Array::new();
@@ -322,30 +335,38 @@ fn device() -> Result<JsValue, JsValue> {
     let infuser = Reflect::get(&js_sys::global(), &"Infuser".into())?;
     Reflect::get(&infuser, &"device".into())
 }
-async fn load_settings() -> Result<Settings, String> {
-    let device = device().map_err(|_| "device settings are unavailable".to_string())?;
-    let loaded = call(&device, "get", &["settings".into()]).await
-        .map_err(|_| "device settings are unavailable".to_string())?;
+async fn load_settings() -> Result<Settings, (String, String)> {
+    let device = device().map_err(|_| ("device_unavailable".into(), "device settings are unavailable".into()))?;
+    let loaded = call(&device, "get", &["settings.v1".into()]).await.map_err(device_error)?;
     if loaded.is_null() || loaded.is_undefined() {
-        return Ok(Settings { graphics: "medium".into(), ambience: true });
+        return Ok(Settings { schema: 1, graphics: "medium".into(), ambience: true });
     }
-    let json = js_sys::JSON::stringify(&loaded).map_err(|_| "json".to_string())?;
-    serde_json::from_str(&String::from(json)).map_err(|err| err.to_string())
+    let json = js_sys::JSON::stringify(&loaded).map_err(|_| ("device_value".into(), "json".into()))?;
+    serde_json::from_str(&String::from(json)).map_err(|err| ("device_value".into(), err.to_string()))
 }
-async fn save_settings(settings: &Settings) -> Result<bool, String> {
-    let device = device().map_err(|_| "device settings are unavailable".to_string())?;
-    let value = js_sys::JSON::parse(&serde_json::to_string(settings).map_err(|err| err.to_string())?)
-        .map_err(|_| "json".to_string())?;
-    let saved = call(&device, "set", &["settings".into(), value]).await.map_err(|error| {
-        Reflect::get(&error, &"message".into()).ok().and_then(|value| value.as_string())
-            .unwrap_or_else(|| "could not save device settings".into())
-    })?;
+async fn save_settings(settings: &Settings) -> Result<bool, (String, String)> {
+    let device = device().map_err(|_| ("device_unavailable".into(), "device settings are unavailable".into()))?;
+    let value = js_sys::JSON::parse(&serde_json::to_string(settings).map_err(|err| ("device_value".into(), err.to_string()))?)
+        .map_err(|_| ("device_value".into(), "json".into()))?;
+    let saved = call(&device, "set", &["settings.v1".into(), value]).await.map_err(device_error)?;
     Ok(Reflect::get(&saved, &"persisted".into()).ok().and_then(|value| value.as_bool()).unwrap_or(false))
+}
+pub fn boot_settings() {
+    let defaults = Settings { schema: 1, graphics: "medium".into(), ambience: true };
+    apply(&defaults);
+    spawn_local(async {
+        match load_settings().await {
+            Ok(settings) if settings.schema == 1 => apply(&settings),
+            Ok(_) => {} // Leave a newer schema in place.
+            Err((code, message)) => {
+                let _ = (code, message); // device_quota keeps the defaults.
+            }
+        }
+    });
 }
 ```
 
-Call `load_settings` while the game is starting, not from a frame system. Apply
-the loaded graphics and volume even when `save_settings` reports `false`. Do
+Call `boot_settings` while the game is starting, not from a frame system. Do
 not put progress in this store.
 
 ## Panics

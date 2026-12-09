@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDeviceApi, createPostMessageTransport, device} from '../sdk/v1/device.js';
+import {createDeviceApi, createPostMessageTransport, device, embeddedTransport} from '../sdk/v1/device.js';
 import {createDeviceStore, memoryStorage, storageKey} from '../sdk/v1/device-store.js';
 
 const profile = 'ab'.repeat(32);
@@ -141,6 +141,60 @@ test('the client enforces names and JSON before asking the player', async () => 
   assert.equal(api.limits.maxBytes, 8192);
   assert.equal(api.limits.maxKeys, 32);
   assert.equal(api.limits.maxKeyLength, 64);
+});
+
+test('a second tab re-reads storage and does not wipe the other tab or the resolution', () => {
+  const backend = memoryStorage();
+  const left = createDeviceStore(backend, open);
+  const right = createDeviceStore(backend, open);
+  left.set('graphics', 'low');
+  right.set('sound', true);
+  assert.equal(left.get('graphics'), 'low');
+  assert.equal(left.get('sound'), true);
+  assert.equal(right.get('graphics'), 'low');
+  right.setResolution('max');
+  left.set('voice', 1);
+  assert.equal(left.resolution(), 'max');
+  assert.equal(right.get('voice'), 1);
+  assert.equal(right.get('sound'), true);
+  assert.equal(JSON.parse(backend.getItem(storageKey('pond', 'guest'))).platform.resolution, 'max');
+});
+
+test('request ids are prefixed per transport, and a cross-origin parent uses memory immediately', async () => {
+  function host() {
+    const sent = [];
+    const parent = {postMessage(data, origin) { sent.push({data, origin}); }};
+    const page = {
+      parent,
+      location: {origin: 'https://build-a.library.test'},
+      crypto: {randomUUID: () => `id-${sent.length}-${Math.random().toString(36).slice(2)}`},
+      addEventListener() {},
+    };
+    page.parent.location = {origin: page.location.origin};
+    return {page, sent};
+  }
+  const first = host();
+  const second = host();
+  const left = createPostMessageTransport(first.page, 30);
+  const right = createPostMessageTransport(second.page, 30);
+  left('get', {key: 'graphics'}).catch(() => {});
+  right('get', {key: 'sound'}).catch(() => {});
+  assert.notEqual(first.sent[0].data.id, second.sent[0].data.id);
+  assert.match(first.sent[0].data.id, /^id-0-.+-1$/);
+  assert.match(second.sent[0].data.id, /^id-0-.+-1$/);
+  const crossParent = {};
+  Object.defineProperty(crossParent, 'location', {get() { throw new Error('cross-origin'); }});
+  const cross = embeddedTransport({parent: crossParent, location: {origin: 'https://game.test'}, addEventListener() {}});
+  const api = createDeviceApi(cross);
+  const quick = await Promise.race([
+    api.set('graphics', 'low'),
+    new Promise(resolve => setTimeout(() => resolve('slow'), 200)),
+  ]);
+  assert.deepEqual(quick, {persisted: false});
+  const top = {location: {origin: 'https://game.test'}, addEventListener() {}};
+  top.parent = top;
+  const local = createDeviceApi(embeddedTransport(top));
+  assert.equal(await local.persisted(), false);
 });
 
 test('outside the player the API works and reports that it did not persist', async () => {
