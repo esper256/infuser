@@ -82,7 +82,13 @@ declaration, or `/_infuser/sdk.js` for legacy builds; the CLI adds it for you.
 The `index.html` upload still returns 200 when that path is absent. Its JSON then
 includes `warnings` with code `missing_sdk_script` and the required `script` path.
 Publish still rejects the build until the file contains it.
-Files are limited to 128 MiB with a 240-second upload deadline, builds to 512 MiB/8,192 files, and each app to 12 builds.
+Files are limited to 128 MiB, builds to 512 MiB and 8,192 files, and each app to 12 builds.
+An upload that sends no bytes for 240 seconds is closed. While bytes keep arriving, the
+limit is the longer of 240 seconds and the time to send the file at 32,000 bytes per
+second (256 kbit/s), plus 120 seconds. The publisher CLI uses that same per-file limit.
+A 79 MB file is therefore allowed about 43 minutes. The separate publish request still
+waits 240 seconds, which covers server compression of files up to 64 MiB. Larger files,
+and an uploaded `.br` or `.gz`, are not compressed again on that request.
 The installation also has an aggregate content budget and a free-disk reserve.
 Drafts can be resumed by checking the file inventory. Published files are immutable.
 No arbitrary remote URLs are fetched and no build scripts execute on the host.

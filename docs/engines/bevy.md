@@ -15,6 +15,8 @@ ready to upload.
 **Integrating an existing game?** Start with the [publishing checklist](../agents.md).
 After this recipe, return to [Explicit play modes](../agents.md#explicit-play-modes)
 and finish that checklist. Saves are in [Rust and wasm saves](rust-wasm.md).
+A panic's file and line are not in Infuser's diagnostics. See
+[Panics](rust-wasm.md#panics).
 
 ## Build a web folder
 
@@ -71,12 +73,13 @@ to `index.html`. A missing `assets/` file or `.wasm` is still 404.
 
 `"resolution": "hd"` is the default. The player then keeps the iframe inside a
 1080p budget and the SDK caps `window.devicePixelRatio`. The CLI inserts the
-module immediately after a literal `<head>`. A `<head>` with attributes has no
-literal `<head>` substring, so the module is inserted before `</head>`. It is
-deferred, like trunk's wasm module. When that module runs first, Bevy's read of
-`devicePixelRatio` sees the cap. A classic script can run before deferred
-modules and cache the uncapped ratio; keep the wasm startup as a module after
-the SDK tag. Set `"resolution": "native"` when the game already limits its own
+module immediately after the first `<head>` tag, in any case and with any
+attributes. A page with no head gets the module after `<html>`, or before the
+first `<script>`, or at the start of the document. A page that already contains
+the SDK path is left as it is. The module is deferred, like trunk's wasm
+module. When that module runs first, Bevy's read of `devicePixelRatio` sees the
+cap. A classic script can run before deferred modules and cache the uncapped
+ratio; keep the wasm startup as a module after the SDK tag. Set `"resolution": "native"` when the game already limits its own
 render buffer, or when it should open at the display's full resolution. Players
 can switch **HD** and **MAX**. See the
 [Three.js pixel budget](threejs-vite.md#keep-3d-rendering-fast-on-4k-and-hidpi-displays).
@@ -111,7 +114,10 @@ guest checks as untested.
 Read `max_file_bytes` and `max_build_bytes` from publisher capabilities before
 uploading. The current web build limit is **128 MiB per file, 512 MiB per
 build, and 8,192 files**. The CLI applies the advertised byte limits and stops
-before upload when a file or the total is over them.
+before upload when a file or the total is over them. A connection that keeps
+sending may take longer than four minutes. Four minutes with no new bytes still
+ends the upload. The size and stall limits are in the
+[publisher API](../public-api.md).
 
 - A name that starts with `.` is skipped, and so is `node_modules`. A file ending
   in `.map`, `.credentials.json`, or `.secret` is an error (`remove secrets/source
@@ -121,12 +127,20 @@ before upload when a file or the total is over them.
   `_infuser/`. Trunk names such as `name-hash_bg.wasm` fit. Unicode filenames do
   not: the upload returns 400.
 - `.wasm` is served as `application/wasm`, including a gzip or Brotli response.
-  Files under 8 KiB stay as uploaded. Publishing writes those siblings for
-  `.wasm` (and for js, css, html, json, and similar types) up to 64 MiB when the
-  compressed copy is at most 90% of the file and at least 4 KiB smaller. A larger
-  file is stored as uploaded.
-  Upload the original `.wasm` only. An uploaded `.br` or `.gz` sibling is kept
-  as-is and is not regenerated.
+  Infuser auto-compresses eligible files up to 64 MiB. Files under 8 KiB stay as
+  uploaded. Publishing writes `.br` and `.gz` copies for `.wasm` (and for js,
+  css, html, json, and similar types) when the copy is at most 90% of the file
+  and at least 4 KiB smaller.
+  For a `.wasm` or other file over 64 MiB, or when you want stronger compression,
+  compress it yourself and upload `name.wasm.br` (and optionally `name.wasm.gz`)
+  next to the original `name.wasm`, for example with `brotli -q 11 -k`. Keep the
+  original too. Players get the compressed copy automatically and the loader is
+  unchanged. Infuser keeps that uploaded copy as-is and does not regenerate it,
+  so it must be the compressed bytes of the original beside it. It counts toward
+  the 128 MiB per-file limit, the 512 MiB per-build limit, and the installation
+  content budget, like any other uploaded file. A copy Infuser writes does not.
+  Before compressing, shrink the build: release profile, strip debug info,
+  `wasm-opt -Oz`.
 - A running game's files are served without a Content-Security-Policy header.
   The player page has its own policy, on the player document. The game iframe is
   same-origin, loaded at `/`, with `allow="fullscreen; autoplay; gamepad"` and

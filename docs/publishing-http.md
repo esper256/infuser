@@ -259,10 +259,17 @@ After first publication, save a factual description via the [metadata API](game-
 and either upload a spec-compliant cover or store an `art_prompt` for later
 fulfillment by an Infuser art agent. Complete publication, not just file uploads.
 Publishing also stores gzip and Brotli copies of eligible WebAssembly, JavaScript,
-text, and Godot pack files up to 64 MiB when compression is beneficial. Upload the original files only. Do not add your own
-`.gz` or `.br` next to those files. Unity exports that already use encoded
-filenames, such as `Build/game.wasm.br`, are different: upload those filenames
-exactly as exported. See the [Unity recipe](engines/unity-web.md).
+text, and Godot pack files up to 64 MiB when compression is beneficial. For a
+larger file, or for stronger compression, you may upload your own `name.br`
+(and optionally `name.gz`) next to the original, for example with
+`brotli -q 11 -k`. Keep the original. Players get that copy in place of the
+original by content negotiation, and the loader is unchanged. Infuser keeps the
+uploaded copy as-is and does not regenerate it, so it must be the compressed
+bytes of the original beside it. It counts toward the 128 MiB per-file limit,
+the 512 MiB per-build limit, and the installation content budget, like any other
+uploaded file. A copy Infuser writes does not. Unity exports that already use
+encoded filenames, such as `Build/game.wasm.br`, are different: upload those
+filenames exactly as exported. See the [Unity recipe](engines/unity-web.md).
 
 Use the same credentials/app ID and a fresh
 build ID for each future “update it on Infuser.”

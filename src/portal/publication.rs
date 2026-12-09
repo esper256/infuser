@@ -322,12 +322,22 @@ async fn stage(p: &Platform, body: Body, limit: u64) -> Result<Staged> {
     let mut input = body.into_data_stream();
     let mut bytes = 0u64;
     let mut digest = Sha256::new();
-    let deadline =
-        tokio::time::Instant::now() + std::time::Duration::from_secs(limits::UPLOAD_SECONDS);
-    while let Some(chunk) = tokio::time::timeout_at(deadline, input.next())
-        .await
-        .map_err(|_| fault(408, "Upload timed out; retry the file."))?
-    {
+    // Silence ends the upload. Progress may continue up to the same per-file
+    // budget the publisher CLI allows for a file of this maximum size.
+    let idle = std::time::Duration::from_secs(limits::UPLOAD_IDLE_SECONDS);
+    let deadline = tokio::time::Instant::now()
+        + std::time::Duration::from_secs(limits::upload_budget_seconds(limit));
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(fault(408, "Upload timed out; retry the file."));
+        }
+        let Some(chunk) = tokio::time::timeout(idle.min(remaining), input.next())
+            .await
+            .map_err(|_| fault(408, "Upload timed out; retry the file."))?
+        else {
+            break;
+        };
         let chunk = chunk.map_err(|_| fault(400, "Upload was interrupted; retry the file."))?;
         bytes = bytes.saturating_add(chunk.len() as u64);
         anyhow::ensure!(bytes <= limit, fault(413, "file exceeds the upload limit"));
