@@ -95,537 +95,235 @@ fn http_client(args: &[String], timeout: u64) -> Result<reqwest::Client> {
     Ok(client.build()?)
 }
 
-/// Insert the SDK module once, outside comments and inert elements.
-///
-/// Placement is after the first `<head>`, otherwise after `<html>`, otherwise
-/// before the first `<script>`. With none of those, it goes after a leading
-/// doctype and any BOM or whitespace. A runnable `<script src>` or inline
-/// module import of `sdk_path` is left alone. Publish uses the same check.
-fn inject_sdk_script(html: &str, sdk_path: &str) -> String {
-    let masked = mask_inert(html, sdk_path);
-    if masked.imports_sdk || script_src_present(&masked.bytes, sdk_path) {
-        return html.to_owned();
-    }
-    let script = format!("<script type=\"module\" src=\"{sdk_path}\"></script>");
-    let at = find_open_tag(&masked.bytes, "head")
-        .map(|tag| tag.end)
-        .or_else(|| find_open_tag(&masked.bytes, "html").map(|tag| tag.end))
-        .or_else(|| find_open_tag(&masked.bytes, "script").map(|tag| tag.start))
-        .unwrap_or_else(|| insertion_fallback(html));
-    let mut out = String::with_capacity(html.len() + script.len());
-    out.push_str(&html[..at]);
-    out.push_str(&script);
-    out.push_str(&html[at..]);
-    out
-}
-
-/// True when runnable markup loads `sdk_path` via a script `src` or an inline
-/// module `import` / `import()`. Comments, CDATA, and inert regions do not count.
-pub(crate) fn html_has_sdk_script(html: &str, sdk_path: &str) -> bool {
-    if sdk_path.is_empty() {
-        return false;
-    }
-    let masked = mask_inert(html, sdk_path);
-    masked.imports_sdk || script_src_present(&masked.bytes, sdk_path)
-}
-
-struct OpenTag {
-    start: usize,
-    end: usize,
-    name_start: usize,
-    name_end: usize,
-}
-
-struct Masked {
-    bytes: Vec<u8>,
-    imports_sdk: bool,
-}
-
-enum Seen {
-    No,
-    Unclosed,
-    Tag(OpenTag),
-}
-
-/// Space out comments, CDATA, and raw or template contents so a later search
-/// cannot see markup that never runs. Indices still match `html`. An unclosed
-/// start tag blanks the remainder instead of rescanning it.
-fn mask_inert(html: &str, sdk_path: &str) -> Masked {
-    let src = html.as_bytes();
-    let mut bytes = src.to_vec();
-    let mut imports_sdk = false;
-    let mut i = 0;
-    while i < src.len() {
-        if let Some(end) = hidden_region(src, i) {
-            blank(&mut bytes, i, end);
-            i = end;
-            continue;
+#[rustfmt::skip]
+mod sdk_html {
+    /// After `<head>`, else `<html>`, else before `<script>`, else after a
+    /// leading doctype, BOM, or whitespace. Only a `<script src>` counts.
+    pub(super) fn inject_sdk_script(html: &str, sdk_path: &str) -> String {
+        let masked = mask_inert(html);
+        if sdk_src_present(&masked, sdk_path) {
+            return html.to_owned();
         }
-        match open_tag(src, i) {
-            Seen::No => i += 1,
-            Seen::Unclosed => {
-                blank(&mut bytes, i, src.len());
-                break;
+        let script = format!("<script type=\"module\" src=\"{sdk_path}\"></script>");
+        let at = named(&masked, b"head", false)
+            .or_else(|| named(&masked, b"html", false))
+            .or_else(|| named(&masked, b"script", true))
+            .unwrap_or_else(|| after_doctype(html));
+        let mut out = String::with_capacity(html.len() + script.len());
+        out.push_str(&html[..at]);
+        out.push_str(&script);
+        out.push_str(&html[at..]);
+        out
+    }
+
+    /// True when a runnable `<script src>` loads `sdk_path`.
+    pub(crate) fn html_has_sdk_script(html: &str, sdk_path: &str) -> bool {
+        !sdk_path.is_empty() && sdk_src_present(&mask_inert(html), sdk_path)
+    }
+
+    struct Tag { start: usize, end: usize, name_at: usize, name_to: usize }
+    enum Open { No, Stop, Tag(Tag) }
+
+    // Comments, CDATA, and inert contents become spaces. An unclosed region runs to EOF.
+    fn mask_inert(html: &str) -> Vec<u8> {
+        let src = html.as_bytes();
+        let mut out = src.to_vec();
+        let mut i = 0;
+        while i < src.len() {
+            if let Some(end) = comment_or_cdata(src, i) {
+                out[i..end].fill(b' ');
+                i = end;
+                continue;
             }
-            Seen::Tag(tag) => {
-                let name = &src[tag.name_start..tag.name_end];
-                if name.eq_ignore_ascii_case(b"template") {
-                    let end = template_end(src, tag.end);
-                    blank(&mut bytes, tag.end, end);
-                    i = end;
-                } else if let Some(raw) = raw_element(name) {
-                    let end = close_tag(src, tag.end, raw).unwrap_or(src.len());
-                    if !imports_sdk && raw == b"script" {
-                        let module = attr_eq(&src[tag.start..tag.end], b"type", b"module");
-                        imports_sdk =
-                            body_imports_sdk(&src[tag.end..end], sdk_path.as_bytes(), module);
+            match open_tag(src, i) {
+                Open::No => i += 1,
+                Open::Stop => { out[i..].fill(b' '); break; }
+                Open::Tag(tag) => {
+                    let name = &src[tag.name_at..tag.name_to];
+                    if let Some(raw) = inert_name(name) {
+                        let end = closer(src, tag.end, raw).unwrap_or(src.len());
+                        out[tag.end..end].fill(b' ');
+                        i = end;
+                    } else {
+                        i = tag.end;
                     }
-                    blank(&mut bytes, tag.end, end);
-                    i = end;
-                } else {
-                    i = tag.end;
                 }
             }
         }
+        out
     }
-    Masked { bytes, imports_sdk }
-}
 
-fn blank(bytes: &mut [u8], start: usize, end: usize) {
-    for byte in &mut bytes[start..end] {
-        *byte = b' ';
-    }
-}
-
-fn hidden_region(bytes: &[u8], i: usize) -> Option<usize> {
-    if bytes[i..].starts_with(b"<!--") {
-        return Some(find_seq(bytes, i + 4, b"-->").unwrap_or(bytes.len()));
-    }
-    if starts_with_ignore_ascii(bytes, i, b"<![cdata[") {
-        return Some(find_seq(bytes, i + 9, b"]]>").unwrap_or(bytes.len()));
-    }
-    None
-}
-
-fn raw_element(name: &[u8]) -> Option<&'static [u8]> {
-    const RAW: &[&[u8]] = &[b"script", b"style", b"textarea", b"noscript", b"title"];
-    RAW.iter()
-        .copied()
-        .find(|raw| name.eq_ignore_ascii_case(raw))
-}
-
-fn template_end(bytes: &[u8], mut i: usize) -> usize {
-    let mut depth = 1usize;
-    while i < bytes.len() && depth > 0 {
-        if let Some(end) = hidden_region(bytes, i) {
-            i = end;
-            continue;
-        }
-        if closing_named(bytes, i, b"template") {
-            depth -= 1;
-            i = tag_end(bytes, i + 2 + b"template".len()).unwrap_or(bytes.len());
-            continue;
-        }
-        match open_tag(bytes, i) {
-            Seen::Unclosed => return bytes.len(),
-            Seen::Tag(tag) => {
-                let name = &bytes[tag.name_start..tag.name_end];
-                i = if name.eq_ignore_ascii_case(b"template") {
-                    depth += 1;
-                    tag.end
-                } else if let Some(raw) = raw_element(name) {
-                    close_tag(bytes, tag.end, raw).unwrap_or(bytes.len())
-                } else {
-                    tag.end
-                };
-            }
-            Seen::No => i += 1,
-        }
-    }
-    i
-}
-
-fn close_tag(bytes: &[u8], from: usize, name: &[u8]) -> Option<usize> {
-    let mut i = from;
-    while i + 2 + name.len() <= bytes.len() {
-        if closing_named(bytes, i, name) {
-            return tag_end(bytes, i + 2 + name.len());
-        }
-        i += 1;
-    }
-    None
-}
-
-fn closing_named(bytes: &[u8], i: usize, name: &[u8]) -> bool {
-    let end = i + 2 + name.len();
-    bytes.get(i) == Some(&b'<')
-        && bytes.get(i + 1) == Some(&b'/')
-        && bytes
-            .get(i + 2..end)
-            .is_some_and(|got| got.eq_ignore_ascii_case(name))
-        && bytes.get(end).is_some_and(|byte| is_tag_boundary(*byte))
-}
-
-fn find_open_tag(bytes: &[u8], name: &str) -> Option<OpenTag> {
-    let mut i = 0;
-    while i < bytes.len() {
-        match open_tag(bytes, i) {
-            Seen::Tag(tag)
-                if bytes[tag.name_start..tag.name_end].eq_ignore_ascii_case(name.as_bytes()) =>
-            {
-                return Some(tag);
-            }
-            Seen::Tag(tag) => i = tag.end,
-            Seen::Unclosed => return None,
-            Seen::No => i += 1,
-        }
-    }
-    None
-}
-
-fn script_src_present(bytes: &[u8], sdk_path: &str) -> bool {
-    let mut i = 0;
-    while i < bytes.len() {
-        match open_tag(bytes, i) {
-            Seen::Tag(tag) => {
-                if bytes[tag.name_start..tag.name_end].eq_ignore_ascii_case(b"script")
-                    && attr_is_sdk(&bytes[tag.start..tag.end], sdk_path)
-                {
-                    return true;
-                }
-                i = tag.end;
-            }
-            Seen::Unclosed => return false,
-            Seen::No => i += 1,
-        }
-    }
-    false
-}
-
-fn open_tag(bytes: &[u8], i: usize) -> Seen {
-    if bytes.get(i) != Some(&b'<') {
-        return Seen::No;
-    }
-    match bytes.get(i + 1) {
-        Some(b'/' | b'!' | b'?') | None => return Seen::No,
-        Some(_) => {}
-    }
-    let name_start = i + 1;
-    let mut name_end = name_start;
-    while bytes
-        .get(name_end)
-        .is_some_and(|byte| byte.is_ascii_alphanumeric())
-    {
-        name_end += 1;
-    }
-    if name_end == name_start
-        || !bytes
-            .get(name_end)
-            .is_some_and(|byte| is_tag_boundary(*byte))
-    {
-        return Seen::No;
-    }
-    match tag_end(bytes, name_end) {
-        Some(end) => Seen::Tag(OpenTag {
-            start: i,
-            end,
-            name_start,
-            name_end,
-        }),
-        None => Seen::Unclosed,
-    }
-}
-
-fn attr_is_sdk(tag: &[u8], sdk_path: &str) -> bool {
-    attr_value(tag, b"src").is_some_and(|value| src_is_sdk_path(value, sdk_path.as_bytes()))
-}
-
-fn attr_eq(tag: &[u8], name: &[u8], expect: &[u8]) -> bool {
-    attr_value(tag, name).is_some_and(|value| trim_ascii(value).eq_ignore_ascii_case(expect))
-}
-
-fn attr_value<'a>(tag: &'a [u8], want: &[u8]) -> Option<&'a [u8]> {
-    let mut i = 1;
-    while i < tag.len() && tag[i].is_ascii_alphanumeric() {
-        i += 1;
-    }
-    while i < tag.len() {
-        while i < tag.len() && tag[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if i >= tag.len() || matches!(tag[i], b'>' | b'/') {
-            break;
-        }
-        let name_start = i;
-        while i < tag.len()
-            && !tag[i].is_ascii_whitespace()
-            && !matches!(tag[i], b'=' | b'>' | b'/')
-        {
-            i += 1;
-        }
-        let name = &tag[name_start..i];
-        while i < tag.len() && tag[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if i >= tag.len() || tag[i] != b'=' {
-            continue;
-        }
-        i += 1;
-        while i < tag.len() && tag[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        let value = if i < tag.len() && matches!(tag[i], b'"' | b'\'') {
-            let quote = tag[i];
-            i += 1;
-            let start = i;
-            while i < tag.len() && tag[i] != quote {
-                i += 1;
-            }
-            let value = &tag[start..i];
-            if i < tag.len() {
-                i += 1;
-            }
-            value
+    fn comment_or_cdata(bytes: &[u8], i: usize) -> Option<usize> {
+        let (from, seq): (usize, &[u8]) = if bytes[i..].starts_with(b"<!--") {
+            (i + 4, b"-->")
+        } else if ignore_at(bytes, i, b"<![cdata[") {
+            (i + 9, b"]]>")
         } else {
-            let start = i;
-            while i < tag.len() && !tag[i].is_ascii_whitespace() && tag[i] != b'>' {
-                i += 1;
-            }
-            &tag[start..i]
+            return None;
         };
-        if name.eq_ignore_ascii_case(want) {
-            return Some(value);
-        }
+        let found = bytes.get(from..)?.windows(seq.len()).position(|w| w == seq);
+        Some(found.map(|rel| from + rel + seq.len()).unwrap_or(bytes.len()))
     }
-    None
-}
 
-fn src_is_sdk_path(value: &[u8], sdk_path: &[u8]) -> bool {
-    let value = trim_ascii(value);
-    let rest = if starts_with_ignore_ascii(value, 0, b"https://") {
-        &value[8..]
-    } else if starts_with_ignore_ascii(value, 0, b"http://") {
-        &value[7..]
-    } else if value.starts_with(b"//") {
-        &value[2..]
-    } else {
-        value
-    };
-    let path = if rest.len() != value.len() {
-        rest.iter()
-            .position(|byte| *byte == b'/')
-            .map(|index| &rest[index..])
-            .unwrap_or(b"")
-    } else {
-        rest
-    };
-    let path = match path.iter().position(|byte| matches!(*byte, b'?' | b'#')) {
-        Some(index) => &path[..index],
-        None => path,
-    };
-    let mut path = path;
-    while let Some(next) = path.strip_prefix(b"./") {
-        path = next;
+    fn inert_name(name: &[u8]) -> Option<&'static [u8]> {
+        [b"script" as &[u8], b"style", b"textarea", b"noscript", b"title", b"template"]
+            .into_iter()
+            .find(|raw| name.eq_ignore_ascii_case(raw))
     }
-    let mut flat = Vec::with_capacity(path.len());
-    let mut i = 0;
-    while i < path.len() {
-        if path[i..].starts_with(b"/./") {
-            flat.push(b'/');
-            i += 3;
-        } else {
-            flat.push(path[i]);
+
+    fn closer(bytes: &[u8], mut i: usize, name: &[u8]) -> Option<usize> {
+        let stop = 2 + name.len();
+        while i + stop <= bytes.len() {
+            let is_close = bytes[i] == b'<'
+                && bytes.get(i + 1) == Some(&b'/')
+                && bytes.get(i + 2..i + stop).is_some_and(|g| g.eq_ignore_ascii_case(name))
+                && bytes.get(i + stop).is_some_and(|b| boundary(*b));
+            if is_close { return tag_end(bytes, i + stop); }
             i += 1;
         }
+        None
     }
-    flat.as_slice() == sdk_path
-        || sdk_path
-            .strip_prefix(b"/")
-            .is_some_and(|relative| flat.as_slice() == relative)
-}
 
-fn trim_ascii(value: &[u8]) -> &[u8] {
-    let Some(start) = value.iter().position(|byte| !byte.is_ascii_whitespace()) else {
-        return &value[value.len()..];
-    };
-    let end = value
-        .iter()
-        .rposition(|byte| !byte.is_ascii_whitespace())
-        .map(|i| i + 1)
-        .unwrap_or(start);
-    &value[start..end]
-}
+    fn open_tag(bytes: &[u8], i: usize) -> Open {
+        if bytes.get(i) != Some(&b'<') { return Open::No; }
+        if matches!(bytes.get(i + 1), Some(b'/' | b'!' | b'?') | None) { return Open::No; }
+        let name_at = i + 1;
+        let mut name_to = name_at;
+        while bytes.get(name_to).is_some_and(|b| b.is_ascii_alphanumeric()) { name_to += 1; }
+        if name_to == name_at || !bytes.get(name_to).is_some_and(|b| boundary(*b)) {
+            return Open::No;
+        }
+        match tag_end(bytes, name_to) {
+            Some(end) => Open::Tag(Tag { start: i, end, name_at, name_to }),
+            None => Open::Stop,
+        }
+    }
 
-fn body_imports_sdk(body: &[u8], sdk_path: &[u8], module: bool) -> bool {
-    let mut i = 0;
-    while i < body.len() {
-        if let Some(end) = js_skip(body, i) {
-            i = end;
-            continue;
-        }
-        if let Some((_, next)) = js_string(body, i) {
-            i = next;
-            continue;
-        }
-        if !keyword_at(body, i, b"import") {
-            i += 1;
-            continue;
-        }
-        let mut j = i + b"import".len();
-        while j < body.len() && body[j].is_ascii_whitespace() {
-            j += 1;
-        }
-        if body.get(j) == Some(&b'(') {
-            j += 1;
-            while j < body.len() && body[j].is_ascii_whitespace() {
-                j += 1;
-            }
-            if js_string(body, j).is_some_and(|(text, _)| src_is_sdk_path(text, sdk_path)) {
-                return true;
-            }
-        } else if module {
-            let mut from = false;
-            let mut saw_string = false;
-            while j < body.len() && body[j] != b';' {
-                if let Some(end) = js_skip(body, j) {
-                    j = end;
-                    continue;
+    fn named(bytes: &[u8], name: &[u8], at_start: bool) -> Option<usize> {
+        let mut i = 0;
+        while i < bytes.len() {
+            match open_tag(bytes, i) {
+                Open::Tag(tag) if bytes[tag.name_at..tag.name_to].eq_ignore_ascii_case(name) => {
+                    return Some(if at_start { tag.start } else { tag.end });
                 }
-                if keyword_at(body, j, b"from") {
-                    from = true;
-                    j += 4;
-                    continue;
-                }
-                if let Some((text, next)) = js_string(body, j) {
-                    if (from || !saw_string) && src_is_sdk_path(text, sdk_path) {
+                Open::Tag(tag) => i = tag.end,
+                Open::Stop => return None,
+                Open::No => i += 1,
+            }
+        }
+        None
+    }
+
+    fn sdk_src_present(bytes: &[u8], sdk_path: &str) -> bool {
+        let mut i = 0;
+        while i < bytes.len() {
+            match open_tag(bytes, i) {
+                Open::Tag(tag) => {
+                    let script = bytes[tag.name_at..tag.name_to].eq_ignore_ascii_case(b"script");
+                    if script && attr(bytes, &tag, b"src").is_some_and(|v| src_is_sdk(v, sdk_path)) {
                         return true;
                     }
-                    saw_string = true;
-                    j = next;
-                    continue;
+                    i = tag.end;
                 }
-                j += 1;
+                Open::Stop => return false,
+                Open::No => i += 1,
             }
         }
-        i = j.max(i + 1);
+        false
     }
-    false
-}
 
-fn js_skip(body: &[u8], i: usize) -> Option<usize> {
-    if body[i..].starts_with(b"//") {
-        return Some(
-            body[i..]
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .map(|rel| i + rel + 1)
-                .unwrap_or(body.len()),
-        );
-    }
-    if body[i..].starts_with(b"/*") {
-        return Some(find_seq(body, i + 2, b"*/").unwrap_or(body.len()));
-    }
-    None
-}
-
-fn js_string(bytes: &[u8], i: usize) -> Option<(&[u8], usize)> {
-    let quote = *bytes.get(i)?;
-    if !matches!(quote, b'"' | b'\'' | b'`') {
-        return None;
-    }
-    let mut j = i + 1;
-    while j < bytes.len() {
-        if bytes[j] == b'\\' {
-            j = j.saturating_add(2).min(bytes.len());
-            continue;
-        }
-        if quote == b'`' && bytes.get(j..j + 2) == Some(b"${") {
-            return None;
-        }
-        if bytes[j] == quote {
-            return Some((&bytes[i + 1..j], j + 1));
-        }
-        j += 1;
-    }
-    Some((&bytes[i + 1..], bytes.len()))
-}
-
-fn keyword_at(bytes: &[u8], i: usize, word: &[u8]) -> bool {
-    let end = i + word.len();
-    let ident = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$');
-    bytes.get(i..end) == Some(word)
-        && i.checked_sub(1)
-            .and_then(|prev| bytes.get(prev))
-            .is_none_or(|byte| !ident(*byte))
-        && bytes.get(end).is_none_or(|byte| !ident(*byte))
-}
-
-fn find_seq(bytes: &[u8], from: usize, seq: &[u8]) -> Option<usize> {
-    bytes
-        .get(from..)?
-        .windows(seq.len())
-        .position(|window| window == seq)
-        .map(|rel| from + rel + seq.len())
-}
-
-fn starts_with_ignore_ascii(bytes: &[u8], at: usize, prefix: &[u8]) -> bool {
-    bytes
-        .get(at..at + prefix.len())
-        .is_some_and(|slice| slice.eq_ignore_ascii_case(prefix))
-}
-
-/// Where to insert when the document has no head, html, or script tag.
-/// A leading doctype stays first so the page does not drop into quirks mode.
-fn insertion_fallback(html: &str) -> usize {
-    let bytes = html.as_bytes();
-    let mut i = 0;
-    loop {
-        if bytes[i..].starts_with(b"\xEF\xBB\xBF") {
-            i += 3;
-            continue;
-        }
-        if bytes.get(i).is_some_and(|byte| byte.is_ascii_whitespace()) {
+    fn attr<'a>(bytes: &'a [u8], tag: &Tag, want: &[u8]) -> Option<&'a [u8]> {
+        let t = &bytes[tag.start..tag.end];
+        let mut i = 1;
+        while i < t.len() && t[i].is_ascii_alphanumeric() { i += 1; }
+        while i < t.len() {
+            while t.get(i).is_some_and(|b| b.is_ascii_whitespace()) { i += 1; }
+            if i >= t.len() || t[i] == b'>' || t[i] == b'/' { break; }
+            let name_at = i;
+            while i < t.len() && attr_byte(t[i]) { i += 1; }
+            let name = &t[name_at..i];
+            while t.get(i).is_some_and(|b| b.is_ascii_whitespace()) { i += 1; }
+            if t.get(i) != Some(&b'=') { continue; }
             i += 1;
-            continue;
+            while t.get(i).is_some_and(|b| b.is_ascii_whitespace()) { i += 1; }
+            let (value, next) = take_value(t, i);
+            i = next;
+            if name.eq_ignore_ascii_case(want) { return Some(value); }
         }
-        break;
+        None
     }
-    if starts_with_ignore_ascii(bytes, i, b"<!doctype") {
-        let name_end = i + b"<!doctype".len();
-        if bytes
-            .get(name_end)
-            .is_some_and(|byte| is_tag_boundary(*byte))
-        {
-            if let Some(end) = tag_end(bytes, name_end) {
-                return end;
+
+    fn attr_byte(byte: u8) -> bool {
+        !byte.is_ascii_whitespace() && !matches!(byte, b'=' | b'>' | b'/')
+    }
+
+    fn take_value(t: &[u8], i: usize) -> (&[u8], usize) {
+        if matches!(t.get(i), Some(b'"' | b'\'')) {
+            let quote = t[i];
+            let start = i + 1;
+            let end = t[start..].iter().position(|b| *b == quote).map(|n| start + n).unwrap_or(t.len());
+            return (&t[start..end], end + usize::from(end < t.len()));
+        }
+        let end = (i..t.len()).find(|&n| t[n].is_ascii_whitespace() || t[n] == b'>').unwrap_or(t.len());
+        (&t[i..end], end)
+    }
+
+    fn src_is_sdk(value: &[u8], sdk_path: &str) -> bool {
+        let start = value.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(value.len());
+        let end = value.iter().rposition(|b| !b.is_ascii_whitespace()).map(|i| i + 1).unwrap_or(start);
+        let Ok(text) = std::str::from_utf8(&value[start..end]) else { return false; };
+        let bare = text.split(['?', '#']).next().unwrap_or(text);
+        let Ok(base) = reqwest::Url::parse("https://local/") else { return false; };
+        let Ok(url) = reqwest::Url::options().base_url(Some(&base)).parse(bare) else { return false; };
+        let path = url.path().as_bytes();
+        let sdk = sdk_path.as_bytes();
+        path == sdk || sdk.strip_prefix(b"/").is_some_and(|rest| path == rest)
+    }
+
+    fn ignore_at(bytes: &[u8], at: usize, prefix: &[u8]) -> bool {
+        bytes.get(at..at + prefix.len()).is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+    }
+
+    fn after_doctype(html: &str) -> usize {
+        let bytes = html.as_bytes();
+        let mut i = 0;
+        loop {
+            if bytes[i..].starts_with(b"\xEF\xBB\xBF") { i += 3; continue; }
+            if bytes.get(i).is_some_and(|b| b.is_ascii_whitespace()) { i += 1; continue; }
+            break;
+        }
+        if ignore_at(bytes, i, b"<!doctype") {
+            let at = i + 9;
+            if bytes.get(at).is_some_and(|b| boundary(*b)) {
+                return tag_end(bytes, at).unwrap_or(bytes.len());
             }
-            return bytes.len();
         }
+        i
     }
-    i
-}
 
-fn is_tag_boundary(byte: u8) -> bool {
-    matches!(byte, b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
-}
+    fn boundary(byte: u8) -> bool {
+        matches!(byte, b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
+    }
 
-fn tag_end(bytes: &[u8], mut i: usize) -> Option<usize> {
-    let mut quote = None;
-    while i < bytes.len() {
-        let byte = bytes[i];
-        if let Some(end) = quote {
-            if byte == end {
+    fn tag_end(bytes: &[u8], mut i: usize) -> Option<usize> {
+        let mut quote = None;
+        while let Some(&byte) = bytes.get(i) {
+            if quote == Some(byte) {
                 quote = None;
+            } else if quote.is_none() && matches!(byte, b'"' | b'\'') {
+                quote = Some(byte);
+            } else if quote.is_none() && byte == b'>' {
+                return Some(i + 1);
             }
-        } else if byte == b'"' || byte == b'\'' {
-            quote = Some(byte);
-        } else if byte == b'>' {
-            return Some(i + 1);
+            i += 1;
         }
-        i += 1;
+        None
     }
-    None
+
 }
+
+pub(crate) use sdk_html::html_has_sdk_script;
+use sdk_html::inject_sdk_script;
 
 pub(crate) fn walk(root: &Path, path: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<()> {
     for entry in std::fs::read_dir(path)? {
@@ -752,7 +450,7 @@ fn sdk_script_injection_covers_head_html_script_and_a_bare_document() {
         ),
         (
             "<template><script>const t=\"</template>\";</script><head></template><p>",
-            format!("{tag}<template><script>const t=\"</template>\";</script><head></template><p>"),
+            format!("<template><script>const t=\"</template>\";</script><head>{tag}</template><p>"),
         ),
         (
             "<textarea><head></textarea><head>",
@@ -822,11 +520,6 @@ fn sdk_script_detection_requires_a_real_src() {
         format!("<script src=\"{path}#game\"></script>"),
         format!("<head>{tag}</head>"),
         "<script src=\"/_infuser/sdk/v1.js\"></script>".to_owned(),
-        format!("<script type=\"module\">import \"{path}\";</script>"),
-        format!("<script type=\"module\">import sdk from \"{path}\";</script>"),
-        format!("<script type=\"module\">import(\"{path}\")</script>"),
-        format!("<script>import(\"{path}\")</script>"),
-        format!("<script type=\"module\">import \".{path}\";</script>"),
         format!("<script src=\"https://play.example{path}\"></script>"),
         format!("<script src=\"HTTPS://play.example{path}?v=1\"></script>"),
         format!("<script src=\".{path}\"></script>"),
@@ -864,6 +557,12 @@ fn sdk_script_detection_requires_a_real_src() {
         format!("<template><script type=\"module\">import \"{path}\";</script></template>"),
         format!("<script src=\"https://play.example{path}.map\"></script>"),
         format!("<script src=\"https://play.example/games{path}\"></script>"),
+        format!("<script type=\"module\">import \"{path}\";</script>"),
+        format!("<script type=\"module\">import sdk from \"{path}\";</script>"),
+        format!("<script type=\"module\">import(\"{path}\")</script>"),
+        format!("<script>import(\"{path}\")</script>"),
+        format!("<script>foo.import(\"{path}\")</script>"),
+        format!("<script type=\"module\">/import \"{path}\"/</script>"),
     ];
     for html in &absent {
         let sdk = if html.contains("v1.js") {

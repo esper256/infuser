@@ -81,10 +81,12 @@ up to 48 characters, beginning with a letter. Upload a UTF-8 `index.html` includ
 declaration, or `/_infuser/sdk.js` for legacy builds; the CLI adds it for you.
 The `index.html` upload still returns 200 when that script tag is absent. Its JSON then
 includes `warnings` with code `missing_sdk_script` and the required `script` path.
-Publish still rejects the build until `index.html` loads that path from a `<script src>`
-or from an inline module `import` / `import()`. A `./` path and an absolute URL whose
-path is that script count. A comment, a longer name such as `sdk.js.map`, or the same
-markup inside `<template>`, `<textarea>`, `<noscript>`, `<style>`, or `<title>` does not.
+Publish still rejects the build until `index.html` contains
+`<script type="module" src="/_infuser/sdk/v1.js"></script>` for a major-1 declaration,
+or `<script type="module" src="/_infuser/sdk.js"></script>` for a legacy build. The CLI
+adds that tag. An inline `import` does not count. A `./` path and an absolute URL with
+that path do. A comment, a longer name such as `sdk.js.map`, or that tag inside
+`<template>`, `<textarea>`, `<noscript>`, `<style>`, or `<title>` does not.
 Files are limited to 128 MiB, builds to 512 MiB and 8,192 files, and each app to 12 builds.
 An upload that sends no bytes for 240 seconds is closed. After those 240 seconds the
 server also closes it when the elapsed time is longer than the budget for the bytes
