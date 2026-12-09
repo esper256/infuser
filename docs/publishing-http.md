@@ -165,7 +165,7 @@ alone does not implement saves or multiplayer for the game.
 Uploading `index.html` still succeeds when that script is missing. The response
 then includes `warnings` with code `missing_sdk_script` and the `script` path this
 manifest requires (`/_infuser/sdk/v1.js` when `sdk` is set, otherwise
-`/_infuser/sdk.js`). Publish still returns 422 until `index.html` contains that path.
+`/_infuser/sdk.js`). Publish still returns 422 until `index.html` has a `<script>` whose `src` is that path. A comment or a longer filename does not count.
 
 For a managed Node server, follow the [Node recipe](engines/node-server.md) and
 require `server_packaging.enabled`. In the build request, replace `server:null`

@@ -130,7 +130,11 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
         } else {
             limits::FILE_BYTES
         };
-        match stage(&p, body, limit).await {
+        let declared = match content_length_header(&parts.headers) {
+            Ok(value) => value,
+            Err(error) => return Error(error).into_response(),
+        };
+        match stage(&p, body, limit, declared).await {
             Ok(staged) => {
                 parts.extensions.insert(staged);
                 next.run(Request::from_parts(parts, Body::empty())).await
@@ -312,35 +316,115 @@ fn upload_io_error(error: std::io::Error) -> anyhow::Error {
     }
 }
 
-async fn stage(p: &Platform, body: Body, limit: u64) -> Result<Staged> {
+fn content_length_header(headers: &HeaderMap) -> Result<Option<u64>> {
+    let Some(value) = headers.get(header::CONTENT_LENGTH) else {
+        return Ok(None);
+    };
+    let text = value
+        .to_str()
+        .map_err(|_| fault(400, "Content-Length must be a byte count."))?;
+    let length = text
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| fault(400, "Content-Length must be a byte count."))?;
+    Ok(Some(length))
+}
+
+/// Content-Length above the route limit cannot buy a longer deadline.
+fn capped_content_length(declared: Option<u64>, limit: u64) -> Result<Option<u64>> {
+    let Some(declared) = declared else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        declared <= limit,
+        fault(413, "file exceeds the upload limit")
+    );
+    Ok(Some(declared.min(limit)))
+}
+
+fn account_upload_chunk(
+    bytes: u64,
+    chunk_len: u64,
+    limit: u64,
+    declared: Option<u64>,
+) -> Result<u64> {
+    let bytes = bytes.saturating_add(chunk_len);
+    anyhow::ensure!(bytes <= limit, fault(413, "file exceeds the upload limit"));
+    if let Some(declared) = declared {
+        anyhow::ensure!(
+            bytes <= declared,
+            fault(400, "Upload is longer than Content-Length.")
+        );
+    }
+    Ok(bytes)
+}
+
+/// How long to wait for the next chunk before rechecking.
+///
+/// `Err` means the upload is already over the idle limit or the size budget.
+/// A shorter `Ok` is only a wake-up: chunked transfers recheck the bytes
+/// received so far, and silence is still the full idle interval.
+fn next_upload_wait(
+    elapsed: std::time::Duration,
+    since_byte: std::time::Duration,
+    bytes_received: u64,
+    declared: Option<u64>,
+) -> Result<std::time::Duration, ()> {
+    let idle = std::time::Duration::from_secs(limits::UPLOAD_IDLE_SECONDS);
+    if since_byte >= idle {
+        return Err(());
+    }
+    let idle_left = idle - since_byte;
+    let wait = if let Some(declared) = declared {
+        let budget = std::time::Duration::from_secs(limits::upload_budget_seconds(declared));
+        if elapsed >= budget {
+            return Err(());
+        }
+        idle_left.min(budget - elapsed)
+    } else {
+        let floor = std::time::Duration::from_secs(limits::REQUEST_SECONDS);
+        let allowed = std::time::Duration::from_secs(limits::upload_budget_seconds(bytes_received));
+        // The budget is already at least the floor. The extra comparison keeps
+        // the rate check from applying during the first 240 seconds.
+        if elapsed > floor && elapsed > allowed {
+            return Err(());
+        }
+        let until_over = allowed.saturating_sub(elapsed) + std::time::Duration::from_millis(1);
+        idle_left.min(until_over)
+    };
+    Ok(wait.max(std::time::Duration::from_millis(1)))
+}
+
+async fn stage(p: &Platform, body: Body, limit: u64, declared: Option<u64>) -> Result<Staged> {
+    let declared = capped_content_length(declared, limit)?;
     let root = p.config().controller.state_dir.join("upload-staging");
     tokio::fs::create_dir_all(&root).await?;
     let enabled = p.storage_enabled();
     let mut reservation = UploadReservation::acquire(p, &root, limit, enabled)?;
     let file = Arc::new(tempfile::NamedTempFile::new_in(&root)?);
     let mut output = tokio::fs::File::from_std(file.reopen()?);
-    let mut input = body.into_data_stream();
+    let mut input = std::pin::pin!(body.into_data_stream());
     let mut bytes = 0u64;
     let mut digest = Sha256::new();
-    // Silence ends the upload. Progress may continue up to the same per-file
-    // budget the publisher CLI allows for a file of this maximum size.
-    let idle = std::time::Duration::from_secs(limits::UPLOAD_IDLE_SECONDS);
-    let deadline = tokio::time::Instant::now()
-        + std::time::Duration::from_secs(limits::upload_budget_seconds(limit));
+    let started = tokio::time::Instant::now();
+    let mut last_byte = started;
     loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            return Err(fault(408, "Upload timed out; retry the file."));
-        }
-        let Some(chunk) = tokio::time::timeout(idle.min(remaining), input.next())
-            .await
-            .map_err(|_| fault(408, "Upload timed out; retry the file."))?
-        else {
-            break;
+        let wait = next_upload_wait(started.elapsed(), last_byte.elapsed(), bytes, declared)
+            .map_err(|_| fault(408, "Upload timed out; retry the file."))?;
+        // Dropping this wait leaves the body stream in place. A chunked upload
+        // wakes early to enforce the rate, which is not the idle timeout.
+        let chunk = tokio::select! {
+            biased;
+            chunk = input.next() => chunk,
+            _ = tokio::time::sleep(wait) => continue,
         };
+        let Some(chunk) = chunk else { break };
         let chunk = chunk.map_err(|_| fault(400, "Upload was interrupted; retry the file."))?;
-        bytes = bytes.saturating_add(chunk.len() as u64);
-        anyhow::ensure!(bytes <= limit, fault(413, "file exceeds the upload limit"));
+        if chunk.is_empty() {
+            continue;
+        }
+        last_byte = tokio::time::Instant::now();
+        bytes = account_upload_chunk(bytes, chunk.len() as u64, limit, declared)?;
         if enabled {
             reservation.check(p, &root)?;
         }
@@ -569,11 +653,15 @@ pub(super) async fn build_status(
     });
     Ok(reply(result))
 }
-/// Non-fatal upload signal. Publish still requires `sdk_contract::script`:
-/// the versioned path when the manifest declares an SDK, otherwise `/_infuser/sdk.js`.
+/// Non-fatal upload signal. Publish still requires a `<script src>` for
+/// `sdk_contract::script`: the versioned path when the manifest declares an SDK,
+/// otherwise `/_infuser/sdk.js`. The publisher CLI uses the same detection.
+fn index_has_sdk_script(manifest: &Manifest, index: &str) -> bool {
+    crate::publisher::html_has_sdk_script(index, crate::sdk_contract::script(manifest))
+}
 fn sdk_script_warning(manifest: &Manifest, index: &str) -> Option<Value> {
     let script = crate::sdk_contract::script(manifest);
-    if index.contains(script) {
+    if index_has_sdk_script(manifest, index) {
         None
     } else {
         Some(json!({"code":"missing_sdk_script","script":script}))
@@ -766,7 +854,7 @@ impl Platform {
         }
         let script = crate::sdk_contract::script(&b.manifest);
         anyhow::ensure!(
-            index.contains(script),
+            index_has_sdk_script(&b.manifest, &index),
             fault(
                 422,
                 &format!(
@@ -1612,5 +1700,200 @@ mod storage_tests {
         assert!(!claim_interval(&clock, 100, 10));
         assert!(!claim_interval(&clock, 109, 10));
         assert!(claim_interval(&clock, 110, 10));
+    }
+
+    #[test]
+    fn content_length_budget_follows_the_declared_size() {
+        use std::time::Duration;
+        let tiny = next_upload_wait(Duration::ZERO, Duration::ZERO, 0, Some(16)).unwrap();
+        assert_eq!(tiny, Duration::from_secs(limits::REQUEST_SECONDS));
+        assert!(
+            next_upload_wait(
+                Duration::from_secs(limits::REQUEST_SECONDS),
+                Duration::from_secs(1),
+                16,
+                Some(16),
+            )
+            .is_err()
+        );
+        let cap = limits::upload_budget_seconds(limits::FILE_BYTES);
+        assert!(cap > limits::REQUEST_SECONDS + 1);
+        assert!(
+            next_upload_wait(
+                Duration::from_secs(limits::REQUEST_SECONDS + 1),
+                Duration::from_secs(1),
+                1,
+                Some(limits::FILE_BYTES),
+            )
+            .is_ok()
+        );
+        assert!(
+            next_upload_wait(
+                Duration::from_secs(cap),
+                Duration::from_secs(1),
+                limits::FILE_BYTES,
+                Some(limits::FILE_BYTES),
+            )
+            .is_err()
+        );
+        // On pace, the next wake is the grace checkpoint, not a failure.
+        let on_pace = next_upload_wait(
+            Duration::from_secs(1_000),
+            Duration::from_secs(1),
+            32_000 * 1_000,
+            None,
+        )
+        .unwrap();
+        assert_eq!(on_pace, Duration::from_secs(120) + Duration::from_millis(1));
+    }
+
+    #[test]
+    fn chunked_trickle_stops_after_the_floor_and_silence_still_ends_it() {
+        use std::time::Duration;
+        assert!(
+            next_upload_wait(
+                Duration::from_secs(limits::REQUEST_SECONDS),
+                Duration::from_secs(1),
+                1,
+                None,
+            )
+            .is_ok()
+        );
+        assert!(
+            next_upload_wait(
+                Duration::from_secs(limits::REQUEST_SECONDS + 1),
+                Duration::from_secs(1),
+                1,
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            next_upload_wait(
+                Duration::from_secs(limits::REQUEST_SECONDS + 1),
+                Duration::from_secs(1),
+                4_000_000,
+                None,
+            )
+            .is_ok()
+        );
+        assert!(
+            next_upload_wait(Duration::from_secs(10_000), Duration::from_secs(1), 1, None,)
+                .is_err()
+        );
+        assert!(
+            next_upload_wait(
+                Duration::from_secs(30),
+                Duration::from_secs(limits::UPLOAD_IDLE_SECONDS),
+                50_000_000,
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            next_upload_wait(
+                Duration::from_secs(30),
+                Duration::from_secs(limits::UPLOAD_IDLE_SECONDS),
+                1,
+                Some(limits::FILE_BYTES),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn declared_length_rejects_a_longer_body_and_an_oversize_header() {
+        let over_header = capped_content_length(Some(limits::FILE_BYTES + 1), limits::FILE_BYTES);
+        assert_eq!(
+            over_header
+                .unwrap_err()
+                .downcast_ref::<Fault>()
+                .unwrap()
+                .status,
+            413
+        );
+        assert_eq!(
+            capped_content_length(Some(16), limits::FILE_BYTES).unwrap(),
+            Some(16)
+        );
+        assert_eq!(
+            capped_content_length(None, limits::FILE_BYTES).unwrap(),
+            None
+        );
+        let too_long = account_upload_chunk(3, 1, 100, Some(3)).unwrap_err();
+        assert_eq!(too_long.downcast_ref::<Fault>().unwrap().status, 400);
+        assert!(
+            too_long
+                .downcast_ref::<Fault>()
+                .unwrap()
+                .message
+                .contains("Content-Length")
+        );
+        let over_limit = account_upload_chunk(100, 1, 100, Some(100)).unwrap_err();
+        assert_eq!(over_limit.downcast_ref::<Fault>().unwrap().status, 413);
+        assert_eq!(account_upload_chunk(2, 1, 100, Some(3)).unwrap(), 3);
+
+        let mut headers = HeaderMap::new();
+        assert_eq!(content_length_header(&headers).unwrap(), None);
+        headers.insert(header::CONTENT_LENGTH, " 16 ".parse().unwrap());
+        assert_eq!(content_length_header(&headers).unwrap(), Some(16));
+        headers.insert(header::CONTENT_LENGTH, "nope".parse().unwrap());
+        assert_eq!(
+            content_length_header(&headers)
+                .unwrap_err()
+                .downcast_ref::<Fault>()
+                .unwrap()
+                .status,
+            400
+        );
+    }
+
+    #[test]
+    fn sdk_warning_ignores_comments_source_maps_and_inert_markup() {
+        let manifest: Manifest = serde_json::from_value(json!({
+            "schema_version": 1,
+            "app_id": "pond",
+            "title": "Pond",
+            "play_modes": ["solo"],
+            "solo_runtime": "client_only",
+            "multiplayer": null
+        }))
+        .unwrap();
+        assert!(sdk_script_warning(&manifest, "<!-- /_infuser/sdk.js -->").is_some());
+        assert!(
+            sdk_script_warning(&manifest, "<script src=\"/_infuser/sdk.js.map\"></script>")
+                .is_some()
+        );
+        assert!(
+            sdk_script_warning(
+                &manifest,
+                "<template><script src=\"/_infuser/sdk.js\"></script></template>"
+            )
+            .is_some()
+        );
+        assert!(
+            sdk_script_warning(&manifest, "<script src=\"/_infuser/sdk.js\"></script>").is_none()
+        );
+        assert_eq!(
+            sdk_script_warning(&manifest, "<p>Play</p>").unwrap()["script"],
+            "/_infuser/sdk.js"
+        );
+        let versioned: Manifest = serde_json::from_value(json!({
+            "schema_version": 1,
+            "app_id": "pond",
+            "title": "Pond",
+            "play_modes": ["solo"],
+            "solo_runtime": "client_only",
+            "multiplayer": null,
+            "sdk": {"major": 1, "api_major": 1, "required_capabilities": ["identity.v1"]}
+        }))
+        .unwrap();
+        assert!(
+            sdk_script_warning(&versioned, "<script src=\"/_infuser/sdk.js\"></script>").is_some()
+        );
+        assert!(
+            sdk_script_warning(&versioned, "<script src=\"/_infuser/sdk/v1.js\"></script>")
+                .is_none()
+        );
     }
 }
