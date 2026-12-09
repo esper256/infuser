@@ -412,7 +412,7 @@ function gameActions(game,card){
     }
     const privateBeta=game.beta&&game.beta.build===game.build;
     const guest=el('button','Play in guest mode');bindLaunch(guest,viaPad=>{menu.open=false;start(game,play,card,{guest:true,viaPad});});if(!privateBeta)items.append(guest);
-    if(game.beta&&game.beta.build!==game.build){
+    if(game.beta&&game.beta.build!==game.build&&!game.native_only){
       const betaPlay=el('button','Play unpublished beta');
       betaPlay.disabled=unavailable;
       betaPlay.onclick=()=>{menu.open=false;start(game,betaPlay,card,{beta:true});};
@@ -423,7 +423,8 @@ function gameActions(game,card){
     }
     if(game.url&&!privateBeta){const copy=el('button','Copy game link');copy.onclick=async()=>{try{await navigator.clipboard.writeText(game.url);menu.open=false;notice('Game link copied.');}catch{notice('Open '+game.url+' to share this game.');}};items.append(copy);}
     menu.append(arrow,items);menu.ontoggle=()=>card.classList.toggle('menu-open',menu.open);
-    play.disabled=unavailable;if(!privateBeta)guest.disabled=unavailable;
+    play.disabled=unavailable||(privateBeta&&game.native_only);if(!privateBeta)guest.disabled=unavailable;
+    if(privateBeta&&game.native_only)play.title='Publish this beta before playing it on a computer.';
     if(game.play_unavailable){play.title=game.play_unavailable;items.prepend(el('p',game.play_unavailable));for(const b of items.querySelectorAll('button'))if(b.textContent.startsWith('Join '))b.disabled=true;}
     if(me.inspecting)for(const button of items.querySelectorAll('button')){if(button.textContent!=='Copy game link')button.disabled=true;}
     bindLaunch(play,viaPad=>start(game,play,card,{viaPad}));
@@ -905,7 +906,10 @@ $('games').addEventListener('contextmenu',event=>{
 let sameTabLaunchPending = false;
 async function start(game,button,card,{guest=false,intent,viaPad=false,beta=false}={}) {
   if(me.inspecting || card.dataset.launching || sameTabLaunchPending)return;
-  if(game.native_only)return startDesktop(game,button,card,{guest});
+  if(game.native_only){
+    if(beta)return;
+    return startDesktop(game,button,card,{guest});
+  }
   const padLayouts = captureGamepadLayouts();
   const tab = window.open('about:blank','_blank');
   const sameTab = !tab && viaPad;

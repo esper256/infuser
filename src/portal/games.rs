@@ -8,12 +8,15 @@ pub(super) fn normalize_title(value: &str) -> String {
 }
 
 pub(super) fn new_publication(data: &platform::Data, app: &str) -> bool {
+    if data.apps.contains_key(app) {
+        // Holding a beta inserts the app row before the first public publish.
+        return matches!(data.beta_kind(app), platform::BetaKind::New);
+    }
     let prefix = format!("{app}/");
-    !data.apps.contains_key(app)
-        && !data
-            .builds
-            .iter()
-            .any(|(key, build)| key.starts_with(&prefix) && build.ready)
+    !data
+        .builds
+        .iter()
+        .any(|(key, build)| key.starts_with(&prefix) && build.ready)
 }
 
 pub(super) fn duplicate_matches(data: &platform::Data, app: &str, title: &str) -> Vec<Value> {

@@ -74,24 +74,32 @@ pub(super) fn visible(
     };
     shown
         && d.apps.get(app).is_some_and(|game| {
-            // A brand-new beta is unlisted, so group admins and inspectors see it
-            // the same way they see every other hidden game. The uploader sees it
-            // too. An unpublished update of a listed game stays on `betas` and is
-            // not a second library card.
-            let beta_owner =
-                owned && home && d.betas.get(app).is_some_and(|beta| beta.owner == email);
+            // A brand-new beta is visible only to its uploader. An update beta
+            // does not reveal a live game an admin has hidden.
+            let uploader = matches!(d.beta_kind(app), platform::BetaKind::New)
+                && owned
+                && home
+                && d.betas.get(app).is_some_and(|beta| beta.owner == email);
             game.listed
+                || uploader
                 || (!gift
-                    && (inspecting || (owned && home && d.members[email].admin) || beta_owner))
+                    && !matches!(d.beta_kind(app), platform::BetaKind::New)
+                    && (inspecting || (owned && home && d.members[email].admin)))
         })
 }
 
-/// Home member who may open a game that is not listed: a group admin, or the
-/// member who uploaded its unpublished beta.
+/// Home member who may open a game that is not listed.
+/// A new beta opens only for its uploader. Any other unlisted game opens for a group admin.
 pub(super) fn opens_unlisted(d: &platform::Data, email: &str, app: &str) -> bool {
-    d.groups.member(email) == d.groups.app(app)
-        && (d.members.get(email).is_some_and(|member| member.admin)
-            || d.betas.get(app).is_some_and(|beta| beta.owner == email))
+    if d.groups.member(email) != d.groups.app(app) {
+        return false;
+    }
+    match d.beta_kind(app) {
+        platform::BetaKind::New => d.betas.get(app).is_some_and(|beta| beta.owner == email),
+        platform::BetaKind::Update | platform::BetaKind::None => {
+            d.members.get(email).is_some_and(|member| member.admin)
+        }
+    }
 }
 
 /// Visit id to record on a launch. Gift play by a member of the receiving

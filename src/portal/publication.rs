@@ -548,11 +548,7 @@ pub(super) async fn build_status(
         .is_some_and(|p| p.build == build)
     {
         "queued"
-    } else if d.betas.get(&app).is_some_and(|beta| beta.build == build)
-        && d.apps
-            .get(&app)
-            .is_none_or(|game| !game.listed || game.build != build)
-    {
+    } else if d.held_build(&app) == Some(build.as_str()) {
         "beta"
     } else if d.apps.get(&app).is_some_and(|a| a.build == build) {
         "published"
@@ -908,16 +904,18 @@ impl Platform {
                 .get(&key)
                 .cloned()
                 .ok_or_else(|| fault(404, "unknown build"))?;
-            anyhow::ensure!(
-                d.server_builds.get(&key).is_none_or(|job| job.state
-                    == crate::server_package::Phase::Ready
-                    && staged.server.is_some()),
-                fault(409, "server packaging has not passed readiness checks")
+            ensure!(
+                staged.server.is_none() && !d.server_builds.contains_key(&key),
+                fault(
+                    422,
+                    "An unpublished beta cannot include a shared server. Publish the game when that server should start."
+                )
             );
             ensure!(
-                d.apps.get(app).is_none_or(|game| {
-                    game.build != build || (game.publication.is_none() && !game.listed)
-                }),
+                d.apps
+                    .get(app)
+                    .is_none_or(|game| game.build != build)
+                    || matches!(d.beta_kind(app), platform::BetaKind::New),
                 fault(
                     409,
                     "this build is already published; upload a new build to test an unpublished beta"
@@ -931,10 +929,8 @@ impl Platform {
                 credential.label = display.clone();
             }
             d.builds.get_mut(&key).unwrap().ready = true;
-            let public_game = d
-                .apps
-                .get(app)
-                .is_some_and(|game| game.listed || game.publication.is_some());
+            let fresh = !d.apps.contains_key(app)
+                || matches!(d.beta_kind(app), platform::BetaKind::New);
             if let Some(previous) = d
                 .betas
                 .get(app)
@@ -949,7 +945,7 @@ impl Platform {
                     launch.end(now(), platform::LaunchEnd::BuildRemoved);
                 }
             }
-            if !public_game {
+            if fresh {
                 d.tags.entry(app.into()).or_insert(staged.manifest.tags.clone());
                 d.apps.insert(
                     app.into(),
@@ -1076,7 +1072,7 @@ impl Platform {
                 },
             );
             d.pending_promotions.remove(app);
-            if d.betas.get(app).is_some_and(|beta| beta.build == build) {
+            if d.held_build(app) == Some(build) {
                 d.betas.remove(app);
                 platform::delete_beta_saves(tx, app)?;
                 for launch in d
@@ -1103,6 +1099,7 @@ impl Platform {
         let mut desired: BTreeMap<_, _> = data
             .apps
             .iter()
+            .filter(|(id, _)| !matches!(data.beta_kind(id), platform::BetaKind::New))
             .filter_map(|(id, app)| {
                 data.builds
                     .get(&build_key(id, &app.build))
@@ -1231,10 +1228,13 @@ pub(super) async fn discard_beta(
                 .get(&app)
                 .cloned()
                 .ok_or_else(|| fault(404, "This game has no unpublished beta."))?;
-            let public_game = d
-                .apps
+            let kind = d.beta_kind(&app);
+            if d.pending_promotions
                 .get(&app)
-                .is_some_and(|game| game.listed || game.publication.is_some());
+                .is_some_and(|pending| pending.build == beta.build)
+            {
+                d.pending_promotions.remove(&app);
+            }
             d.betas.remove(&app);
             platform::delete_beta_saves(tx, &app)?;
             for launch in d
@@ -1244,9 +1244,8 @@ pub(super) async fn discard_beta(
             {
                 launch.end(now(), platform::LaunchEnd::BuildRemoved);
             }
-            if !public_game {
+            if matches!(kind, platform::BetaKind::New) {
                 d.apps.remove(&app);
-                d.pending_promotions.remove(&app);
             }
             Ok(beta.build)
         })?
@@ -1313,7 +1312,7 @@ impl Platform {
                 || d.pending_promotions
                     .get(app)
                     .is_some_and(|p| p.build == build)
-                || d.betas.get(app).is_some_and(|beta| beta.build == build)
+                || d.held_build(app) == Some(build)
                 || d.launches
                     .values()
                     .any(|l| l.app == app && l.build == build && l.live(time))

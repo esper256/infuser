@@ -185,6 +185,13 @@ async fn decoded(body: Upload, id: String) -> Result<platform::screenshots::Scre
 async fn capture(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Upload>) -> Answer {
     p.origin(&h, host(&h))?;
     let (_, launch) = p.game(&h)?;
+    ensure!(
+        !p.db.catalog()?.launch_is_beta(&launch),
+        fault(
+            403,
+            "Screenshots from an unpublished beta stay out of the Library."
+        )
+    );
     let id = stored_id(&launch.email, &launch.app, &body)?;
     let upload = decoded(body, id.clone()).await?;
     // Recheck the live launch after decoding; visits may have ended meanwhile.

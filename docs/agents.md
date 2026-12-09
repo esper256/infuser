@@ -306,11 +306,17 @@ An unpublished beta is an explicit opt-in:
   `beta` is true.
 
 The response `state` is `beta`. The uploading member can open the game and press
-Play. Nobody else sees it in the Library, Recently, gifts, reactions, or other
-member listings, and a direct link does not open it for them. Group admins still
-see a brand-new unpublished game the same way they see other hidden games. A
-beta of a game that is already published does not change the build everyone else
-plays; the uploader gets **Play unpublished beta** on that game's card.
+Play. Nobody else sees a brand-new beta in the Library, the Hidden shelf,
+Recently, gifts, reactions, or other member listings, and a direct link does not
+open it for them. Admins and inspecting operators do not see or play that new
+game either. A beta of a game that is already published does not change the
+build everyone else plays; the uploader gets **Play unpublished beta** on that
+game's card. If an admin has hidden that live game, the uploader cannot open it
+by holding a beta.
+
+Metadata, tags, and cover art belong to the game, not to one build. Saving them
+during an update beta changes the live game immediately. Publish the build when
+the new version itself should go live.
 
 Publish that same build again without `--beta` to make it a normal public
 update (`state` `published` or `queued`). Discard it with

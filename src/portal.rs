@@ -1286,18 +1286,14 @@ async fn launch(
         fault(404, "unknown game")
     );
     let beta_build = if body.beta {
-        data.betas
-            .get(&app)
-            .filter(|beta| beta.owner == email)
-            .map(|beta| beta.build.clone())
+        data.held_build(&app)
+            .filter(|_| data.betas.get(&app).is_some_and(|beta| beta.owner == email))
+            .map(str::to_owned)
             .ok_or_else(|| fault(404, "unknown game"))?
     } else {
         selected.build.clone()
     };
-    let playing_beta = data
-        .betas
-        .get(&app)
-        .is_some_and(|beta| beta.build == beta_build);
+    let playing_beta = data.held_build(&app) == Some(beta_build.as_str());
     ensure!(
         !(playing_beta && (body.guest || body.intent.is_some() || visit.is_some() || borrowed)),
         fault(403, "An unpublished beta is only for you.")
@@ -1509,12 +1505,10 @@ async fn react(
     );
     p.db.edit_transaction(|d, tx| {
         ensure!(d.deployed(&app).is_some(), fault(404, "unknown game"));
-        let unpublished_beta = d.betas.get(&source).is_some_and(|beta| {
-            d.apps
-                .get(&source)
-                .is_some_and(|game| !game.listed && game.build == beta.build)
-        });
-        ensure!(!unpublished_beta, fault(404, "Game not found."));
+        ensure!(
+            !matches!(d.beta_kind(&source), platform::BetaKind::New),
+            fault(404, "Game not found.")
+        );
         ensure!(
             !d.members[&email].limited_communication
                 || (body.text.trim().is_empty() && body.screenshot.is_none()),
@@ -1646,6 +1640,13 @@ async fn set_visibility(
     let email = p.admin(&h, true).await?;
     p.db.edit(|d| {
         d.require_app_group(&email, &app)?;
+        ensure!(
+            !matches!(d.beta_kind(&app), platform::BetaKind::New),
+            fault(
+                409,
+                "Publish this unpublished beta before changing who can see it."
+            )
+        );
         let game = d
             .apps
             .get_mut(&app)

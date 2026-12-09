@@ -62,6 +62,18 @@ impl Fixture {
         marker: &str,
         beta: bool,
     ) -> Result<(String, String, Value)> {
+        self.publish_cloud(who, title, build, marker, beta, false)
+            .await
+    }
+    async fn publish_cloud(
+        &self,
+        who: &str,
+        title: &str,
+        build: &str,
+        marker: &str,
+        beta: bool,
+        cloud: bool,
+    ) -> Result<(String, String, Value)> {
         let (status, setup) = self
             .send(
                 self.member(who, Method::POST, "/api/my-games")
@@ -84,10 +96,17 @@ impl Fixture {
         ensure!(status == 200, "claim {title}: {status} {claim}");
         let key = claim["token"].as_str().unwrap().to_owned();
         let base = format!("/api/publisher/apps/{app}/builds/{build}");
+        let mut manifest = json!({
+            "schema_version":1,"app_id":app,"title":title,"play_modes":["solo"],"solo_runtime":"client_only"
+        });
+        if cloud {
+            manifest["cloud_saves"] = json!({"groups":[{"id":"campaign","label":"Adventure","files":[{"path":"progress.json","format":"json"},{"path":"inventory.json","format":"json"}]}]});
+        }
         let (status, created) = self
-            .send(self.key(&key, Method::PUT, &base).json(&json!({"manifest":{
-                "schema_version":1,"app_id":app,"title":title,"play_modes":["solo"],"solo_runtime":"client_only"
-            }})))
+            .send(
+                self.key(&key, Method::PUT, &base)
+                    .json(&json!({"manifest": manifest})),
+            )
             .await?;
         ensure!(status == 200, "build {title}: {status} {created}");
         let page = format!("<script type=module src=\"/_infuser/sdk.js\"></script>{marker}");
@@ -166,6 +185,42 @@ impl Fixture {
             .await?;
         Ok((game_host, page))
     }
+    async fn session(&self, who: &str, app: &str, beta: bool) -> Result<(String, String)> {
+        let (status, launch) = self
+            .send(
+                self.member(who, Method::POST, &format!("/api/apps/{app}/launch"))
+                    .json(&json!({"beta": beta})),
+            )
+            .await?;
+        ensure!(status == 200, "session {who} {app}: {status} {launch}");
+        let link = reqwest::Url::parse(launch["url"].as_str().unwrap())?;
+        let game_host = link.host_str().unwrap().to_owned();
+        let ticket = link
+            .fragment()
+            .unwrap()
+            .strip_prefix("infuser=")
+            .unwrap()
+            .to_owned();
+        let exchanged = self
+            .http
+            .post(format!("{}/_infuser/session", self.url))
+            .header("host", &game_host)
+            .header("origin", format!("https://{game_host}"))
+            .json(&json!({"token": ticket}))
+            .send()
+            .await?;
+        ensure!(exchanged.status() == 200, "exchange {}", exchanged.status());
+        let cookie = exchanged
+            .headers()
+            .get("set-cookie")
+            .unwrap()
+            .to_str()?
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        Ok((game_host, cookie))
+    }
 }
 
 fn card<'a>(library: &'a Value, id: &str) -> Option<&'a Value> {
@@ -176,10 +231,18 @@ fn card<'a>(library: &'a Value, id: &str) -> Option<&'a Value> {
         .find(|app| app["id"] == id)
 }
 
-#[tokio::test]
-async fn unpublished_beta_stays_private_until_promoted_or_discarded() -> Result<()> {
+struct Lab {
+    _temp: tempfile::TempDir,
+    _auth: Running,
+    _server: Running,
+    cfg: Config,
+    platform: portal::Platform,
+    fx: Fixture,
+}
+
+async fn lab() -> Result<Lab> {
     let temp = tempfile::tempdir()?;
-    let (auth, _auth) = serve(Router::new().route(
+    let (auth, auth_task) = serve(Router::new().route(
         "/auth",
         get(|h: HeaderMap| async move {
             let email = match h.get("cookie").and_then(|v| v.to_str().ok()) {
@@ -230,11 +293,25 @@ async fn unpublished_beta_stays_private_until_promoted_or_discarded() -> Result<
         "INSERT INTO push_subscriptions(endpoint,email,private_group,subscription,updated) VALUES(?1,?2,'home','{}',1)",
         ["https://push.example.test/kid", "kid@example.com"],
     )?;
-    let (url, _server) = serve(portal::router(p.clone())).await?;
-    let fx = Fixture {
-        url,
-        http: Client::new(),
-    };
+    let (url, server) = serve(portal::router(p.clone())).await?;
+    Ok(Lab {
+        _temp: temp,
+        _auth: auth_task,
+        _server: server,
+        cfg,
+        platform: p,
+        fx: Fixture {
+            url,
+            http: Client::new(),
+        },
+    })
+}
+
+#[tokio::test]
+async fn unpublished_beta_stays_private_until_promoted_or_discarded() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let p = &lab.platform;
 
     let (status, _) = fx
         .send(fx.key("nope", Method::GET, "/api/publisher/capabilities"))
@@ -403,10 +480,9 @@ async fn unpublished_beta_stays_private_until_promoted_or_discarded() -> Result<
         "direct play host returned the beta to someone else"
     );
     let admin = fx.library("admin").await?;
-    let admin_card = card(&admin, &secret).expect("admin hidden shelf");
     ensure!(
-        admin_card["preview"] == true && admin_card["beta"].is_null(),
-        "admin view of a new beta should stay the normal hidden-game shelf: {admin_card}"
+        card(&admin, &secret).is_none(),
+        "admin library shows a new beta: {admin}"
     );
 
     let (status, beta_save) = fx
@@ -780,5 +856,664 @@ async fn unpublished_beta_stays_private_until_promoted_or_discarded() -> Result<
         |row| row.get(0),
     )?;
     ensure!(beta_rows == 0, "beta cloud saves were kept after promote");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hidden_live_game_stays_hidden_when_an_update_beta_is_held() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let (pond, key, _) = fx
+        .publish("uploader", "Hidden Pond", "live", "LIVE", false)
+        .await?;
+    let (status, hidden) = fx
+        .send(
+            fx.member(
+                "admin",
+                Method::PUT,
+                &format!("/api/admin/apps/{pond}/visibility"),
+            )
+            .json(&json!({"listed": false})),
+        )
+        .await?;
+    ensure!(status == 200 && hidden["listed"] == false, "{hidden}");
+    let (status, created) = fx
+        .send(fx.key(&key, Method::PUT, &format!("/api/publisher/apps/{pond}/builds/next")).json(&json!({"manifest":{
+            "schema_version":1,"app_id":pond,"title":"Hidden Pond","play_modes":["solo"],"solo_runtime":"client_only"
+        }})))
+        .await?;
+    ensure!(status == 200, "{created}");
+    let (status, _) = fx
+        .send(
+            fx.key(
+                &key,
+                Method::PUT,
+                &format!("/api/publisher/apps/{pond}/builds/next/files/index.html"),
+            )
+            .body("<script type=module src=\"/_infuser/sdk.js\"></script>NEXT"),
+        )
+        .await?;
+    ensure!(status == 200, "upload {status}");
+    let (status, held) = fx
+        .send(
+            fx.key(
+                &key,
+                Method::POST,
+                &format!("/api/publisher/apps/{pond}/builds/next/publish"),
+            )
+            .json(&json!({"beta": true})),
+        )
+        .await?;
+    ensure!(status == 200 && held["state"] == "beta", "{held}");
+    for who in ["uploader", "friend"] {
+        let library = fx.library(who).await?;
+        ensure!(
+            card(&library, &pond).is_none(),
+            "{who} sees the hidden game"
+        );
+        for beta in [false, true] {
+            let (status, body) = fx
+                .send(
+                    fx.member(who, Method::POST, &format!("/api/apps/{pond}/launch"))
+                        .json(&json!({"beta": beta})),
+                )
+                .await?;
+            ensure!(
+                status == 404,
+                "{who} beta={beta} launched it: {status} {body}"
+            );
+        }
+    }
+    let admin = fx.library("admin").await?;
+    let card = card(&admin, &pond).expect("admin still sees the hidden live game");
+    ensure!(
+        card["preview"] == true && card["build"] == "live" && card["beta"].is_null(),
+        "{card}"
+    );
+    let (status, launch) = fx
+        .send(
+            fx.member("admin", Method::POST, &format!("/api/apps/{pond}/launch"))
+                .json(&json!({"beta": true})),
+        )
+        .await?;
+    ensure!(
+        status == 404,
+        "admin played the held update: {status} {launch}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn showing_a_new_beta_in_the_library_is_refused() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let (secret, _, _) = fx
+        .publish("uploader", "Shelf Pond", "one", "BETA", true)
+        .await?;
+    let (status, body) = fx
+        .send(
+            fx.member(
+                "admin",
+                Method::PUT,
+                &format!("/api/admin/apps/{secret}/visibility"),
+            )
+            .json(&json!({"listed": true})),
+        )
+        .await?;
+    ensure!(status == 409, "show game accepted a beta: {status} {body}");
+    ensure!(
+        matches!(
+            lab.platform.db.read()?.beta_kind(&secret),
+            platform::BetaKind::New
+        ),
+        "showing the game cleared the beta"
+    );
+    let (host, cookie) = fx.session("uploader", &secret, false).await?;
+    let (status, saved) = fx
+        .send(
+            fx.http
+                .put(format!("{}/_infuser/saves/progress", fx.url))
+                .header("host", &host)
+                .header("origin", format!("https://{host}"))
+                .header("cookie", &cookie)
+                .json(&json!({"version": 0, "data": {"mark": "beta"}})),
+        )
+        .await?;
+    ensure!(status == 200, "{saved}");
+    let bucket: i64 = lab.platform.db.connection.lock().unwrap().query_row(
+        "SELECT COUNT(*) FROM saves WHERE app LIKE '%#beta'",
+        [],
+        |row| row.get(0),
+    )?;
+    ensure!(bucket == 1, "owner play left the private save bucket");
+    Ok(())
+}
+
+#[tokio::test]
+async fn admins_and_operators_cannot_see_or_play_a_new_beta() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let (secret, _, published) = fx
+        .publish("uploader", "Private Pond", "one", "BETA", true)
+        .await?;
+    let slug = published["slug"].as_str().unwrap();
+    for who in ["admin", "friend"] {
+        let library = fx.library(who).await?;
+        ensure!(
+            card(&library, &secret).is_none(),
+            "{who} library: {library}"
+        );
+        let (status, _) = fx
+            .send(fx.member(who, Method::GET, &format!("/api/games/{slug}")))
+            .await?;
+        ensure!(status == 404, "{who} resolved the slug");
+        let (status, body) = fx
+            .send(
+                fx.member(who, Method::POST, &format!("/api/apps/{secret}/launch"))
+                    .json(&json!({})),
+            )
+            .await?;
+        ensure!(status == 404, "{who} launch {status} {body}");
+    }
+    let (status, inspected) = fx
+        .send(
+            fx.member("admin", Method::GET, "/api/library")
+                .header("x-infuser-inspect-group", "home"),
+        )
+        .await?;
+    ensure!(status == 200, "{inspected}");
+    ensure!(
+        card(&inspected, &secret).is_none(),
+        "inspection shows the beta"
+    );
+    let preview = platform::preview(&lab.cfg, &secret, "admin@example.com", None);
+    ensure!(preview.is_err(), "operator preview opened the beta");
+    let (status, games) = fx
+        .send(fx.member("admin", Method::GET, "/api/admin/games"))
+        .await?;
+    ensure!(status == 200, "{games}");
+    ensure!(
+        games["games"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|game| game["id"] == secret),
+        "admin delete list dropped the beta"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn promoting_a_new_beta_still_checks_duplicate_titles() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let (_taken, _, _) = fx
+        .publish("uploader", "Taken Pond", "live", "LIVE", false)
+        .await?;
+    let (fresh, key, held) = fx
+        .publish("uploader", "Fresh Pond", "one", "BETA", true)
+        .await?;
+    ensure!(held["state"] == "beta", "{held}");
+    lab.platform.db.edit(|d| {
+        d.builds
+            .get_mut(&format!("{fresh}/one"))
+            .unwrap()
+            .manifest
+            .title = "Taken Pond".into();
+        Ok(())
+    })?;
+    let (status, conflict) = fx
+        .send(
+            fx.key(
+                &key,
+                Method::POST,
+                &format!("/api/publisher/apps/{fresh}/builds/one/publish"),
+            )
+            .json(&json!({"listed": true})),
+        )
+        .await?;
+    ensure!(
+        status == 409 && conflict["code"] == "duplicate_title",
+        "promote skipped the title check: {status} {conflict}"
+    );
+    ensure!(
+        matches!(
+            lab.platform.db.read()?.beta_kind(&fresh),
+            platform::BetaKind::New
+        ),
+        "a refused promote published the beta"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_shared_server_cannot_be_held_as_a_beta() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let (status, setup) = fx
+        .send(
+            fx.member("uploader", Method::POST, "/api/my-games")
+                .json(&json!({"title": "Server Pond"})),
+        )
+        .await?;
+    ensure!(status == 200, "{setup}");
+    let app = setup["app_id"].as_str().unwrap().to_owned();
+    let code = setup["setup_code"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("infuser_setup_")
+        .unwrap();
+    let (status, claim) = fx
+        .send(
+            fx.key("", Method::POST, "/api/publisher/claim")
+                .json(&json!({"token": code, "app_id": app})),
+        )
+        .await?;
+    ensure!(status == 200, "{claim}");
+    let key = claim["token"].as_str().unwrap().to_owned();
+    let (status, created) = fx
+        .send(fx.key(&key, Method::PUT, &format!("/api/publisher/apps/{app}/builds/one")).json(&json!({"manifest":{
+            "schema_version":1,"app_id":app,"title":"Server Pond","play_modes":["solo"],"solo_runtime":"client_only"
+        }})))
+        .await?;
+    ensure!(status == 200, "{created}");
+    let (status, _) = fx
+        .send(
+            fx.key(
+                &key,
+                Method::PUT,
+                &format!("/api/publisher/apps/{app}/builds/one/files/index.html"),
+            )
+            .body("<script type=module src=\"/_infuser/sdk.js\"></script>SERVER"),
+        )
+        .await?;
+    ensure!(status == 200, "upload");
+    let server: infuser::config::Game = serde_json::from_value(json!({
+        "image": format!("sha256:{}", "ab".repeat(32)),
+        "container_port": 8080
+    }))?;
+    lab.platform.db.edit(|d| {
+        d.builds.get_mut(&format!("{app}/one")).unwrap().server = Some(server);
+        Ok(())
+    })?;
+    let (status, body) = fx
+        .send(
+            fx.key(
+                &key,
+                Method::POST,
+                &format!("/api/publisher/apps/{app}/builds/one/publish"),
+            )
+            .json(&json!({"beta": true})),
+        )
+        .await?;
+    ensure!(status == 422, "server beta was accepted: {status} {body}");
+    lab.platform.reconcile_publications()?;
+    ensure!(
+        !lab.platform
+            .controller
+            .snapshot()
+            .published_games
+            .contains_key(&app),
+        "reconcile started a container for a beta"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn discarding_a_beta_cancels_its_queued_promotion() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let (pond, key, _) = fx
+        .publish("uploader", "Queued Pond", "live", "LIVE", false)
+        .await?;
+    let (status, _) = fx
+        .send(fx.key(&key, Method::PUT, &format!("/api/publisher/apps/{pond}/builds/next")).json(&json!({"manifest":{
+            "schema_version":1,"app_id":pond,"title":"Queued Pond","play_modes":["solo"],"solo_runtime":"client_only"
+        }})))
+        .await?;
+    ensure!(status == 200, "build");
+    let (status, _) = fx
+        .send(
+            fx.key(
+                &key,
+                Method::PUT,
+                &format!("/api/publisher/apps/{pond}/builds/next/files/index.html"),
+            )
+            .body("<script type=module src=\"/_infuser/sdk.js\"></script>NEXT"),
+        )
+        .await?;
+    ensure!(status == 200, "upload");
+    let (status, held) = fx
+        .send(
+            fx.key(
+                &key,
+                Method::POST,
+                &format!("/api/publisher/apps/{pond}/builds/next/publish"),
+            )
+            .json(&json!({"beta": true})),
+        )
+        .await?;
+    ensure!(status == 200 && held["state"] == "beta", "{held}");
+    lab.platform.db.edit(|d| {
+        d.pending_promotions.insert(
+            pond.clone(),
+            platform::PendingPromotion {
+                build: "next".into(),
+                listed: true,
+                queued_at: 1,
+            },
+        );
+        Ok(())
+    })?;
+    let (status, discarded) = fx
+        .send(fx.key(
+            &key,
+            Method::DELETE,
+            &format!("/api/publisher/apps/{pond}/beta"),
+        ))
+        .await?;
+    ensure!(status == 200, "{discarded}");
+    let data = lab.platform.db.read()?;
+    ensure!(
+        !data.pending_promotions.contains_key(&pond),
+        "queued promote survived discard"
+    );
+    ensure!(
+        data.apps[&pond].build == "live",
+        "discard changed the live build"
+    );
+    ensure!(matches!(data.beta_kind(&pond), platform::BetaKind::None));
+    Ok(())
+}
+
+#[tokio::test]
+async fn peer_join_and_native_claim_are_refused_for_a_beta() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let (secret, _, _) = fx
+        .publish("uploader", "Solo Pond", "one", "BETA", true)
+        .await?;
+    let (host, cookie) = fx.session("uploader", &secret, false).await?;
+    let (status, body) = fx
+        .send(
+            fx.http
+                .post(format!("{}/_infuser/peers", fx.url))
+                .header("host", &host)
+                .header("origin", format!("https://{host}"))
+                .header("cookie", &cookie)
+                .json(&json!({"connection_id": "peer-1", "create": true})),
+        )
+        .await?;
+    ensure!(status == 403, "peer join accepted a beta: {status} {body}");
+    let (status, play) = fx
+        .send(
+            fx.member(
+                "uploader",
+                Method::POST,
+                &format!("/api/native/v1/play/{secret}"),
+            )
+            .json(&json!({"platform": "linux-x86_64"})),
+        )
+        .await?;
+    ensure!(
+        status == 403,
+        "native play accepted a beta: {status} {play}"
+    );
+    lab.platform.db.native_edit(|_d, native| {
+        native.devices.insert(
+            platform::hash("device-token"),
+            infuser::native::Device {
+                email: "uploader@example.com".into(),
+                created: infuser::controller::now(),
+            },
+        );
+        native.requests.insert(
+            platform::hash("request-id"),
+            infuser::native::Play {
+                deployment: None,
+                visit: None,
+                email: "uploader@example.com".into(),
+                app: secret.clone(),
+                build: "one".into(),
+                platform: "linux-x86_64".into(),
+                guest: false,
+                expires: infuser::controller::now() + 600,
+            },
+        );
+        Ok(())
+    })?;
+    let (status, claim) = fx
+        .send(
+            fx.key("device-token", Method::POST, "/api/native/v1/claim")
+                .json(&json!({"request_id": "request-id", "platform": "linux-x86_64"})),
+        )
+        .await?;
+    ensure!(
+        status == 403,
+        "native claim accepted a beta: {status} {claim}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_screenshot_from_a_beta_is_refused() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let (secret, _, _) = fx
+        .publish("uploader", "Shot Pond", "one", "BETA", true)
+        .await?;
+    let (host, cookie) = fx.session("uploader", &secret, false).await?;
+    let (status, body) = fx
+        .send(
+            fx.http
+                .post(format!("{}/_infuser/screenshots", fx.url))
+                .header("host", &host)
+                .header("origin", format!("https://{host}"))
+                .header("cookie", &cookie)
+                .json(&json!({"id": "01234567-89ab-cdef-0123-456789abcdef", "image": "aa", "thumbnail": "bb"})),
+        )
+        .await?;
+    ensure!(status == 403, "beta screenshot was stored: {status} {body}");
+    let stored: i64 = lab.platform.db.connection.lock().unwrap().query_row(
+        "SELECT COUNT(*) FROM screenshots WHERE app=?1",
+        [&secret],
+        |row| row.get(0),
+    )?;
+    ensure!(stored == 0, "beta screenshot landed on the live app");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_beta_cloud_checkpoint_stays_out_of_the_published_save() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let (pond, key, _) = fx
+        .publish_cloud("uploader", "Save Pond", "live", "LIVE", false, true)
+        .await?;
+    let (live_host, live_cookie) = fx.session("uploader", &pond, false).await?;
+    let commit = |host: &str, cookie: &str, id: &str, level: u64| {
+        fx.http
+            .post(format!("{}/_infuser/cloud/v1/groups/campaign", fx.url))
+            .header("host", host)
+            .header("origin", format!("https://{host}"))
+            .header("cookie", cookie)
+            .json(&json!({
+                "commit_id": id,
+                "expected_revision": null,
+                "files": {"progress.json": {"level": level}, "inventory.json": {"items": []}},
+                "summary": format!("level {level}")
+            }))
+    };
+    let (status, saved) = fx
+        .send(commit(
+            &live_host,
+            &live_cookie,
+            "published-checkpoint-1",
+            3,
+        ))
+        .await?;
+    ensure!(status == 200 && saved["status"] == "saved", "{saved}");
+    let (status, _) = fx
+        .send(fx.key(&key, Method::PUT, &format!("/api/publisher/apps/{pond}/builds/next")).json(&json!({"manifest":{
+            "schema_version":1,"app_id":pond,"title":"Save Pond","play_modes":["solo"],"solo_runtime":"client_only",
+            "cloud_saves":{"groups":[{"id":"campaign","label":"Adventure","files":[{"path":"progress.json","format":"json"},{"path":"inventory.json","format":"json"}]}]}
+        }})))
+        .await?;
+    ensure!(status == 200, "next build");
+    let (status, _) = fx
+        .send(
+            fx.key(
+                &key,
+                Method::PUT,
+                &format!("/api/publisher/apps/{pond}/builds/next/files/index.html"),
+            )
+            .body("<script type=module src=\"/_infuser/sdk.js\"></script>NEXT"),
+        )
+        .await?;
+    ensure!(status == 200, "upload");
+    let (status, held) = fx
+        .send(
+            fx.key(
+                &key,
+                Method::POST,
+                &format!("/api/publisher/apps/{pond}/builds/next/publish"),
+            )
+            .json(&json!({"beta": true})),
+        )
+        .await?;
+    ensure!(status == 200 && held["state"] == "beta", "{held}");
+    let (beta_host, beta_cookie) = fx.session("uploader", &pond, true).await?;
+    let (status, beta_saved) = fx
+        .send(commit(&beta_host, &beta_cookie, "beta-checkpoint-1", 9))
+        .await?;
+    ensure!(
+        status == 200 && beta_saved["status"] == "saved",
+        "{beta_saved}"
+    );
+    let (status, live) = fx
+        .send(
+            fx.http
+                .get(format!("{}/_infuser/cloud/v1/groups/campaign", fx.url))
+                .header("host", &live_host)
+                .header("origin", format!("https://{live_host}"))
+                .header("cookie", &live_cookie),
+        )
+        .await?;
+    ensure!(
+        status == 200 && live["files"]["progress.json"]["level"] == 3,
+        "beta checkpoint leaked: {live}"
+    );
+    let (status, released) = fx
+        .send(
+            fx.key(
+                &key,
+                Method::POST,
+                &format!("/api/publisher/apps/{pond}/builds/next/publish"),
+            )
+            .json(&json!({"listed": true})),
+        )
+        .await?;
+    ensure!(
+        status == 200 && released["state"] == "published",
+        "{released}"
+    );
+    let (host, cookie) = fx.session("uploader", &pond, false).await?;
+    let (status, after) = fx
+        .send(
+            fx.http
+                .get(format!("{}/_infuser/cloud/v1/groups/campaign", fx.url))
+                .header("host", &host)
+                .header("origin", format!("https://{host}"))
+                .header("cookie", &cookie),
+        )
+        .await?;
+    ensure!(
+        status == 200 && after["files"]["progress.json"]["level"] == 3,
+        "promote copied the beta checkpoint: {after}"
+    );
+    let left: i64 = lab.platform.db.connection.lock().unwrap().query_row(
+        "SELECT COUNT(*) FROM cloud_heads WHERE app LIKE '%#beta'",
+        [],
+        |row| row.get(0),
+    )?;
+    ensure!(left == 0, "beta checkpoint bucket survived promote");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_hold_replaces_the_beta_build() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let (secret, key, _) = fx
+        .publish("uploader", "Twice Pond", "one", "FIRST", true)
+        .await?;
+    let (status, _) = fx
+        .send(fx.key(&key, Method::PUT, &format!("/api/publisher/apps/{secret}/builds/two")).json(&json!({"manifest":{
+            "schema_version":1,"app_id":secret,"title":"Twice Pond","play_modes":["solo"],"solo_runtime":"client_only"
+        }})))
+        .await?;
+    ensure!(status == 200, "second build");
+    let (status, _) = fx
+        .send(
+            fx.key(
+                &key,
+                Method::PUT,
+                &format!("/api/publisher/apps/{secret}/builds/two/files/index.html"),
+            )
+            .body("<script type=module src=\"/_infuser/sdk.js\"></script>SECOND"),
+        )
+        .await?;
+    ensure!(status == 200, "upload");
+    let (status, held) = fx
+        .send(
+            fx.key(
+                &key,
+                Method::POST,
+                &format!("/api/publisher/apps/{secret}/builds/two/publish"),
+            )
+            .json(&json!({"beta": true})),
+        )
+        .await?;
+    ensure!(status == 200 && held["state"] == "beta", "{held}");
+    let (status, first) = fx
+        .send(fx.key(
+            &key,
+            Method::GET,
+            &format!("/api/publisher/apps/{secret}/builds/one"),
+        ))
+        .await?;
+    let (status_two, second) = fx
+        .send(fx.key(
+            &key,
+            Method::GET,
+            &format!("/api/publisher/apps/{secret}/builds/two"),
+        ))
+        .await?;
+    ensure!(
+        status == 200
+            && status_two == 200
+            && first["publication_state"] == "retained"
+            && second["publication_state"] == "beta",
+        "first {first} second {second}"
+    );
+    let friend = fx.library("friend").await?;
+    ensure!(
+        card(&friend, &secret).is_none(),
+        "second hold published the game"
+    );
+    let (_host, page) = fx.open_page("uploader", &secret, false).await?;
+    ensure!(page.contains("SECOND") && !page.contains("FIRST"), "{page}");
+    let activity = infuser::update_admission::describe(&lab.platform)?;
+    ensure!(
+        activity
+            .iter()
+            .all(|item| !item.summary.contains("Twice Pond")),
+        "operator playing list names the beta: {}",
+        activity
+            .iter()
+            .map(|item| item.summary.clone())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    );
     Ok(())
 }

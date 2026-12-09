@@ -16,11 +16,11 @@ pub(super) async fn resolve(
     let selected = d
         .apps
         .get(app)
-        .filter(|game| {
-            game.listed
-                || inspecting
-                || d.members[&email].admin
-                || d.betas.get(app).is_some_and(|beta| beta.owner == email)
+        .filter(|game| match d.beta_kind(app) {
+            platform::BetaKind::New => d.betas.get(app).is_some_and(|beta| beta.owner == email),
+            platform::BetaKind::Update | platform::BetaKind::None => {
+                game.listed || inspecting || d.members[&email].admin
+            }
         })
         .ok_or_else(|| fault(404, "Game unavailable."))?;
     let mut value = view(&d, app, p.domain());

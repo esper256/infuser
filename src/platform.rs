@@ -173,6 +173,15 @@ pub struct Beta {
     pub owner: String,
     pub updated: u64,
 }
+/// What an app's held build is. Every visibility and launch gate uses this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BetaKind {
+    /// The game's only build. It has never been published.
+    New,
+    /// A held build beside a live game, including one an admin has hidden.
+    Update,
+    None,
+}
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LaunchEnd {
@@ -285,12 +294,31 @@ pub struct Data {
     pub reactions: BTreeMap<String, BTreeMap<String, Reaction>>,
 }
 impl Data {
+    /// `New` is an unpublished game whose active build is the held beta.
+    pub fn beta_kind(&self, app: &str) -> BetaKind {
+        let Some(beta) = self.betas.get(app) else {
+            return BetaKind::None;
+        };
+        match self.apps.get(app) {
+            Some(game)
+                if game.build == beta.build && game.publication.is_none() && !game.listed =>
+            {
+                BetaKind::New
+            }
+            Some(_) => BetaKind::Update,
+            None => BetaKind::None,
+        }
+    }
+
+    pub fn held_build<'a>(&'a self, app: &str) -> Option<&'a str> {
+        match self.beta_kind(app) {
+            BetaKind::None => None,
+            BetaKind::New | BetaKind::Update => self.betas.get(app).map(|beta| beta.build.as_str()),
+        }
+    }
+
     pub fn launch_is_beta(&self, launch: &Launch) -> bool {
-        launch.beta
-            || self
-                .betas
-                .get(&launch.app)
-                .is_some_and(|beta| beta.build == launch.build && beta.owner == launch.email)
+        launch.beta || self.held_build(&launch.app) == Some(launch.build.as_str())
     }
 
     /// Cloud saves for a beta launch never share the published player/app key.
@@ -1149,6 +1177,7 @@ pub fn preview(
         d.require_app_group(&email, app)?;
         let selected=d.apps.get(app).context("unknown app")?;
         ensure!(!selected.listed,"operator preview only accepts hidden test games");
+        ensure!(d.held_build(app)!=Some(selected.build.as_str()),"operator preview does not open an unpublished beta");
         let build=d.builds.get(&format!("{app}/{}",selected.build)).context("missing build")?;
         if let Some(sdk) = &build.manifest.sdk { sdk.admit(&crate::sdk_contract::with_peerjs(config.controller.turn.is_some(), config.controller.peerjs_port.is_some()))?; }
         ensure!(build.server.is_none() || build.manifest.server_start.is_some(),"operator preview requires a client-only or on-demand web game");
