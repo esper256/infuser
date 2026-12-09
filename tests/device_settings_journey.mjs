@@ -50,7 +50,7 @@ try {
   await context.route(/https:\/\/[^/]+\.library\.test\//, async route => {
     const url = new URL(route.request().url());
     const guest = url.hostname.startsWith('guest-');
-    if (url.hostname === 'late.library.test') delayRelayScript = true;
+    if (url.hostname === 'late.library.test' || url.hostname === 'bulk.library.test') delayRelayScript = true;
     if (url.pathname === '/_infuser/play') {
       return route.fulfill({
         body: await text('web/game-player.html'),
@@ -217,6 +217,21 @@ try {
   assert.equal(await call(late, 'get', 'keep'), null);
   assert.equal(await call(late, 'persisted'), true);
   assert.equal(await late.locator('#resolution').textContent(), 'MAX');
+
+  await library.evaluate(key => localStorage.removeItem(key), storageKey);
+  const bulk = await launch('bulk.library.test');
+  await bulk.setViewportSize({width: 3840, height: 2160});
+  await bulk.waitForFunction(() => !document.getElementById('resolution').hidden);
+  for (let i = 0; i < 32; i++) assert.deepEqual(await call(bulk, 'set', 'k' + i, i), {persisted: false});
+  await bulk.locator('#resolution').click();
+  await library.waitForFunction(key => {
+    const raw = localStorage.getItem(key);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    const settings = parsed.settings || {};
+    return parsed.platform?.resolution === 'max' && [...Array(32).keys()].every(i => settings['k' + i] === i);
+  }, storageKey);
+  assert.equal(await call(bulk, 'persisted'), true);
   await context.close();
 
   for (const [label, script] of [

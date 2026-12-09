@@ -425,8 +425,8 @@ try {
     const c=card.getBoundingClientRect(),face=buzz.firstElementChild.getBoundingClientRect(),hang=(face.bottom-c.bottom)/face.height;
     const dock=card.querySelector('.game-dock')?.getBoundingClientRect();
     const underPlate=!card.classList.contains('hidden-game')&&dock&&face.top>=dock.bottom-1&&face.bottom<=c.bottom+1;
-    return face.left>=c.left&&face.left-c.left<=8&&((hang>=.12&&hang<=.32)||underPlate)&&buzz.getBoundingClientRect().height>=44;
-   })),`${theme} ${width}: emoji faces should hang about a fifth below the card or sit just under the title, stay inside its left edge, and retain a touch target`);
+    return face.left>=c.left&&face.left-c.left<=8&&((hang>=.15&&hang<=.25)||underPlate)&&buzz.getBoundingClientRect().height>=44;
+   })),'emoji faces should hang 20% below the card or sit just under the title, stay inside its left edge, and retain a touch target');
    await search.fill('');await search.click();
    assert.equal(await suggestions.getByRole('option').count(),2);
    assert(await suggestions.evaluate(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&e.scrollWidth<=e.clientWidth;}));

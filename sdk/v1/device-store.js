@@ -136,7 +136,10 @@ export function createDeviceStore(storage, {app, profile, persisted}) {
   function load() {
     let raw = null;
     try { raw = storage.getItem(key); }
-    catch { return state; }
+    catch {
+      durable = false;
+      return state;
+    }
     state = readBlob(raw);
     return state;
   }
@@ -147,6 +150,7 @@ export function createDeviceStore(storage, {app, profile, persisted}) {
     if (next.resolution) payload.platform = {resolution: next.resolution};
     try { storage.setItem(key, JSON.stringify(payload)); }
     catch {
+      durable = false;
       fail('Device settings could not be saved in this browser.', 'device_unavailable');
     }
     state = next;

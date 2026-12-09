@@ -95,7 +95,7 @@ test('a corrupt entry is ignored until the next write, and blocked storage does 
     removeItem() {},
   };
   const fallback = createDeviceStore(blocked, open);
-  assert.equal(fallback.persisted, true);
+  assert.equal(fallback.persisted, false);
   assert.deepEqual(fallback.all(), {});
   assert.throws(() => fallback.set('a', 1), error => error.code === 'device_unavailable');
   const memory = createDeviceStore(memoryStorage(), {...open, persisted: false});
@@ -218,7 +218,7 @@ test('a failed read keeps the last good copy', () => {
   store.set('graphics', 'low');
   fail = true;
   assert.equal(store.get('graphics'), 'low');
-  assert.equal(store.persisted, true);
+  assert.equal(store.persisted, false);
   assert.deepEqual(store.all(), {graphics: 'low'});
   assert.equal(store.resolution(), null);
 });

@@ -108,9 +108,19 @@ function answerFromMemory(item){
     if(!item.local)replyToGame(item.gameId,{ok:false,error:{message:error.message||'Device settings failed.',code:error.code||'device_unavailable'}});
   }
 }
+function postRelayItem(item){
+  const id=(item.local?'player-':'game-')+(++deviceSeq);
+  if(item.local)deviceLocal.add(id);else deviceForwarded.set(id,item.gameId);
+  const message={type:'infuser-device',id,op:item.op};
+  if(item.key!==undefined)message.key=item.key;
+  if(item.value!==undefined)message.value=item.value;
+  postToRelay(message);
+}
 function replayMemory(){
-  for(const [key,write] of deviceWrites)enqueueDevice({local:true,op:write.op,key,value:write.value});
-  if(deviceResolutionWrite)enqueueDevice({local:true,op:'resolution-set',value:deviceResolutionWrite});
+  // Straight to the relay. The pending queue stops at 32, and a full bag plus
+  // the HD/MAX write is 33 items.
+  for(const [key,write] of deviceWrites)postRelayItem({local:true,op:write.op,key,value:write.value});
+  if(deviceResolutionWrite)postRelayItem({local:true,op:'resolution-set',value:deviceResolutionWrite});
   deviceWrites.clear();
   deviceResolutionWrite=null;
 }
@@ -118,12 +128,7 @@ function flushDeviceQueue(){
   if(!relayLive&&!deviceMemory)return;
   for(const item of deviceQueue.splice(0)){
     if(!relayLive){answerFromMemory(item);continue;}
-    const id=(item.local?'player-':'game-')+(++deviceSeq);
-    if(item.local)deviceLocal.add(id);else deviceForwarded.set(id,item.gameId);
-    const message={type:'infuser-device',id,op:item.op};
-    if(item.key!==undefined)message.key=item.key;
-    if(item.value!==undefined)message.value=item.value;
-    postToRelay(message);
+    postRelayItem(item);
   }
 }
 async function startMemoryFallback(){
