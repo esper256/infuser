@@ -399,7 +399,7 @@ try {
   for(const width of [1500,900,390,320]){
    await page.setViewportSize({width,height:width>650?1000:844});
    assert.equal(await page.locator('#visible-games .game').count(),3);assert.equal(await page.locator('#hidden-game-list .game').count(),2);
-   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   await page.evaluate(async()=>{await document.fonts?.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${theme} ${width} page overflow`);
    assert(await page.evaluate(()=>{const brand=document.querySelector('.brand').getBoundingClientRect(),presence=document.querySelector('.presence-chat').getBoundingClientRect();return Math.abs((brand.top+brand.bottom)/2-(presence.top+presence.bottom)/2)<2;}),`${theme} ${width}: logo and presence stay on one header row`);
    assert.equal(await page.locator('#friends [data-player-id="one"]').count(),1);

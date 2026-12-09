@@ -27,6 +27,8 @@ home-group saves and games stay compatible.
 
 Hosted games can use the optional `gamepad_layouts.v1` capability for player-selected controller prompts. See [Game controls](game-controls.md#use-the-layout-supplied-by-infuser) for the SDK calls, automatic fallback and standard-mapping requirement.
 
+Hosted games can use the optional `device_settings.v1` capability for a few kilobytes of per-device preferences that survive a new build. See [Device settings](public-api.md#device-settings). Values stay in the browser and are not saves.
+
 ## Review before calling the SDK 1.0
 
 Approved product decisions:

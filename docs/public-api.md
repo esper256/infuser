@@ -297,8 +297,9 @@ bootstrap exchanges it for a secure, HttpOnly, host-only game cookie and removes
 the fragment before loading any game code. Portal Google cookies never go to
 untrusted game hosts. Normal player/app/build hosts are stable; every guest launch
 gets a fresh host. A new build gets a different origin so it cannot replace the
-cookie or assets in an already-open old build. Cloud saves persist across builds;
-browser-local storage is not a cross-version save mechanism.
+cookie or assets in an already-open old build. Cloud saves persist across builds.
+Ordinary `localStorage` and IndexedDB do not: each build is a new origin.
+Small device preferences use [device settings](#device-settings) instead of saves.
 
 For new integrations the browser SDK is `/_infuser/sdk/v1.js`; legacy builds
 retain `/_infuser/sdk.js`.
@@ -411,6 +412,72 @@ the other receives HTTP 409. Keep the local edits, load the current save and
 let the player choose what to keep. The same check protects writes across
 browsers and devices. For games that need Infuser to retain both candidates,
 see [cloud checkpoint conflicts](cloud-save-design.md#revisions-conflicts-and-retries).
+
+### Device settings
+
+`device_settings.v1` is optional. Use it for a few small preferences that belong
+to this browser, such as graphics quality, volume, and developer switches.
+Progress still goes through saves or cloud checkpoints. Check
+`capabilities.sdk` on `Infuser.ready` (and `device_settings` on
+`GET /api/publisher/capabilities`) before calling it. The limits are
+`capabilities.device_settings`: version 1 allows **32** keys, names of at most
+**64** characters, and **8192** bytes of JSON for one game and player.
+`Infuser.device.limits` repeats those numbers.
+
+```js
+const session = await Infuser.ready;
+const graphics = await Infuser.device.get('graphics'); // null when unset
+const {persisted} = await Infuser.device.set('graphics', 'medium');
+await Infuser.device.remove('graphics');
+const settings = await Infuser.device.all();
+const kept = await Infuser.device.persisted();
+```
+
+`get` resolves to the JSON value or `null`. `all` resolves to a plain object.
+`set` and `remove` resolve to `{persisted}`. Values are JSON: objects, arrays,
+strings, finite numbers, booleans, and `null`. `undefined`, functions, and
+`NaN` reject. Names are non-empty text without control characters. Reserved
+names are `__proto__`, `constructor`, `prototype`, and anything starting with
+`infuser.`. A write that would pass 32 keys or 8192 bytes rejects with
+`DeviceSettingsError` (`code` `device_quota`, `device_key`, or `device_value`)
+and leaves the stored values unchanged.
+
+Beta and live share this bag. Version the key (`graphics.v2`) or put a schema
+version in the value. A build that does not understand the value must leave it
+in place. Two tabs share the bag. Each write reads it again first, and the
+write that finishes last replaces the bag: concurrent writes are
+last-writer-wins.
+
+Apply defaults first. Do not block game startup on `Infuser.device` for more
+than about a second. The player shows the game after at most 800 ms even when
+the Library page is still loading, then applies a saved HD/MAX choice when
+that page answers. A relay that never answers leaves the calls on page memory
+(`persisted: false`) instead of hanging. A relay that answers after that
+takes over, and keys written in the meantime are copied onto it.
+
+Nothing is sent to the server. The player asks a hidden Library-origin page to
+keep one entry for this app and this profile. A new build, a Join friend
+launch, and a visit all use that entry, so the settings survive those fresh
+origins. Beta play uses the same entry as the live game. `persisted: true`
+means the Library page wrote them. `persisted: false` means the browser blocked
+that storage (partitioned iframes can do this). The calls still resolve, using
+memory for the current page, and a reload starts empty. Outside the Infuser
+player, including a local trunk build, the calls do the same.
+
+Guests share one settings bag for that game in this browser. It is not a
+profile, it is not the owner's settings, and it is not synced. It lasts across
+guest launches when the browser gives the Library iframe the Library's own
+storage. A browser that partitions storage by the top-level site gives each
+guest launch an empty bag, because every guest launch is a new origin.
+Signed-in players are unaffected. Join friend and visits keep the
+signed-in profile's own bag. `/device-settings` and its scripts are not behind
+the Library sign-in gate (`session_auth` only gates `/api/*`), so a guest
+iframe can load them without a Library session. The chat preview is separate:
+guests do not get that frame because its API requires a signed-in profile.
+
+These are preferences, not secrets and not saves. Infuser's HD/MAX button uses
+the same Library page. That choice does not count against the 8192 bytes. A
+choice the previous player bar saved on this build is copied across once.
 
 ## Current boundaries
 

@@ -120,6 +120,7 @@ header:has(#path:not([hidden])) #connection { display:none; }
 #chat-mute .mute-slash { display:none; }
 #chat-mute[aria-pressed=true] { color:#ffbcad; background:#39262a; }
 #chat-mute[aria-pressed=true] .mute-slash { display:block; }
+#device-settings { position:absolute; width:0; height:0; border:0; opacity:0; pointer-events:none; }
 #chat-overlay { position:absolute; bottom:max(10px,env(safe-area-inset-bottom)); right:max(10px,env(safe-area-inset-right)); width:min(320px,calc(100% - 20px)); height:min(285px,90%); background:transparent; pointer-events:none; visibility:hidden; }
 #chat-overlay[data-ready] { visibility:visible; }
 body:has(#screenshot[aria-busy]) #chat-overlay { visibility:hidden; }

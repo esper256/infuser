@@ -143,7 +143,8 @@ create duplicate branches or move the head twice.
 Infuser saves span builds. If an older build reads a save format it cannot
 understand, it must refuse to overwrite it. Each web build has its own origin,
 so a newly published build starts with fresh `localStorage` and IndexedDB.
-Use Infuser saves for progress that should survive an update.
+Use Infuser saves for progress that should survive an update. Per-device
+preferences use `Infuser.device`; see [Device settings](public-api.md#device-settings).
 
 ## Save handling requirements
 

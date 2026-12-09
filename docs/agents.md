@@ -175,7 +175,8 @@ identity and storage; the game must use them.
 Infuser saves span builds. If an older build reads a save format it cannot
 understand, it must refuse to overwrite it. Each web build has its own origin,
 so a newly published build starts with fresh `localStorage` and IndexedDB.
-Use Infuser saves for progress that should survive an update. A Rust or wasm
+Use Infuser saves for progress that should survive an update. Device
+preferences that should stay on this browser use `Infuser.device`. A Rust or wasm
 game, including Bevy, calls that same browser SDK. There is no Rust crate. The
 calls and a copy-paste glue sample are in [Rust and wasm saves](engines/rust-wasm.md).
 
@@ -332,8 +333,10 @@ update (`state` `published` or `queued`). Discard it with
 from the Library. Discarding a beta of a published game leaves the live build
 alone.
 
-Browser storage stays on that build's own origin, so beta play does not write
-another player's `localStorage` or IndexedDB. Cloud saves written during beta
+Ordinary browser storage stays on that build's own origin, so beta play does not write
+another player's `localStorage` or IndexedDB. Device settings are the exception:
+a beta uses the same `Infuser.device` values as the live game for that player
+on that browser. Cloud saves written during beta
 go to a private bucket for the uploading member. Promote and discard delete
 that bucket. They do not copy it onto the published cloud saves, including the
 uploader's. Shared servers and multiplayer rooms are not part of beta play;

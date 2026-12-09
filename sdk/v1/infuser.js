@@ -2,6 +2,7 @@
 // Import it, or include it as a module script for automatic heartbeats.
 import {sessionDenials, sessionFetch} from '/_infuser/sdk/v1/session-fetch.js';
 import {cloud as checkpoints} from '/_infuser/sdk/v1/cloud.js';
+import {device} from '/_infuser/sdk/v1/device.js';
 if (typeof window !== 'undefined' && typeof HTMLCanvasElement !== 'undefined' && !window.infuserGraphicsTuned) {
   window.infuserGraphicsTuned = true;
   const dpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio') || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window), 'devicePixelRatio');
@@ -218,7 +219,8 @@ export const sessions = {
 };
 import {gamepads} from '/_infuser/sdk/v1/gamepads.js';
 export {gamepads};
-export const Infuser = { gamepads, version, ready, saves, tabs, onBeforeLeave, leave, peers, peerjs, cloud, runtime, presence, launchIntent, sessions };
+export {device};
+export const Infuser = { gamepads, version, ready, saves, tabs, onBeforeLeave, leave, peers, peerjs, cloud, runtime, presence, launchIntent, sessions, device };
 window.Infuser = Infuser;
 // Do not release on visibilitychange/pagehide: refreshing or navigating levels is normal.
 // When a tab closes, the short session lease expires without any unload dependency.
