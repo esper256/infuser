@@ -78,6 +78,9 @@ fn option(args: &[String], flag: &str) -> Option<String> {
 fn has(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag)
 }
+fn upload_timeout(bytes: u64) -> std::time::Duration {
+    std::time::Duration::from_secs(limits::upload_budget_seconds(bytes))
+}
 fn http_client(args: &[String], timeout: u64) -> Result<reqwest::Client> {
     let mut client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(timeout))
@@ -89,6 +92,85 @@ fn http_client(args: &[String], timeout: u64) -> Result<reqwest::Client> {
     }
     Ok(client.build()?)
 }
+
+/// Insert the SDK module once.
+///
+/// A `<head>` or `<html>` open tag matches any case and any attributes. Otherwise
+/// the tag goes before the first `<script>`, or at the start of the document.
+/// Publish accepts the file when `sdk_path` occurs anywhere in it; it does not
+/// look for a `<head>` tag. Skipping when that path is already present matches
+/// the check and does not add a second copy.
+fn inject_sdk_script(html: &str, sdk_path: &str) -> String {
+    if html.contains(sdk_path) {
+        return html.to_owned();
+    }
+    let script = format!("<script type=\"module\" src=\"{sdk_path}\"></script>");
+    let at = find_open_tag(html, "head")
+        .map(|tag| tag.end)
+        .or_else(|| find_open_tag(html, "html").map(|tag| tag.end))
+        .or_else(|| find_open_tag(html, "script").map(|tag| tag.start))
+        .unwrap_or(0);
+    let mut out = String::with_capacity(html.len() + script.len());
+    out.push_str(&html[..at]);
+    out.push_str(&script);
+    out.push_str(&html[at..]);
+    out
+}
+
+struct OpenTag {
+    start: usize,
+    end: usize,
+}
+
+fn find_open_tag(html: &str, name: &str) -> Option<OpenTag> {
+    let bytes = html.as_bytes();
+    let name = name.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"<!--") {
+            if let Some(rel) = bytes[i + 4..].windows(3).position(|w| w == b"-->") {
+                i += 4 + rel + 3;
+                continue;
+            }
+            return None;
+        }
+        let name_at = i + 1;
+        let name_end = name_at + name.len();
+        if bytes[i] == b'<'
+            && name_end <= bytes.len()
+            && bytes[name_at..name_end].eq_ignore_ascii_case(name)
+            && bytes.get(name_end).is_some_and(|b| is_tag_boundary(*b))
+            && let Some(end) = tag_end(bytes, name_end)
+        {
+            return Some(OpenTag { start: i, end });
+        }
+        i += 1;
+    }
+    None
+}
+
+fn is_tag_boundary(byte: u8) -> bool {
+    matches!(byte, b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
+}
+
+fn tag_end(bytes: &[u8], mut i: usize) -> Option<usize> {
+    let mut quote = None;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if let Some(end) = quote {
+            if byte == end {
+                quote = None;
+            }
+        } else if byte == b'"' || byte == b'\'' {
+            quote = Some(byte);
+        } else if byte == b'>' {
+            return Some(i + 1);
+        }
+        i += 1;
+    }
+    None
+}
+
 pub(crate) fn walk(root: &Path, path: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<()> {
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
@@ -150,6 +232,64 @@ fn plain_web_export_keeps_art_sources_local() -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+#[test]
+fn sdk_script_injection_covers_head_html_script_and_a_bare_document() {
+    let path = "/_infuser/sdk.js";
+    let tag = format!("<script type=\"module\" src=\"{path}\"></script>");
+    let cases = [
+        (
+            "<head><title>x</title>",
+            format!("<head>{tag}<title>x</title>"),
+        ),
+        (
+            "<head lang=\"en\"><body>",
+            format!("<head lang=\"en\">{tag}<body>"),
+        ),
+        ("<HEAD><body>", format!("<HEAD>{tag}<body>")),
+        (
+            "<head\n lang=\"en\"><body>",
+            format!("<head\n lang=\"en\">{tag}<body>"),
+        ),
+        ("<html><head><body>", format!("<html><head>{tag}<body>")),
+        (
+            "<html lang=\"en\"><body>",
+            format!("<html lang=\"en\">{tag}<body>"),
+        ),
+        ("<HTML><body>", format!("<HTML>{tag}<body>")),
+        (
+            "<script src=\"game.js\"></script>",
+            format!("{tag}<script src=\"game.js\"></script>"),
+        ),
+        (
+            "<header>Title</header><script src=\"a.js\"></script>",
+            format!("<header>Title</header>{tag}<script src=\"a.js\"></script>"),
+        ),
+        ("<p>Play</p>", format!("{tag}<p>Play</p>")),
+        (
+            "<head data-x=\"a>b\"><body>",
+            format!("<head data-x=\"a>b\">{tag}<body>"),
+        ),
+        (
+            "<!-- <head> --><script src=\"a.js\"></script>",
+            format!("<!-- <head> -->{tag}<script src=\"a.js\"></script>"),
+        ),
+        (
+            "<!-- <head> --><head><body>",
+            format!("<!-- <head> --><head>{tag}<body>"),
+        ),
+    ];
+    for (html, expected) in cases {
+        let injected = inject_sdk_script(html, path);
+        assert_eq!(injected, expected, "{html}");
+        assert_eq!(injected.matches(&tag).count(), 1, "{html}");
+    }
+    let present = format!("{tag}<p>Play</p>");
+    assert_eq!(inject_sdk_script(&present, path), present);
+    let once = inject_sdk_script("<p>Play</p>", path);
+    assert_eq!(inject_sdk_script(&once, path), once);
+}
+
 pub async fn run(args: &[String]) -> Result<()> {
     let connection_path=args.get(1).context("usage: infuser publish CONNECTION.credentials.json PROJECT [--solo] [--preview] [--beta] [--allow-duplicate-title] [--title TITLE] [--web-dir EXPORT] [--native-linux EXPORT] [--native-windows EXPORT] [--native-only]")?;
     let connection: Connection = serde_json::from_slice(&std::fs::read(connection_path)?)?;
@@ -167,7 +307,9 @@ pub async fn run(args: &[String]) -> Result<()> {
         "invalid app ID in connection file"
     );
     let api = connection.api_url.trim_end_matches('/');
-    let http = http_client(args, limits::UPLOAD_SECONDS)?;
+    // File PUTs override this. Publish stays here: that call waits while the
+    // server precompresses files of 64 MiB and under.
+    let http = http_client(args, limits::REQUEST_SECONDS)?;
     if args[0] == "unpublish" {
         response(
             http.delete(format!("{api}/api/publisher/apps/{}", connection.app_id))
@@ -663,16 +805,7 @@ pub async fn run(args: &[String]) -> Result<()> {
                 !(parsed.sdk.is_some() && html.contains("/_infuser/sdk.js")),
                 "Remove the legacy SDK script from index.html when opting into a versioned SDK; use {sdk_path}"
             );
-            if !html.contains(sdk_path) {
-                let script = format!("<script type=\"module\" src=\"{sdk_path}\"></script>");
-                if html.contains("<head>") {
-                    html = html.replacen("<head>", &format!("<head>{script}"), 1);
-                } else if html.contains("</head>") {
-                    html = html.replacen("</head>", &format!("{script}</head>"), 1);
-                } else {
-                    html = format!("{script}{html}");
-                }
-            }
+            html = inject_sdk_script(&html, sdk_path);
             bytes = html.into_bytes();
         }
         let mut url = reqwest::Url::parse(&format!("{build_url}/files/"))?;
@@ -683,6 +816,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         response(
             http.put(url)
                 .bearer_auth(&connection.token)
+                .timeout(upload_timeout(bytes.len() as u64))
                 .header("content-type", "application/octet-stream")
                 .body(bytes)
                 .send_to_infuser()
@@ -699,11 +833,13 @@ pub async fn run(args: &[String]) -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("invalid server upload URL"))?
                 .pop_if_empty()
                 .extend(name.split('/'));
+            let bytes = std::fs::read(path)?;
             response(
                 http.put(url)
                     .bearer_auth(&connection.token)
+                    .timeout(upload_timeout(bytes.len() as u64))
                     .header("content-type", "application/octet-stream")
-                    .body(std::fs::read(path)?)
+                    .body(bytes)
                     .send_to_infuser()
                     .await?,
             )

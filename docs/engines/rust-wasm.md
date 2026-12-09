@@ -290,3 +290,40 @@ kept edit is saved with the version just loaded. A failed save does not copy
 the in-flight snapshot over `cloud.progress`; the resource keeps the newest
 edit in `SLOT`. `note_progress` saves on every call, so call it at checkpoints,
 not every frame.
+
+## Panics
+
+A Rust panic in wasm reaches the page as a `RuntimeError`, often with the
+message `unreachable`. The Rust file and line are only in that message.
+Install a panic hook so the browser console on your machine shows the
+location. Call it at startup, before the game runs.
+
+`console_error_panic_hook::set_once()` logs the panic, including its location.
+A custom hook can log the file and line itself:
+
+```rust
+std::panic::set_hook(Box::new(|info| {
+    let place = info
+        .location()
+        .map(|location| format!("{}:{}", location.file(), location.line()))
+        .unwrap_or_else(|| "unknown location".to_owned());
+    web_sys::console::error_1(&format!("panic at {place}").into());
+}));
+```
+
+That output is for local debugging. It is not a stored Infuser field.
+
+Infuser records the exception class, a fingerprint, and up to five frames as
+`basename:line:column`. `RuntimeError` is a stored class. Message text is not
+stored; it only changes the fingerprint. A frame is kept only when the basename
+is an allowed code file (JavaScript, `.wasm`, or HTML, not `.rs`) and the line
+and column are decimal numbers. Function names are not stored even when the
+module still has them. A typical wasm frame (`wasm-function` and a hex offset,
+such as `adventure_bg.wasm` plus a byte offset) does not match, so it is
+dropped. A decimal frame such as `game_bg.wasm:19:4` is a wasm coordinate, not
+a Rust source line. `ErrorEvent` line and column are the browser's script
+coordinates, not a line read from the panic message. `console.error` of the
+hook's string is stored as class `Error` at the hook's own script location,
+still without the message.
+
+Infuser cannot capture a panic's file:line.
