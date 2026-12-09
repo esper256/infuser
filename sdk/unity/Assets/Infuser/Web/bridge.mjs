@@ -1,8 +1,9 @@
 // Unity adapter preview. Platform behavior stays in the versioned browser SDK.
-// The player page sets window.infuserHosted. The game reads it from window.parent.
+// The player sets window.infuserHosted and cannot be framed. The game reads it
+// from window.top, including when the engine runs in a child iframe.
 export function hostedLaunch() {
   try {
-    return window.parent !== window && !!window.parent.infuserHosted;
+    return window.top !== window && !!window.top.infuserHosted;
   } catch {
     return false;
   }

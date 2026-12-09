@@ -77,11 +77,19 @@ Publishing responses include the canonical `slug` and `url`.
 
 The manifest follows `examples/game-manifest.json`. IDs are lowercase slug strings,
 up to 48 characters, beginning with a letter. Upload the engine's UTF-8
-`index.html` as exported. Infuser adds the SDK module when it serves that page
-for a hosted launch: `/_infuser/sdk/v1.js` when the manifest declares SDK major
-1, and `/_infuser/sdk.js` otherwise. An author-written tag for that same path is
-optional and is left as it is. The upload response is the path and size. It does
-not warn when the tag is absent, and publish does not require the tag.
+`index.html` as exported. When a browser loads that page inside the player,
+Infuser adds `<script type="module" src="/_infuser/sdk/v1.js"></script>` for SDK
+major 1, or `/_infuser/sdk.js` otherwise, before the first element. A script
+that already has that exact `src`, `type="module"`, and no `nomodule` is left
+as it is. A classic script tag does not count. The player cannot be framed, and
+it sets `window.infuserHosted`. The game reads that flag from `window.top`.
+Opening the game host itself as a top-level page does not add the script. An
+`index.html` over 4 MiB, or a UTF-16 page, is served unchanged, so that page
+has to include the module tag itself. Do not load two SDK URLs in one page,
+such as the legacy file and v1, or the same file with a query string. That is
+unsupported: the second copy's exports are not a second session. The upload
+response is the path and size. It does not warn when the tag is absent, and
+publish does not require the tag.
 Files are limited to 128 MiB, builds to 512 MiB and 8,192 files, and each app to 12 builds.
 An upload that sends no bytes for 240 seconds is closed. After those 240 seconds the
 server also closes it when the elapsed time is longer than the budget for the bytes

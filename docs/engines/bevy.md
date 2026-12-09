@@ -73,9 +73,9 @@ to `index.html`. A missing `assets/` file or `.wasm` is still 404.
 
 `"resolution": "hd"` is the default. The player then keeps the iframe inside a
 1080p budget and the SDK caps `window.devicePixelRatio`. When Infuser serves
-the page it inserts the module at the start of `<head>`, or before the first
-element when the export has no head, so it runs before trunk's wasm module.
-A page that already has that exact `src` is left as it is. The module is
+the page inside the player, it inserts the module before the first element.
+The browser places that script in the head, so it runs before trunk's wasm
+module. A page that already has that exact module `src` is left as it is. The module is
 deferred, like trunk's wasm module. When that module runs first, Bevy's read of
 `devicePixelRatio` sees the cap. A classic script can run before deferred
 modules and cache the uncapped ratio; keep the wasm startup as a module.

@@ -81,7 +81,7 @@ test('PeerJS reconnects signaling, and late poll replies cannot resurrect a clos
   connection.emit('data','late');assert.deepEqual(h.messages,[]);
 });
 test('standalone bootstrap makes no platform requests',async t=>{
-  const window={infuserHosted:true};window.parent=window;
+  const window={infuserHosted:true};window.top=window;window.parent=window;
   const originalDocument=globalThis.document;
   const originalWindow=Object.getOwnPropertyDescriptor(globalThis,'window');
   globalThis.document={scripts:[{getAttribute:()=> '/_infuser/sdk/v1.js'}]};

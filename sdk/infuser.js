@@ -45,21 +45,12 @@ async function request(path, options = {}) {
   }
   return response.json();
 }
-// One session per page. A second evaluation (another URL, or the versioned file)
-// must not open another ready request or heartbeat.
-const infuserSdkPrior = typeof window !== 'undefined' && window.__infuserSdkReady;
-export const ready = infuserSdkPrior || request('context');
-if (!infuserSdkPrior && typeof window !== 'undefined') window.__infuserSdkReady = ready;
+export const ready = request('context');
 // An embedding game can listen for infuser-session-error and show a return-to-Library action.
 let stopped = false;
 let updateAnnounced = false;
 let clientVersion, forceReload;
-let timer;
 function stopHeartbeat() {
-  if (typeof window !== 'undefined' && window.__infuserSdkStop && window.__infuserSdkStop !== stopHeartbeat) {
-    window.__infuserSdkStop();
-    return;
-  }
   stopped = true;
   clearInterval(timer);
 }
@@ -89,11 +80,8 @@ async function heartbeat() {
   }
   catch { /* A failed heartbeat can run again on the normal schedule. */ }
 }
-if (!infuserSdkPrior) {
-  if (typeof window !== 'undefined') window.__infuserSdkStop = stopHeartbeat;
-  ready.then(heartbeat, () => {});
-  timer = setInterval(heartbeat, 25000);
-}
+ready.then(heartbeat, () => {});
+const timer = setInterval(heartbeat, 25000);
 export const saves = {
   load: (slot = 'progress') => request('saves/' + encodeURIComponent(slot)),
   // Keep the returned version. 409 means reload/resolve; never blindly overwrite.
@@ -131,6 +119,6 @@ export const launchIntent = {
 import {gamepads} from '/_infuser/sdk/v1/gamepads.js';
 export {gamepads};
 export const Infuser = { gamepads, ready, saves, leave, peers, cloud, runtime, presence, launchIntent };
-if (!infuserSdkPrior) window.Infuser = Infuser;
+window.Infuser = Infuser;
 // Do not release on visibilitychange/pagehide: refreshing or navigating levels is normal.
 // When a tab closes, the short session lease expires without any unload dependency.

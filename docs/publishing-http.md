@@ -154,9 +154,10 @@ Replace APP, the title, tags, and save paths. A threaded Godot export sets
 
 Upload the engine's UTF-8 `index.html` as the exporter wrote it. Infuser adds
 `<script type="module" src="/_infuser/sdk/v1.js"></script>` when it serves a
-hosted build whose manifest declares SDK major 1, or `/_infuser/sdk.js` for a
-legacy manifest. Put the tag in the file only if you want it there. An exact
-match is left unchanged, and a tag is not required to publish. The upload
+hosted build inside the player, or `/_infuser/sdk.js` for a legacy manifest.
+Put the tag in the file only if you want it there. An exact module tag is left
+unchanged, and a tag is not required to publish. A page over 4 MiB is served
+as stored, so that page has to include the module tag itself. The upload
 response is the path and size. Integrate the runtime APIs the game actually
 uses. The served script keeps the hosted session alive. It does not implement
 saves or multiplayer by itself.

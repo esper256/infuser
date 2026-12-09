@@ -2339,43 +2339,7 @@ async fn verify_ticket(
         json!({"app_id":app,"player_id":if l.guest{format!("guest-{id}")}else{data.player_id(&l.email)},"name":if l.guest{"Guest"}else{&data.members[&l.email].name},"guest":l.guest,"expires_at":l.expires}),
     ))
 }
-fn hosted_index_response(
-    method: axum::http::Method,
-    if_none_match: Option<&header::HeaderValue>,
-    body: Vec<u8>,
-    isolated: bool,
-) -> Response {
-    let tag = crate::hosted_sdk::etag(&body);
-    let not_modified = if_none_match
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| crate::hosted_sdk::etag_matches(value, &tag));
-    let length = body.len();
-    let payload = if not_modified || method == axum::http::Method::HEAD {
-        Body::empty()
-    } else {
-        Body::from(body)
-    };
-    let mut response = Response::new(payload);
-    *response.status_mut() = if not_modified {
-        StatusCode::NOT_MODIFIED
-    } else {
-        StatusCode::OK
-    };
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        header::HeaderValue::from_static("text/html"),
-    );
-    headers.insert(
-        header::ETAG,
-        header::HeaderValue::from_str(&tag).expect("etag is quoted hex"),
-    );
-    if !not_modified {
-        headers.insert(
-            header::CONTENT_LENGTH,
-            header::HeaderValue::from_str(&length.to_string()).expect("content length"),
-        );
-    }
+fn game_asset_headers(headers: &mut HeaderMap, isolated: bool) {
     headers.insert(
         header::CACHE_CONTROL,
         header::HeaderValue::from_static("private, no-cache"),
@@ -2398,6 +2362,25 @@ fn hosted_index_response(
             header::HeaderValue::from_static("require-corp"),
         );
     }
+}
+fn hosted_index_response(method: axum::http::Method, body: Vec<u8>, isolated: bool) -> Response {
+    let length = body.len();
+    let payload = if method == axum::http::Method::HEAD {
+        Body::empty()
+    } else {
+        Body::from(body)
+    };
+    let mut response = Response::new(payload);
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("text/html"),
+    );
+    headers.insert(
+        header::CONTENT_LENGTH,
+        header::HeaderValue::from_str(&length.to_string()).expect("content length"),
+    );
+    game_asset_headers(headers, isolated);
     response
 }
 async fn game_file(State(p): State<Platform>, mut request: Request) -> Answer {
@@ -2452,11 +2435,24 @@ async fn game_file(State(p): State<Platform>, mut request: Request) -> Answer {
     );
     let encoded = encoded_web_asset(&selected);
     let file = p.root().join(&l.app).join(&l.build).join(&selected);
-    // index.html is the engine's loader. Rewrite the original file as it is
-    // served. A stored .br/.gz sibling is not that page, and a file mtime must
-    // not 304 a body that depends on the injected SDK path. Published and beta
-    // launches both resolve their build above.
+    // index.html is the engine's loader. Rewrite the original file when this
+    // is a framed launch of a page small enough to parse. A top-level
+    // navigation (Sec-Fetch-Dest: document) is not the player iframe: the
+    // player cannot be framed, so the helper would not see window.top as
+    // hosted, and an injected script would start a session anyway. Published
+    // and beta launches both resolve their build above.
+    let framed = request
+        .headers()
+        .get("sec-fetch-dest")
+        .and_then(|value| value.to_str().ok())
+        != Some("document");
+    let small = b
+        .files
+        .get("index.html")
+        .is_some_and(|bytes| *bytes <= crate::hosted_sdk::MAX_BYTES);
     if selected == "index.html"
+        && framed
+        && small
         && matches!(
             request.method(),
             &axum::http::Method::GET | &axum::http::Method::HEAD
@@ -2465,7 +2461,6 @@ async fn game_file(State(p): State<Platform>, mut request: Request) -> Answer {
         let sdk_path = crate::sdk_contract::script(&b.manifest);
         let isolated = b.cross_origin_isolation;
         let method = request.method().clone();
-        let if_none_match = request.headers().get(header::IF_NONE_MATCH).cloned();
         let bytes = match tokio::fs::read(&file).await {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -2473,14 +2468,16 @@ async fn game_file(State(p): State<Platform>, mut request: Request) -> Answer {
             }
             Err(error) => return Err(error.into()),
         };
-        let body = crate::hosted_sdk::inject(&bytes, sdk_path)
-            .map_err(|_| fault(500, "could not prepare the game page"))?;
-        return Ok(hosted_index_response(
-            method,
-            if_none_match.as_ref(),
-            body,
-            isolated,
-        ));
+        if !crate::hosted_sdk::utf16_bom(&bytes) {
+            let body = match crate::hosted_sdk::inject(&bytes, sdk_path) {
+                Ok(body) => body,
+                Err(error) => {
+                    tracing::warn!(%error, "serving index.html without the SDK script");
+                    bytes
+                }
+            };
+            return Ok(hosted_index_response(method, body, isolated));
+        }
     }
     // Never forward a platform or game credential into a filesystem service.
     request.headers_mut().remove("cookie");
@@ -2522,28 +2519,7 @@ async fn game_file(State(p): State<Platform>, mut request: Request) -> Answer {
             header::HeaderValue::from_static("accept-encoding"),
         );
     }
-    response.headers_mut().insert(
-        "cache-control",
-        header::HeaderValue::from_static("private, no-cache"),
-    );
-    response.headers_mut().insert(
-        "referrer-policy",
-        header::HeaderValue::from_static("no-referrer"),
-    );
-    response.headers_mut().insert(
-        "x-content-type-options",
-        header::HeaderValue::from_static("nosniff"),
-    );
-    if b.cross_origin_isolation {
-        response.headers_mut().insert(
-            "cross-origin-opener-policy",
-            header::HeaderValue::from_static("same-origin"),
-        );
-        response.headers_mut().insert(
-            "cross-origin-embedder-policy",
-            header::HeaderValue::from_static("require-corp"),
-        );
-    }
+    game_asset_headers(response.headers_mut(), b.cross_origin_isolation);
     Ok(response)
 }
 // .unityweb is deliberately excluded: Unity's fallback loader decompresses it.

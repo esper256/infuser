@@ -78,11 +78,11 @@ system.
 ## Hosted play does not fall back to local saves
 
 [`sdk/optional.js`](../../sdk/optional.js) is the JavaScript form of this rule.
-Standalone is **only** when the page has no Infuser parent. The player sets
-`window.infuserHosted` before the game loads. The game reads
-`window.parent.infuserHosted`. A local trunk build has no such parent, so there
-is no Infuser session, and the game's own local save is fine. An author script
-tag is not the signal.
+Standalone is **only** when `window.top` is not the Infuser player. The player
+sets `window.infuserHosted` and cannot be framed, so a game frame, including a
+child frame around the engine, reads `window.top.infuserHosted`. A local trunk
+build has no such top window, so there is no Infuser session, and the game's
+own local save is fine. An author script tag is not the signal.
 
 When the parent marker is set, wait for `Infuser.ready`. A rejection is a hosted
 error. Show it and offer retry or a return to the Library. Do not catch it and
@@ -138,9 +138,9 @@ fn infuser_hosted() -> bool {
     let global = js_sys::global();
     let Ok(window) = Reflect::get(&global, &"window".into()) else { return false };
     if window.is_null() || window.is_undefined() { return false; }
-    let Ok(parent) = Reflect::get(&window, &"parent".into()) else { return false };
-    if parent.is_null() || parent.is_undefined() || parent == window { return false; }
-    Reflect::get(&parent, &"infuserHosted".into()).ok().and_then(|v| v.as_bool()).unwrap_or(false)
+    let Ok(top) = Reflect::get(&window, &"top".into()) else { return false };
+    if top.is_null() || top.is_undefined() || top == window { return false; }
+    Reflect::get(&top, &"infuserHosted".into()).ok().and_then(|v| v.as_bool()).unwrap_or(false)
 }
 async fn call(this: &JsValue, method: &str, args: &[JsValue]) -> Result<JsValue, JsValue> {
     let fun: Function = Reflect::get(this, &method.into())?.dyn_into()?;

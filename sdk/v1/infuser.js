@@ -44,21 +44,12 @@ async function request(path, options = {}) {
   return response.json();
 }
 export const version = Object.freeze({major:1, apiMajor:1, status:'preview'});
-// One session per page. A second evaluation (another URL, or the legacy file)
-// must not open another ready request or heartbeat.
-const infuserSdkPrior = typeof window !== 'undefined' && window.__infuserSdkReady;
-export const ready = infuserSdkPrior || request('context');
-if (!infuserSdkPrior && typeof window !== 'undefined') window.__infuserSdkReady = ready;
+export const ready = request('context');
 // An embedding game can listen for infuser-session-error and show a return-to-Library action.
 let stopped = false;
 let updateAnnounced = false;
 let clientVersion, forceReload;
-let timer;
 function stopHeartbeat() {
-  if (typeof window !== 'undefined' && window.__infuserSdkStop && window.__infuserSdkStop !== stopHeartbeat) {
-    window.__infuserSdkStop();
-    return;
-  }
   stopped = true;
   clearInterval(timer);
   globalThis.document?.removeEventListener('visibilitychange', onVisible);
@@ -97,13 +88,10 @@ function onDenied(event) {
   const {error, status} = event.detail;
   sessionError(new InfuserError(error || 'This game session ended.', status));
 }
-if (!infuserSdkPrior) {
-  if (typeof window !== 'undefined') window.__infuserSdkStop = stopHeartbeat;
-  sessionDenials.addEventListener('denied', onDenied);
-  globalThis.document?.addEventListener('visibilitychange', onVisible);
-  ready.then(heartbeat, () => {});
-  timer = setInterval(heartbeat, 25000);
-}
+sessionDenials.addEventListener('denied', onDenied);
+globalThis.document?.addEventListener('visibilitychange', onVisible);
+ready.then(heartbeat, () => {});
+const timer = setInterval(heartbeat, 25000);
 // BroadcastChannel is scoped to this origin and browser storage partition.
 const otherTabs = new Set();
 let tabId, channel, dirty = false, pageHiding = false;
@@ -151,11 +139,9 @@ function stopTab() {
   channel = null;
   if (otherTabs.size) { otherTabs.clear(); notifyTabs(); }
 }
-if (!infuserSdkPrior) {
-  window.addEventListener('pagehide', stopTab);
-  window.addEventListener('pageshow', event => { if (event.persisted) startTab(); });
-  startTab();
-}
+window.addEventListener('pagehide', stopTab);
+window.addEventListener('pageshow', event => { if (event.persisted) startTab(); });
+startTab();
 
 export function onBeforeLeave(callback) {
   if (typeof callback !== 'function') throw new TypeError('onBeforeLeave requires a callback');
@@ -235,6 +221,6 @@ import {gamepads} from '/_infuser/sdk/v1/gamepads.js';
 export {gamepads};
 export {device};
 export const Infuser = { gamepads, version, ready, saves, tabs, onBeforeLeave, leave, peers, peerjs, cloud, runtime, presence, launchIntent, sessions, device };
-if (!infuserSdkPrior) window.Infuser = Infuser;
+window.Infuser = Infuser;
 // Do not release on visibilitychange/pagehide: refreshing or navigating levels is normal.
 // When a tab closes, the short session lease expires without any unload dependency.

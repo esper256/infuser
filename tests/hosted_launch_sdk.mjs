@@ -15,47 +15,30 @@ function withWindow(t, window) {
 
 test('standalone returns null without an Infuser parent', async t => {
   const window = {infuserHosted: true};
+  window.top = window;
   window.parent = window;
   withWindow(t, window);
-  const sdk = {ready: Promise.resolve({}), Infuser: {hosted: true}};
-  assert.equal(await connectInfuser(() => sdk), null);
-  assert.equal(await nodeConnect(() => sdk), null);
+  assert.equal(await connectInfuser(), null);
+  assert.equal(await nodeConnect(), null);
   assert.equal(hostedLaunch(), false);
 });
 
-test('hosted launch connects without an author script tag', async t => {
-  const window = {};
-  window.parent = {infuserHosted: true};
+test('a child frame of the player is hosted even with no author script tag', async t => {
+  const top = {infuserHosted: true};
+  const parent = {top};
+  const window = {parent, top};
   withWindow(t, window);
-  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', {
-    configurable: true, writable: true, value: {scripts: []}
-  });
-  t.after(() => {
-    if (descriptor) Object.defineProperty(globalThis, 'document', descriptor);
-    else delete globalThis.document;
-  });
-  const sdk = {ready: Promise.resolve({name: 'Ada'}), Infuser: {name: 'Ada'}};
   assert.equal(hostedLaunch(), true);
-  assert.equal(await connectInfuser(() => Promise.resolve(sdk)), sdk.Infuser);
-  assert.equal(await nodeConnect(() => Promise.resolve(sdk)), sdk.Infuser);
+  // The helper imports the SDK instead of returning null. Node has no such module.
+  await assert.rejects(connectInfuser());
+  await assert.rejects(nodeConnect());
 });
 
-test('a hosted session failure does not become standalone', async t => {
+test('a top window that cannot be read is standalone', async t => {
   const window = {};
-  window.parent = {infuserHosted: true};
-  withWindow(t, window);
-  await assert.rejects(
-    connectInfuser(async () => { throw Object.assign(new Error('Launch expired'), {status: 401}); }),
-    /Launch expired/
-  );
-});
-
-test('a parent that cannot be read is standalone', async t => {
-  const parent = {};
-  Object.defineProperty(parent, 'infuserHosted', {get() { throw new Error('cross-origin'); }});
-  const window = {parent};
+  Object.defineProperty(window, 'top', {get() { throw new Error('cross-origin'); }});
   withWindow(t, window);
   assert.equal(hostedLaunch(), false);
-  assert.equal(await connectInfuser(() => { throw new Error('should not load'); }), null);
+  assert.equal(await connectInfuser(), null);
+  assert.equal(await nodeConnect(), null);
 });

@@ -44,11 +44,11 @@ changes to an arbitrary `net.js`.
 
 Copy [`sdk/optional.js`](../sdk/optional.js) into the project as
 `infuser-platform.js`, then import it using a normal relative/bundled import.
-Call `connectInfuser()` during startup. It returns `null` when the page has no
-Infuser parent and makes no Infuser requests. A hosted launch is the player
-page, which sets `window.infuserHosted`. The helper reads that from
-`window.parent`. It does not look for a script tag. Source HTML stays runnable
-outside Infuser.
+Call `connectInfuser()` during startup. It returns `null` when `window.top` is
+not the Infuser player and makes no Infuser requests. The player sets
+`window.infuserHosted` and cannot be framed. The helper reads that flag from
+`window.top`, so an engine running in a child frame still sees the launch. It
+does not look for a script tag. Source HTML stays runnable outside Infuser.
 
 When the launch is hosted, the helper loads the SDK and verifies the launch
 through `ready`. Handle a rejected promise with retry/return-to-Library UI;
