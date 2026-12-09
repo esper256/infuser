@@ -1037,8 +1037,28 @@ async fn admins_and_operators_cannot_see_or_play_a_new_beta() -> Result<()> {
             .as_array()
             .unwrap()
             .iter()
-            .any(|game| game["id"] == secret),
-        "admin delete list dropped the beta"
+            .all(|game| game["id"] != secret),
+        "admin game list names someone else's beta: {games}"
+    );
+    let (own, _, _) = fx
+        .publish("admin", "Admin Pond", "one", "OWN", true)
+        .await?;
+    let (status, games) = fx
+        .send(fx.member("admin", Method::GET, "/api/admin/games"))
+        .await?;
+    ensure!(status == 200, "{games}");
+    ensure!(
+        games["games"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|game| game["id"] == own)
+            && games["games"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|game| game["id"] != secret),
+        "owner-admin list: {games}"
     );
     Ok(())
 }
@@ -1515,5 +1535,98 @@ async fn a_second_hold_replaces_the_beta_build() -> Result<()> {
             .collect::<Vec<_>>()
             .join(" | ")
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_publisher_can_take_a_hidden_beta_title_until_promote() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let (secret, secret_key, held) = fx
+        .publish("uploader", "Shared Pond", "one", "BETA", true)
+        .await?;
+    ensure!(held["state"] == "beta", "{held}");
+    let (public, _, published) = fx
+        .publish("friend", "Shared Pond", "live", "LIVE", false)
+        .await?;
+    ensure!(
+        published["state"] == "published" && !published.to_string().contains(&secret),
+        "the other publisher learned about the beta: {published}"
+    );
+    let (status, conflict) = fx
+        .send(
+            fx.key(
+                &secret_key,
+                Method::POST,
+                &format!("/api/publisher/apps/{secret}/builds/one/publish"),
+            )
+            .json(&json!({"listed": true})),
+        )
+        .await?;
+    ensure!(
+        status == 409 && conflict["code"] == "duplicate_title",
+        "promote missed the public title: {status} {conflict}"
+    );
+    let matches = conflict["matches"].as_array().unwrap();
+    ensure!(
+        matches.iter().any(|game| game["app_id"] == public)
+            && matches.iter().all(|game| game["app_id"] != secret),
+        "promote conflict: {conflict}"
+    );
+    ensure!(
+        matches!(
+            lab.platform.db.read()?.beta_kind(&secret),
+            platform::BetaKind::New
+        ),
+        "a refused promote published the beta"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn startup_drops_beta_saves_whose_record_is_gone() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let (kept, _, _) = fx
+        .publish("uploader", "Kept Pond", "one", "KEPT", true)
+        .await?;
+    let (orphan, _, _) = fx
+        .publish("uploader", "Orphan Pond", "one", "ORPHAN", true)
+        .await?;
+    for app in [&kept, &orphan] {
+        let (host, cookie) = fx.session("uploader", app, false).await?;
+        let (status, saved) = fx
+            .send(
+                fx.http
+                    .put(format!("{}/_infuser/saves/progress", fx.url))
+                    .header("host", &host)
+                    .header("origin", format!("https://{host}"))
+                    .header("cookie", &cookie)
+                    .json(&json!({"version": 0, "data": {"mark": app}})),
+            )
+            .await?;
+        ensure!(status == 200, "{app} save {saved}");
+    }
+    lab.platform.db.edit(|d| {
+        d.betas.remove(&orphan);
+        Ok(())
+    })?;
+    lab.platform.cleanup_launches()?;
+    let count = |app: &str| -> Result<i64> {
+        let key = format!("{app}#beta");
+        Ok(lab.platform.db.connection.lock().unwrap().query_row(
+            "SELECT COUNT(*) FROM saves WHERE app=?1",
+            [key],
+            |row| row.get(0),
+        )?)
+    };
+    ensure!(count(&orphan)? == 0, "orphaned beta save survived purge");
+    ensure!(count(&kept)? == 1, "a live beta save was purged");
+    lab.platform.db.edit(|d| {
+        d.betas.remove(&kept);
+        Ok(())
+    })?;
+    platform::Database::open(&lab.cfg.controller.state_dir)?;
+    ensure!(count(&kept)? == 0, "startup left a beta save behind");
     Ok(())
 }

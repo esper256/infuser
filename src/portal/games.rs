@@ -19,7 +19,12 @@ pub(super) fn new_publication(data: &platform::Data, app: &str) -> bool {
         .any(|(key, build)| key.starts_with(&prefix) && build.ready)
 }
 
-pub(super) fn duplicate_matches(data: &platform::Data, app: &str, title: &str) -> Vec<Value> {
+pub(super) fn duplicate_matches(
+    data: &platform::Data,
+    app: &str,
+    title: &str,
+    publisher: &str,
+) -> Vec<Value> {
     let wanted = normalize_title(title);
     if wanted.is_empty() {
         return Vec::new();
@@ -28,6 +33,11 @@ pub(super) fn duplicate_matches(data: &platform::Data, app: &str, title: &str) -
     let mut found = Vec::new();
     for (id, game) in &data.apps {
         if id == app || data.groups.app(id) != group {
+            continue;
+        }
+        // Another publisher must not learn that this title is an unpublished beta.
+        if matches!(data.beta_kind(id), platform::BetaKind::New) && !data.beta_owner(id, publisher)
+        {
             continue;
         }
         let Some(build) = data.builds.get(&build_key(id, &game.build)) else {
@@ -99,7 +109,10 @@ pub(super) async fn list(State(p): State<Platform>, h: HeaderMap) -> Answer {
     let mut games: Vec<_> = data
         .apps
         .iter()
-        .filter(|(id, _)| data.groups.app(id) == group)
+        .filter(|(id, _)| {
+            data.groups.app(id) == group
+                && (data.beta_kind(id) != platform::BetaKind::New || data.beta_owner(id, &email))
+        })
         .map(|(id, game)| {
             json!({
                 "id": id,

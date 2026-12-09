@@ -212,6 +212,10 @@ pub struct Platform {
 }
 impl Platform {
     pub fn cleanup_launches(&self) -> Result<()> {
+        self.db.edit_transaction(|d, tx| {
+            platform::purge_orphaned_beta_saves(tx, &d.betas)?;
+            Ok(())
+        })?;
         let expired = self.db.cleanup()?;
         if !expired.is_empty() {
             let d = self.db.catalog()?;
@@ -653,25 +657,20 @@ impl Platform {
         }
         Ok(credential.app.clone())
     }
-    /// Member tied to this game's publishing credential. Betas are visible to that member.
-    fn publishing_member(&self, h: &HeaderMap, app: &str) -> Result<String> {
+    /// Member tied to this game's publishing credential, when the credential has one.
+    fn publisher_email(&self, h: &HeaderMap, app: &str) -> Result<Option<String>> {
         self.publisher(h, Some(app), "publish")?;
-        let digest = hash(bearer(h).expect("publisher token"));
+        let digest = hash(bearer(h).unwrap_or(""));
         let data = self.db.catalog()?;
-        data.credentials
+        Ok(data
+            .credentials
             .values()
             .find(|credential| {
                 credential.hash == digest && credential.role == "publish" && credential.app == app
             })
             .and_then(|credential| credential.owner.clone())
             .or_else(|| data.owners.get(app).cloned())
-            .filter(|email| data.profile_enabled(email))
-            .ok_or_else(|| {
-                fault(
-                    422,
-                    "This connection is not tied to a member, so it cannot upload an unpublished beta.",
-                )
-            })
+            .filter(|email| data.profile_enabled(email)))
     }
     async fn admit(&self, h: &HeaderMap) -> bool {
         let Some(socket) = &self.config().controller.firewall_socket else {
@@ -1287,7 +1286,7 @@ async fn launch(
     );
     let beta_build = if body.beta {
         data.held_build(&app)
-            .filter(|_| data.betas.get(&app).is_some_and(|beta| beta.owner == email))
+            .filter(|_| data.beta_owner(&app, &email))
             .map(str::to_owned)
             .ok_or_else(|| fault(404, "unknown game"))?
     } else {

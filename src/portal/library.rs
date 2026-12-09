@@ -28,10 +28,7 @@ impl View<'_> {
         let data = self.data;
         let listed = app.listed;
         let kind = data.beta_kind(id);
-        let beta_owner = data
-            .betas
-            .get(id)
-            .is_some_and(|beta| beta.owner == self.email);
+        let beta_owner = data.beta_owner(id, self.email);
         let runtime = data.deployment_for(id, self.group).unwrap_or(id);
         let app = data.deployed(runtime).unwrap_or(app);
         let build = &data.builds[&build_key(id, &app.build)];

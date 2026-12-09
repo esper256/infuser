@@ -79,7 +79,7 @@ pub(super) fn visible(
             let uploader = matches!(d.beta_kind(app), platform::BetaKind::New)
                 && owned
                 && home
-                && d.betas.get(app).is_some_and(|beta| beta.owner == email);
+                && d.beta_owner(app, email);
             game.listed
                 || uploader
                 || (!gift
@@ -95,7 +95,7 @@ pub(super) fn opens_unlisted(d: &platform::Data, email: &str, app: &str) -> bool
         return false;
     }
     match d.beta_kind(app) {
-        platform::BetaKind::New => d.betas.get(app).is_some_and(|beta| beta.owner == email),
+        platform::BetaKind::New => d.beta_owner(app, email),
         platform::BetaKind::Update | platform::BetaKind::None => {
             d.members.get(email).is_some_and(|member| member.admin)
         }

@@ -310,11 +310,13 @@ impl Data {
         }
     }
 
+    /// The held build whenever a beta record exists, including one left without an app row.
     pub fn held_build<'a>(&'a self, app: &str) -> Option<&'a str> {
-        match self.beta_kind(app) {
-            BetaKind::None => None,
-            BetaKind::New | BetaKind::Update => self.betas.get(app).map(|beta| beta.build.as_str()),
-        }
+        self.betas.get(app).map(|beta| beta.build.as_str())
+    }
+
+    pub fn beta_owner(&self, app: &str, email: &str) -> bool {
+        self.betas.get(app).is_some_and(|beta| beta.owner == email)
     }
 
     pub fn launch_is_beta(&self, launch: &Launch) -> bool {
@@ -334,6 +336,31 @@ pub(crate) fn delete_beta_saves(tx: &Transaction<'_>, app: &str) -> Result<()> {
     let key = format!("{app}#beta");
     tx.execute("DELETE FROM saves WHERE app=?1", [&key])?;
     crate::cloud::delete_app(tx, &key)?;
+    Ok(())
+}
+/// Drop private beta saves whose beta record is gone, including after a rollback
+/// that forgot the `betas` map.
+pub(crate) fn purge_orphaned_beta_saves(
+    tx: &Transaction<'_>,
+    betas: &BTreeMap<String, Beta>,
+) -> Result<()> {
+    let mut statement = tx.prepare(
+        "SELECT app FROM saves WHERE app LIKE '%#beta'
+         UNION SELECT app FROM cloud_heads WHERE app LIKE '%#beta'
+         UNION SELECT app FROM cloud_revisions WHERE app LIKE '%#beta'",
+    )?;
+    let namespaced: Vec<String> = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    drop(statement);
+    for namespaced in namespaced {
+        let Some(app) = namespaced.strip_suffix("#beta") else {
+            continue;
+        };
+        if !betas.contains_key(app) {
+            delete_beta_saves(tx, app)?;
+        }
+    }
     Ok(())
 }
 // Side tables preserve declarations across compatible binary rollbacks. The
@@ -694,7 +721,7 @@ impl Database {
             catalog: Mutex::new(None),
             connection: Mutex::new(c),
         };
-        db.edit(|d| {
+        db.edit_transaction(|d, tx| {
             let games: Vec<_> = d
                 .apps
                 .iter()
@@ -711,6 +738,7 @@ impl Database {
             for (app, title) in games {
                 crate::game_urls::assign(d, &app, &title);
             }
+            purge_orphaned_beta_saves(tx, &d.betas)?;
             Ok(())
         })?;
         Ok(db)

@@ -667,8 +667,14 @@ pub(super) async fn publish(
 ) -> Answer {
     p.publisher(&h, Some(&app), "publish")?;
     let beta = body.as_ref().is_some_and(|request| request.beta);
+    let publisher = p.publisher_email(&h, &app)?;
     let beta_owner = if beta {
-        Some(p.publishing_member(&h, &app)?)
+        Some(publisher.clone().ok_or_else(|| {
+            fault(
+                422,
+                "This connection is not tied to a member, so it cannot upload an unpublished beta.",
+            )
+        })?)
     } else {
         None
     };
@@ -694,7 +700,12 @@ pub(super) async fn publish(
             .title
             .clone();
         if games::new_publication(&data, &app) {
-            games::duplicate_matches(&data, &app, &manifest_title)
+            games::duplicate_matches(
+                &data,
+                &app,
+                &manifest_title,
+                publisher.as_deref().unwrap_or(""),
+            )
         } else {
             Vec::new()
         }
