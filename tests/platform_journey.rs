@@ -1894,9 +1894,6 @@ async fn storage_cleanup_respects_independent_build_references() -> Result<()> {
     std::fs::write(temp.path().join("storage-cleanup.mode"), "delete\n")?;
     p.cleanup_storage_at(time)?;
     p.cleanup_storage_at(time + 86401)?;
-    // A pass that cannot take the storage lock records nothing. One more day
-    // still retires an unreferenced build if an earlier pass was skipped.
-    p.cleanup_storage_at(time + 2 * 86401)?;
     let data = p.db.catalog()?;
     assert!(!data.builds.contains_key("references/disposable"));
     assert!(!content.join("disposable").exists());

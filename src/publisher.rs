@@ -269,15 +269,7 @@ mod sdk_html {
     }
 
     fn src_is_sdk(value: &[u8], sdk_path: &str) -> bool {
-        let start = value.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(value.len());
-        let end = value.iter().rposition(|b| !b.is_ascii_whitespace()).map(|i| i + 1).unwrap_or(start);
-        let Ok(text) = std::str::from_utf8(&value[start..end]) else { return false; };
-        let bare = text.split(['?', '#']).next().unwrap_or(text);
-        let Ok(base) = reqwest::Url::parse("https://local/") else { return false; };
-        let Ok(url) = reqwest::Url::options().base_url(Some(&base)).parse(bare) else { return false; };
-        let path = url.path().as_bytes();
-        let sdk = sdk_path.as_bytes();
-        path == sdk || sdk.strip_prefix(b"/").is_some_and(|rest| path == rest)
+        value == sdk_path.as_bytes()
     }
 
     fn ignore_at(bytes: &[u8], at: usize, prefix: &[u8]) -> bool {
@@ -516,14 +508,8 @@ fn sdk_script_detection_requires_a_real_src() {
         format!("<SCRIPT SRC='{path}'></SCRIPT>"),
         format!("<script src = \"{path}\"></script>"),
         format!("<script src={path}></script>"),
-        format!("<script src=\"{path}?v=1\"></script>"),
-        format!("<script src=\"{path}#game\"></script>"),
         format!("<head>{tag}</head>"),
         "<script src=\"/_infuser/sdk/v1.js\"></script>".to_owned(),
-        format!("<script src=\"https://play.example{path}\"></script>"),
-        format!("<script src=\"HTTPS://play.example{path}?v=1\"></script>"),
-        format!("<script src=\".{path}\"></script>"),
-        "<script src=\"/_infuser/./sdk.js\"></script>".to_owned(),
         format!("<script @click=\"go\" src=\"{path}\"></script>"),
         format!("<script src=\"{path}\" @click></script>"),
     ];
@@ -557,6 +543,12 @@ fn sdk_script_detection_requires_a_real_src() {
         format!("<template><script type=\"module\">import \"{path}\";</script></template>"),
         format!("<script src=\"https://play.example{path}.map\"></script>"),
         format!("<script src=\"https://play.example/games{path}\"></script>"),
+        format!("<script src=\"{path}?v=1\"></script>"),
+        format!("<script src=\"{path}#game\"></script>"),
+        format!("<script src=\"https://play.example{path}\"></script>"),
+        format!("<script src=\"HTTPS://play.example{path}?v=1\"></script>"),
+        format!("<script src=\".{path}\"></script>"),
+        "<script src=\"/_infuser/./sdk.js\"></script>".to_owned(),
         format!("<script type=\"module\">import \"{path}\";</script>"),
         format!("<script type=\"module\">import sdk from \"{path}\";</script>"),
         format!("<script type=\"module\">import(\"{path}\")</script>"),

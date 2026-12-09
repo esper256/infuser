@@ -84,8 +84,8 @@ includes `warnings` with code `missing_sdk_script` and the required `script` pat
 Publish still rejects the build until `index.html` contains
 `<script type="module" src="/_infuser/sdk/v1.js"></script>` for a major-1 declaration,
 or `<script type="module" src="/_infuser/sdk.js"></script>` for a legacy build. The CLI
-adds that tag. An inline `import` does not count. A `./` path and an absolute URL with
-that path do. A comment, a longer name such as `sdk.js.map`, or that tag inside
+adds that tag. Only that exact `src` path counts. An inline `import`, a `./` path,
+or an absolute URL does not. A comment, a longer name such as `sdk.js.map`, or that tag inside
 `<template>`, `<textarea>`, `<noscript>`, `<style>`, or `<title>` does not.
 Files are limited to 128 MiB, builds to 512 MiB and 8,192 files, and each app to 12 builds.
 An upload that sends no bytes for 240 seconds is closed. After those 240 seconds the
