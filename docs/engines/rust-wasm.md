@@ -89,10 +89,11 @@ open a local save, another player's progress, or public matchmaking. A missing
 `window.Infuser` on a page that has the tag is the same kind of failure, not a
 standalone launch.
 
-Browser storage (`localStorage`, IndexedDB, bevy_pkv, and similar) is only for
-preferences that can reset on the next publish, such as this browser's volume.
-Each build is a new origin, so that storage starts empty. Anything that must
-survive an update belongs in an Infuser slot or checkpoint.
+Progress that must survive an update belongs in an Infuser slot or checkpoint.
+Each build is a new origin, so `localStorage`, IndexedDB, bevy_pkv, and similar
+wrappers start empty. Graphics quality, volume, and a couple of developer
+switches use [device settings](#device-settings) instead. That store is not a
+cloud save.
 
 ## Example glue
 
@@ -290,3 +291,59 @@ kept edit is saved with the version just loaded. A failed save does not copy
 the in-flight snapshot over `cloud.progress`; the resource keeps the newest
 edit in `SLOT`. `note_progress` saves on every call, so call it at checkpoints,
 not every frame.
+
+## Device settings
+
+`Infuser.device` keeps a few small preferences on this browser across builds.
+Wait until `window.Infuser` exists. `get` resolves to the JSON value or `null`.
+`set` resolves to `{persisted}`. `persisted === false` means this page is using
+memory because the browser blocked Library storage; keep the value for this
+visit and expect it to be gone on reload. A rejected `set` carries `message`
+and `code`. `device_quota` means the game is over 32 keys or 8192 bytes; keep
+the previous settings. The helper below is the same `call` shape as the save
+example. `JsValue` stays in the async task.
+
+```rust
+use js_sys::{Array, Function, Promise, Reflect};
+use serde::{Deserialize, Serialize};
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::JsFuture;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Settings { graphics: String, ambience: bool }
+
+async fn call(this: &JsValue, method: &str, args: &[JsValue]) -> Result<JsValue, JsValue> {
+    let fun: Function = Reflect::get(this, &method.into())?.dyn_into()?;
+    let list = Array::new();
+    for arg in args { list.push(arg); }
+    JsFuture::from(fun.apply(this, &list)?.dyn_into::<Promise>()?).await
+}
+fn device() -> Result<JsValue, JsValue> {
+    let infuser = Reflect::get(&js_sys::global(), &"Infuser".into())?;
+    Reflect::get(&infuser, &"device".into())
+}
+async fn load_settings() -> Result<Settings, String> {
+    let device = device().map_err(|_| "device settings are unavailable".to_string())?;
+    let loaded = call(&device, "get", &["settings".into()]).await
+        .map_err(|_| "device settings are unavailable".to_string())?;
+    if loaded.is_null() || loaded.is_undefined() {
+        return Ok(Settings { graphics: "medium".into(), ambience: true });
+    }
+    let json = js_sys::JSON::stringify(&loaded).map_err(|_| "json".to_string())?;
+    serde_json::from_str(&String::from(json)).map_err(|err| err.to_string())
+}
+async fn save_settings(settings: &Settings) -> Result<bool, String> {
+    let device = device().map_err(|_| "device settings are unavailable".to_string())?;
+    let value = js_sys::JSON::parse(&serde_json::to_string(settings).map_err(|err| err.to_string())?)
+        .map_err(|_| "json".to_string())?;
+    let saved = call(&device, "set", &["settings".into(), value]).await.map_err(|error| {
+        Reflect::get(&error, &"message".into()).ok().and_then(|value| value.as_string())
+            .unwrap_or_else(|| "could not save device settings".into())
+    })?;
+    Ok(Reflect::get(&saved, &"persisted".into()).ok().and_then(|value| value.as_bool()).unwrap_or(false))
+}
+```
+
+Call `load_settings` while the game is starting, not from a frame system. Apply
+the loaded graphics and volume even when `save_settings` reports `false`. Do
+not put progress in this store.

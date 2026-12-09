@@ -144,8 +144,10 @@ before upload when a file or the total is over them.
 
 Each published build has its own origin. `localStorage`, IndexedDB, and wrappers
 such as bevy_pkv start empty on the new build. Progress goes through Infuser
-saves, keyed by player and game, not by build. Follow
-[Rust and wasm saves](rust-wasm.md).
+saves, keyed by player and game, not by build. Graphics quality, volume, and
+similar device preferences go through `Infuser.device` so they survive the
+next publish. Follow [Rust and wasm saves](rust-wasm.md), including
+[device settings](rust-wasm.md#device-settings).
 
 Wire load and save into real checkpoints before handing the game back. Guest
 play starts empty. If the hosted session fails, keep that error. Do not open a

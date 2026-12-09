@@ -42,6 +42,7 @@ pub use client::version as client_version;
 mod conditional;
 mod connections;
 mod dedicated;
+mod device_settings;
 mod feedback;
 mod games;
 mod gifts;
@@ -894,6 +895,8 @@ pub fn router(platform: Platform) -> Router {
         .route("/_infuser/sdk/v1/peerjs.js", get(sdk_v1::peerjs))
         .route("/_infuser/peerjs/peerjs", get(peerjs::socket))
         .route("/_infuser/sdk/v1/cloud.js", get(sdk_v1::cloud))
+        .route("/_infuser/sdk/v1/device.js", get(sdk_v1::device))
+        .route("/_infuser/sdk/v1/device-store.js", get(sdk_v1::device_store))
         .route("/_infuser/sdk/v1/sessions.js", get(sdk_v1::sessions))
         .route("/", get(page))
         .route("/games/{slug}", get(page))
@@ -962,6 +965,9 @@ pub fn router(platform: Platform) -> Router {
         .route("/assets/house-calls/{file}", get(house_calls::image))
         .route("/api/chat", get(chat::list).post(chat::send).layer(DefaultBodyLimit::max(4096)))
         .route("/game-chat", get(chat::overlay))
+        .route("/device-settings", get(device_settings::page))
+        .route("/assets/device-settings.js", get(|h: HeaderMap| async move { conditional::static_asset(&h, "text/javascript", include_bytes!("../web/device-settings.js")) }))
+        .route("/assets/device-store.js", get(|h: HeaderMap| async move { conditional::static_asset(&h, "text/javascript", include_bytes!("../sdk/v1/device-store.js")) }))
         .route("/assets/game-chat.js", get(|h: HeaderMap| async move { conditional::static_asset(&h, "text/javascript", include_bytes!("../web/game-chat.js")) }))
         .route("/assets/game-chat.css", get(|h: HeaderMap| async move { conditional::static_asset(&h, "text/css", include_bytes!("../web/game-chat.css")) }))
         .route("/api/game-chat/{launch}", get(chat::previews))
@@ -1852,7 +1858,7 @@ async fn context(State(p): State<Platform>, h: HeaderMap) -> Answer {
         d.player_id(&l.email)
     };
     Ok(reply(
-        json!({"chat_launch":(!l.guest && !d.members[&l.email].limited_communication).then_some(&id),"diagnostic_launch":telemetry::launch_ref(&id),"app_id":l.app,"deployment_id":l.runtime_id(),"visit":l.visit.as_ref().and_then(|id|d.visits.get(id)).map(|v|json!({"expires_at":v.expires,"authorization_seconds":30})),"build_id":l.build,"library_url":format!("https://{}/library",p.domain()),"guest":l.guest,"player_id":player,"name":if l.guest {"Guest"}else{&d.members[&l.email].name},"player_ticket":game_token(&h),"network_path":p.network_label(&id,&l),"manifest":b.manifest,"capabilities":{"sessions":crate::dedicated::capabilities(),"sdk":crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some()),"runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb)},"runtime":p.refresh(&id)?}),
+        json!({"chat_launch":(!l.guest && !d.members[&l.email].limited_communication).then_some(&id),"diagnostic_launch":telemetry::launch_ref(&id),"app_id":l.app,"deployment_id":l.runtime_id(),"visit":l.visit.as_ref().and_then(|id|d.visits.get(id)).map(|v|json!({"expires_at":v.expires,"authorization_seconds":30})),"build_id":l.build,"library_url":format!("https://{}/library",p.domain()),"guest":l.guest,"player_id":player,"name":if l.guest {"Guest"}else{&d.members[&l.email].name},"player_ticket":game_token(&h),"network_path":p.network_label(&id,&l),"manifest":b.manifest,"capabilities":{"sessions":crate::dedicated::capabilities(),"sdk":crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some()),"runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"device_settings":crate::sdk_contract::device_settings()},"runtime":p.refresh(&id)?}),
     ))
 }
 fn client_ip(h: &HeaderMap) -> Option<IpAddr> {
@@ -1917,7 +1923,7 @@ async fn player(State(p): State<Platform>, h: HeaderMap) -> Answer {
         [
             ("Cache-Control", "no-store"),
             ("Referrer-Policy", "no-referrer"),
-            ("Content-Security-Policy", &format!("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; frame-src 'self' https://{}/game-chat; frame-ancestors 'none'; base-uri 'none'", p.domain())),
+            ("Content-Security-Policy", &format!("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; frame-src 'self' https://{domain}/game-chat https://{domain}/device-settings; frame-ancestors 'none'; base-uri 'none'", domain = p.domain())),
         ],
         Html(html),
     ).into_response();

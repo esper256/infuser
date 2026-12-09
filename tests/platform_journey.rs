@@ -672,6 +672,15 @@ async fn publish_play_save_guest_react_update_and_revoke() -> Result<()> {
         .json()
         .await?;
     assert!(guest["chat_launch"].is_null());
+    assert_eq!(ctx["capabilities"]["device_settings"]["max_bytes"], 8192);
+    assert!(
+        ctx["capabilities"]["sdk"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cap| cap == "device_settings.v1")
+    );
+    assert_eq!(guest["capabilities"]["device_settings"]["version"], 1);
     db.edit(|d| {
         d.members
             .get_mut("user@example.com")
@@ -877,7 +886,23 @@ async fn publish_play_save_guest_react_update_and_revoke() -> Result<()> {
         player.headers()["content-security-policy"]
             .to_str()?
             .contains("frame-src 'self'")
+            && player.headers()["content-security-policy"]
+                .to_str()?
+                .contains("/device-settings")
     );
+    let relay = http
+        .get(format!("{url}/device-settings"))
+        .header("host", HOST)
+        .send()
+        .await?;
+    assert_eq!(relay.status(), 200);
+    assert_eq!(relay.headers()["cross-origin-resource-policy"], "same-site");
+    assert!(
+        relay.headers()["content-security-policy"]
+            .to_str()?
+            .contains("connect-src 'none'")
+    );
+    assert!(relay.text().await?.contains("/assets/device-settings.js"));
     assert!(player.text().await?.contains("<iframe"));
     assert_eq!(
         http.get(format!("{url}/_infuser/play"))

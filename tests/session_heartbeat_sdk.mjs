@@ -8,6 +8,7 @@ function load(path){
   return readFileSync(new URL(path,import.meta.url),'utf8')
       .replace(/^import \{sessionDenials.*;$/m,()=>readFileSync(new URL('../sdk/v1/session-fetch.js',import.meta.url),'utf8'))
       .replace(/^import \{gamepads\}.*;$/m,'const gamepads = {};').replace('export {gamepads};','')
+      .replace(/^import \{device\}.*;$/m,'const device = {};').replace('export {device};','')
       .replace(/^import .*;$/m,'const checkpoints = {};').replace(/^export /gm,'');
 }
 

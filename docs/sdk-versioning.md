@@ -47,9 +47,9 @@ Existing projects with no `sdk` declaration keep the legacy injected script.
     "default_major": 1,
     "path": "/_infuser/sdk/v1.js",
     "api_base": "/_infuser/api/v1",
-    "capabilities": ["identity.v1", "saves.v1", "cloud_checkpoints.v1",
-                     "runtime_sessions.v1", "presence.v1", "launch_intents.v1",
-                     "sessions.v1", "connections.websocket.v1"],
+    "capabilities": ["identity.v1", "saves.v1", "device_settings.v1",
+                     "cloud_checkpoints.v1", "runtime_sessions.v1", "presence.v1",
+                     "launch_intents.v1", "sessions.v1", "connections.websocket.v1"],
     "legacy_path": "/_infuser/sdk.js"
   }
 }
@@ -62,6 +62,13 @@ the adapter capability (`peers.webrtc.v1` for the built-in transport or
 inside that range. A full room reports reason `full`, and a leave frees the
 seat. PeerJS also requires the private PeerServer service. Older servers may
 advertise WebRTC without independent rooms.
+`device_settings.v1` is optional. It stores a few kilobytes of JSON preferences
+in the browser on the Library origin, keyed by game and player, so they survive
+a new build. `capabilities.device_settings` advertises `{version, max_bytes,
+max_keys, max_key_length}` (version 1: 8192 bytes, 32 keys, 64-character names).
+See [Device settings](public-api.md#device-settings). Do not require it for a
+game that can fall back to defaults.
+
 The same SDK advertisement appears in `session.capabilities.sdk`. Capabilities describe API
 availability; the game's existing topology, save-group and launch-intent
 manifest declarations still determine which features it can use.
