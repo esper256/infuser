@@ -1,0 +1,252 @@
+# Rust and wasm saves
+
+Audience: game authors and their agents.
+
+Infuser's game SDK is a **pre-1.0 preview** in JavaScript:
+[`sdk/v1/infuser.js`](../../sdk/v1/infuser.js) sets `window.Infuser`. The other
+in-tree adapter is the [Unity bridge](../../sdk/unity/Assets/Infuser/Web/bridge.mjs).
+There is no Rust crate. The block below is example glue a wasm game can copy. It
+is not a supported library. A Rust crate may come later.
+
+Bevy's publish steps are in the [Bevy web recipe](bevy.md). That recipe is a
+reading of the publisher and this SDK, not a Bevy playtest. The same save rules
+apply to any `wasm32-unknown-unknown` game that runs in the Infuser page.
+
+## Two ways to save
+
+Use **slot saves** for one JSON blob per slot. `Infuser.saves.load(slot)`
+resolves to `{version, data}`. An empty slot is `{version: 0, data: null}`.
+`Infuser.saves.save(slot, data, version)` sends `{data, version}` and resolves
+to `{version}` only: the new version, not the data. Keep that number. A stale
+version rejects the promise with `InfuserError` and `status === 409`
+(`{"error": "save changed on another device; reload before saving"}`). Keep the
+local edits, load the slot again, and let the player choose. Do not retry with
+a guessed version.
+
+Slot ids are slugs: a lowercase letter, then lowercase letters, digits, or
+hyphens, at most 48 characters, not ending in `-`. The SDK default is
+`progress`. The stored JSON of `data` is at most **1 MiB**, and a player has at
+most **16 slots** in one game. Put the game's schema version inside `data`. If
+an older build does not understand the schema, it must refuse to overwrite it.
+
+Use **cloud checkpoints** when several files must move together, or when Infuser
+should keep both copies of a conflict. Declare the files in `infuser.game.json`
+and require `cloud_checkpoints.v1`. See [Declared cloud checkpoints](../cloud-save-design.md).
+`Infuser.cloud.load(group)`, `read(group, revision)`, `history(group)`,
+`commit(group, checkpoint)`, and `resolve(group, choice)` are the methods.
+`commit` takes `{expectedRevision, commitId, files, summary, resolveCandidate}`.
+Pass `expectedRevision: null` for an empty group, and reuse the same `commitId`
+when retrying the same payload. A success resolves to `{status: "saved", revision}`.
+A stored conflict also **resolves** (it does not throw), as
+`{status: "conflict", current_revision, candidate_revision}`, including when the
+HTTP status is 409. Other failures throw `CloudSaveError` with `code` and
+`status`. `encodeBinary(uint8Array)` returns `{base64}`, and `decodeBinary` turns
+that object back into a `Uint8Array`. JSON files are not detected as binary.
+Build a `Uint8Array` in wasm and pass it to `encodeBinary`; do not invent a
+second encoding. The 1 MiB limit is the serialized `files` object, so base64
+leaves a bit less than 768 KiB of raw bytes.
+
+Binary inside a **slot** is just JSON the game writes, for example
+`{"schema": 1, "blob": "<base64>"}`. Slots have no `encodeBinary`. Count the
+JSON text, including base64 expansion, against 1 MiB.
+
+## When to call
+
+Wait for `Infuser.ready` before the first load. It is the promise for
+`GET /_infuser/api/v1/context` (`player_id`, `name`, `guest`, `build_id`, …).
+The game does not choose the save owner. A guest gets an empty, temporary slot.
+Never copy the owner's progress into it.
+
+Call `Infuser.saves.setDirty(true)` when progress changes, and `setDirty(false)`
+only after `save` has resolved and nothing newer is pending. The argument is a
+boolean. `window` then receives `infuser-tabs` with `detail` `{others, unsaved}`;
+`unsaved` describes **this** tab. `Infuser.tabs.others` is the other count.
+Games may start while that count is non-zero. See
+[Other tabs and saving before leaving](../public-api.md#other-tabs-and-saving-before-leaving).
+
+Register `Infuser.onBeforeLeave(callback)` once. It calls the callback with
+`"hidden"` when the document becomes hidden and with `"pagehide"` when the page
+exits. Both can run for one departure. Save from that callback, and also save
+at checkpoints during play: a browser can kill the page before the callback
+finishes. `saves.save` sets `keepalive` only when the page is already hidden or
+hiding **and** the JSON body is at most 65,536 bytes. A larger save has to be
+sent while the page is visible. Reuse an in-flight save instead of starting a
+second one.
+
+Do not call `save`, `cloud.commit`, or `presence.get` from a frame or physics
+system.
+
+## Hosted play does not fall back to local saves
+
+[`sdk/optional.js`](../../sdk/optional.js) is the JavaScript form of this rule.
+Standalone is **only** when no script tag has `src` exactly
+`/_infuser/sdk/v1.js` (`getAttribute("src")`, not the absolute `.src` URL). The
+CLI adds that tag to the uploaded page, not to a local trunk build. Then there
+is no Infuser session, and the game's own local save is fine.
+
+When the tag is present, wait for `Infuser.ready`. A rejection is a hosted
+error. Show it and offer retry or a return to the Library. Do not catch it and
+open a local save, another player's progress, or public matchmaking. A missing
+`window.Infuser` on a page that has the tag is the same kind of failure, not a
+standalone launch.
+
+Browser storage (`localStorage`, IndexedDB, bevy_pkv, and similar) is only for
+preferences that can reset on the next publish, such as this browser's volume.
+Each build is a new origin, so that storage starts empty. Anything that must
+survive an update belongs in an Infuser slot or checkpoint.
+
+## Example glue
+
+Depends on the `wasm-bindgen`, `js-sys`, and `wasm-bindgen-futures` versions
+Bevy already uses, plus `serde` (with `derive`) and `serde_json`. `JsValue` is
+not `Send`, so the async task holds the SDK object and the Bevy resource only
+sees a channel of plain data. `std::sync::mpsc::Receiver` is not `Sync`; the
+`Mutex` around it is so the resource can be `Sync` on `wasm32-unknown-unknown`.
+
+```rust
+//! Example glue, not a supported Infuser library. A Rust crate may come later.
+
+use bevy::prelude::*;
+use js_sys::{Array, Function, Promise, Reflect};
+use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::sync::{Mutex, mpsc};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Progress { schema: u32, level: u32 }
+struct Loaded { version: u64, progress: Progress }
+enum Boot { Standalone(Progress), Hosted(Loaded), Failed(String), Saved { version: u64, still_dirty: bool }, Conflict }
+#[derive(Resource)]
+struct Cloud { rx: Mutex<mpsc::Receiver<Boot>>, version: u64, progress: Progress, dirty: bool, hosted: bool }
+thread_local! { // (progress, version, dirty, busy). JsValue stays in the task: it is not Send.
+    static TX: RefCell<Option<mpsc::Sender<Boot>>> = const { RefCell::new(None) };
+    static SLOT: RefCell<Option<(Progress, u64, bool, bool)>> = const { RefCell::new(None) };
+}
+
+pub fn plugin(app: &mut App) {
+    let (tx, rx) = mpsc::channel();
+    TX.with(|slot| *slot.borrow_mut() = Some(tx.clone()));
+    app.insert_resource(Cloud { rx: Mutex::new(rx), version: 0, progress: Progress { schema: 1, level: 1 }, dirty: false, hosted: false })
+        .add_systems(Update, poll_saves);
+    spawn_local(async move { let _ = tx.send(start().await); });
+}
+
+fn sdk_script_present() -> bool {
+    let Ok(document) = Reflect::get(&js_sys::global(), &"document".into()) else { return false };
+    let Ok(scripts) = Reflect::get(&document, &"scripts".into()) else { return false };
+    let n = Reflect::get(&scripts, &"length".into()).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as u32;
+    (0..n).any(|i| {
+        let Ok(node) = Reflect::get(&scripts, &i.into()) else { return false };
+        Reflect::get(&node, &"getAttribute".into()).ok().and_then(|get| get.dyn_into::<Function>().ok())
+            .and_then(|fun| fun.call1(&node, &"src".into()).ok()).and_then(|v| v.as_string()).as_deref() == Some("/_infuser/sdk/v1.js")
+    })
+}
+async fn call(this: &JsValue, method: &str, args: &[JsValue]) -> Result<JsValue, JsValue> {
+    let fun: Function = Reflect::get(this, &method.into())?.dyn_into()?;
+    let list = Array::new();
+    for arg in args { list.push(arg); }
+    JsFuture::from(fun.apply(this, &list)?.dyn_into::<Promise>()?).await
+}
+fn infuser() -> Result<JsValue, JsValue> {
+    let value = Reflect::get(&js_sys::global(), &"Infuser".into())?;
+    if value.is_null() || value.is_undefined() { Err("no Infuser".into()) } else { Ok(value) }
+}
+fn send(message: Boot) { TX.with(|tx| { if let Some(tx) = tx.borrow().as_ref() { let _ = tx.send(message); } }); }
+
+async fn start() -> Boot {
+    if !sdk_script_present() { return Boot::Standalone(Progress { schema: 1, level: 1 }); }
+    match hosted().await { Ok(loaded) => Boot::Hosted(loaded), Err(error) => Boot::Failed(error) }
+}
+async fn hosted() -> Result<Loaded, String> {
+    let infuser = infuser().map_err(|_| "hosted session failed; local saves stay unused".to_string())?;
+    JsFuture::from(Reflect::get(&infuser, &"ready".into()).and_then(|v| v.dyn_into::<Promise>()).map_err(|_| "ready")?).await
+        .map_err(|_| "hosted session failed; local saves stay unused".to_string())?;
+    let saves = Reflect::get(&infuser, &"saves".into()).map_err(|_| "saves")?;
+    let loaded = call(&saves, "load", &["progress".into()]).await.map_err(|_| "load failed; local saves stay unused".to_string())?;
+    let version = Reflect::get(&loaded, &"version".into()).map_err(|_| "version")?.as_f64().ok_or("version")? as u64;
+    let data = Reflect::get(&loaded, &"data".into()).map_err(|_| "data")?;
+    let progress = if data.is_null() || data.is_undefined() { Progress { schema: 1, level: 1 } } else {
+        serde_json::from_str(&String::from(js_sys::JSON::stringify(&data).map_err(|_| "json")?)).map_err(|err| err.to_string())?
+    };
+    if progress.schema != 1 { return Err("unsupported save; refusing to overwrite".into()); }
+    SLOT.with(|slot| *slot.borrow_mut() = Some((progress.clone(), version, false, false)));
+    let leave = Closure::<dyn FnMut(JsValue)>::new(|reason: JsValue| {
+        if matches!(reason.as_string().as_deref(), Some("hidden" | "pagehide")) { kick(); }
+    });
+    Reflect::get(&infuser, &"onBeforeLeave".into()).and_then(|v| v.dyn_into::<Function>())
+        .and_then(|fun| fun.call1(&infuser, leave.as_ref())).map_err(|_| "onBeforeLeave")?;
+    leave.forget();
+    Ok(Loaded { version, progress })
+}
+fn kick() {
+    let Some((progress, version)) = SLOT.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let (progress, version, dirty, busy) = slot.as_mut()?;
+        if !*dirty || *busy { return None; }
+        *busy = true; *dirty = false;
+        Some((progress.clone(), *version))
+    }) else { return };
+    spawn_local(async move { save(progress, version).await; });
+}
+async fn save(progress: Progress, version: u64) {
+    let outcome = match attempt(&progress, version).await {
+        Ok(outcome) => outcome,
+        Err(message) => { SLOT.with(|slot| { if let Some((_, _, dirty, busy)) = slot.borrow_mut().as_mut() { *dirty = true; *busy = false; } }); Boot::Failed(message) }
+    };
+    let again = matches!(outcome, Boot::Saved { still_dirty: true, .. });
+    send(outcome);
+    if again { kick(); }
+}
+async fn attempt(progress: &Progress, version: u64) -> Result<Boot, String> {
+    let infuser = infuser().map_err(|_| "save failed; progress kept".to_string())?;
+    let saves = Reflect::get(&infuser, &"saves".into()).map_err(|_| "saves")?;
+    let data = js_sys::JSON::parse(&serde_json::to_string(progress).map_err(|err| err.to_string())?).map_err(|_| "json")?;
+    match call(&saves, "save", &["progress".into(), data, JsValue::from_f64(version as f64)]).await {
+        Ok(ack) => {
+            let next = Reflect::get(&ack, &"version".into()).map_err(|_| "version")?.as_f64().ok_or("version")? as u64;
+            let still_dirty = SLOT.with(|slot| slot.borrow_mut().as_mut().map(|(_, ver, dirty, busy)| { *ver = next; *busy = false; *dirty }).unwrap_or(true));
+            if !still_dirty { let _ = Reflect::get(&saves, &"setDirty".into()).and_then(|v| v.dyn_into::<Function>()).and_then(|fun| fun.call1(&saves, &JsValue::FALSE)); }
+            Ok(Boot::Saved { version: next, still_dirty })
+        }
+        Err(error) => {
+            SLOT.with(|slot| { if let Some((_, _, dirty, busy)) = slot.borrow_mut().as_mut() { *dirty = true; *busy = false; } });
+            let status = Reflect::get(&error, &"status".into()).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as u16;
+            Ok(if status == 409 { Boot::Conflict } else { Boot::Failed(format!("save failed ({status}); progress kept")) })
+        }
+    }
+}
+fn poll_saves(mut cloud: ResMut<Cloud>) {
+    let Ok(message) = cloud.rx.lock().expect("save channel").try_recv() else { return };
+    match message {
+        Boot::Standalone(progress) => cloud.progress = progress,
+        Boot::Hosted(loaded) => { cloud.hosted = true; cloud.version = loaded.version; cloud.progress = loaded.progress; }
+        Boot::Failed(error) => { if cloud.hosted { cloud.dirty = true; } error!("{error}"); }
+        Boot::Saved { version, still_dirty } => { cloud.version = version; cloud.dirty = still_dirty; }
+        Boot::Conflict => { cloud.dirty = true; error!("conflict: reload the slot and let the player choose"); }
+    }
+}
+/// Call at a checkpoint, not from a frame loop, and only after `Hosted`.
+fn note_progress(cloud: &mut Cloud, level: u32) {
+    if !cloud.hosted { return; }
+    cloud.progress.level = level;
+    cloud.dirty = true;
+    SLOT.with(|slot| { if let Some((progress, _, dirty, _)) = slot.borrow_mut().as_mut() { progress.level = level; *dirty = true; } });
+    if let Ok(infuser) = infuser() {
+        if let Ok(saves) = Reflect::get(&infuser, &"saves".into()) {
+            let _ = Reflect::get(&saves, &"setDirty".into()).and_then(|v| v.dyn_into::<Function>()).and_then(|fun| fun.call1(&saves, &JsValue::TRUE));
+        }
+    }
+    kick();
+}
+```
+
+`load` and `save` return promises. `ready` is a promise property. `setDirty` and
+`onBeforeLeave` return immediately; do not wrap them in `JsFuture`. `save`
+resolves to `{version}` only. A 409 leaves the pending progress in place and
+does not invent a new version. Versions are JSON numbers and round-trip through
+`f64`. `kick` does nothing while a save is in flight, so `"hidden"` and
+`"pagehide"` share one write. `poll_saves` is the Bevy system. `note_progress`
+is the checkpoint. It is not an Update system: calling it every frame would
+save every frame.

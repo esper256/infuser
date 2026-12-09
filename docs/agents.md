@@ -86,6 +86,7 @@ it is complete rather than repeating the work.
 | Browser game with a Node HTTP/WebSocket server | [Managed Node hosting](engines/node-server.md) for packaging, then [dedicated sessions](dedicated-sessions.md) for identity, rooms, reconnects and Join Friend |
 | Godot web | [Web export and saves](engines/godot-web.md), then [multiplayer](engines/godot-multiplayer.md) if needed |
 | Unity Web | [Export, saves, and multiplayer bridge](engines/unity-web.md) (experimental; Unity compilation still needs verification) |
+| Bevy web, single-player wasm | [Build and publish](engines/bevy.md), then [Rust/wasm saves](engines/rust-wasm.md). Read from the publisher and browser SDK; not a playtested adapter. |
 | Godot Web and Infuser Play, or desktop only (client-only single-player) | [Publish Web and Infuser Play together](engines/godot-native.md#publish-web-and-infuser-play-together) using one game ID and one publish command |
 
 Godot and PeerJS adapters are previews with the limitations in their recipes.
@@ -96,8 +97,10 @@ installation's `server_packaging` capability for source packaging, and
 `sessions.v1` plus `connections.websocket.v1` for the dedicated-session adapter.
 Older installations may offer hosting without these session features; check live
 capabilities before using them.
-[Bevy](engines/bevy.md) has no validated integration yet. Do not promise support
-based only on an engine's ability to export a web page.
+[Bevy web](engines/bevy.md) has a publish and save recipe read from the current
+publisher and browser SDK. It is not a validated integration: no Bevy playtest,
+no Rust crate, and native Bevy is unsupported. Do not promise support based
+only on an engine's ability to export a web page.
 
 For new integrations, declare [SDK/API major 1 and required capabilities](sdk-versioning.md)
 in `infuser.game.json`; import `/_infuser/sdk/v1.js`. Major 1 is still a preview,
@@ -172,7 +175,9 @@ identity and storage; the game must use them.
 Infuser saves span builds. If an older build reads a save format it cannot
 understand, it must refuse to overwrite it. Each web build has its own origin,
 so a newly published build starts with fresh `localStorage` and IndexedDB.
-Use Infuser saves for progress that should survive an update.
+Use Infuser saves for progress that should survive an update. A Rust or wasm
+game, including Bevy, calls that same browser SDK. There is no Rust crate. The
+calls and a copy-paste glue sample are in [Rust and wasm saves](engines/rust-wasm.md).
 
 Design controls around actions, test each complete input method, and declare the tested methods through the [metadata API](game-metadata.md#input-methods). For gamepad navigation, reconnection and Xbox, PlayStation and Nintendo prompts, follow the [controls guide](game-controls.md); do not bind Escape (see [game-controls.md](game-controls.md#do-not-bind-escape)).
 
