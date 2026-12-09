@@ -69,6 +69,23 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
     if let Err(error) = authorization {
         return Error(error).into_response();
     }
+    // Reject a bad or over-cap length before the slot and the app lock, so a
+    // header cannot hold either while the body is refused.
+    let upload = if route.ends_with("/files/{*path}") {
+        let limit = if route.contains("/server/files/") {
+            crate::server_package::SOURCE_FILE_BYTES as u64
+        } else {
+            limits::FILE_BYTES
+        };
+        match content_length_header(&parts.headers)
+            .and_then(|declared| capped_content_length(declared, limit))
+        {
+            Ok(declared) => Some((limit, declared)),
+            Err(error) => return Error(error).into_response(),
+        }
+    } else {
+        None
+    };
     let Ok(slot) = p.publication_slots.clone().try_acquire_owned() else {
         let mut response = Error(fault(
             503,
@@ -124,13 +141,8 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
             }
         };
     parts.extensions.insert(guard.clone());
-    if route.ends_with("/files/{*path}") {
-        let limit = if route.contains("/server/files/") {
-            crate::server_package::SOURCE_FILE_BYTES as u64
-        } else {
-            limits::FILE_BYTES
-        };
-        match stage(&p, body, limit).await {
+    if let Some((limit, declared)) = upload {
+        match stage(&p, body, limit, declared).await {
             Ok(staged) => {
                 parts.extensions.insert(staged);
                 next.run(Request::from_parts(parts, Body::empty())).await
@@ -312,33 +324,94 @@ fn upload_io_error(error: std::io::Error) -> anyhow::Error {
     }
 }
 
-async fn stage(p: &Platform, body: Body, limit: u64) -> Result<Staged> {
+fn content_length_header(headers: &HeaderMap) -> Result<Option<u64>> {
+    let Some(value) = headers.get(header::CONTENT_LENGTH) else {
+        return Ok(None);
+    };
+    let text = value
+        .to_str()
+        .map_err(|_| fault(400, "Content-Length must be a byte count."))?;
+    let length = text
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| fault(400, "Content-Length must be a byte count."))?;
+    Ok(Some(length))
+}
+
+/// Content-Length above the route limit cannot buy a longer deadline.
+fn capped_content_length(declared: Option<u64>, limit: u64) -> Result<Option<u64>> {
+    let Some(declared) = declared else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        declared <= limit,
+        fault(413, "file exceeds the upload limit")
+    );
+    Ok(Some(declared.min(limit)))
+}
+
+/// How long to wait for the next chunk, or fail when the transfer is already over.
+///
+/// One rule for a declared length and a chunked body. Silence of 240 seconds
+/// fails. After that floor, so does a pace slower than the budget for the bytes
+/// received so far. `cap_bytes` is `min(Content-Length, the route limit)`, or
+/// the route limit when the length is absent, and caps the whole transfer.
+fn next_upload_wait(
+    elapsed: std::time::Duration,
+    since_byte: std::time::Duration,
+    bytes_received: u64,
+    cap_bytes: u64,
+) -> Result<std::time::Duration, ()> {
+    let idle = std::time::Duration::from_secs(limits::UPLOAD_IDLE_SECONDS);
+    if since_byte >= idle {
+        return Err(());
+    }
+    let floor = std::time::Duration::from_secs(limits::REQUEST_SECONDS);
+    let pace = std::time::Duration::from_secs(limits::upload_budget_seconds(bytes_received));
+    if elapsed > floor && elapsed > pace {
+        return Err(());
+    }
+    let cap = std::time::Duration::from_secs(limits::upload_budget_seconds(cap_bytes));
+    if elapsed >= cap {
+        return Err(());
+    }
+    let until_pace = pace.saturating_sub(elapsed) + std::time::Duration::from_millis(1);
+    let until_cap = cap - elapsed;
+    Ok(idle
+        .saturating_sub(since_byte)
+        .min(until_pace)
+        .min(until_cap)
+        .max(std::time::Duration::from_millis(1)))
+}
+
+async fn stage(p: &Platform, body: Body, limit: u64, declared: Option<u64>) -> Result<Staged> {
+    let cap_bytes = declared.unwrap_or(limit);
     let root = p.config().controller.state_dir.join("upload-staging");
     tokio::fs::create_dir_all(&root).await?;
     let enabled = p.storage_enabled();
     let mut reservation = UploadReservation::acquire(p, &root, limit, enabled)?;
     let file = Arc::new(tempfile::NamedTempFile::new_in(&root)?);
     let mut output = tokio::fs::File::from_std(file.reopen()?);
-    let mut input = body.into_data_stream();
+    let mut input = std::pin::pin!(body.into_data_stream());
     let mut bytes = 0u64;
     let mut digest = Sha256::new();
-    // Silence ends the upload. Progress may continue up to the same per-file
-    // budget the publisher CLI allows for a file of this maximum size.
-    let idle = std::time::Duration::from_secs(limits::UPLOAD_IDLE_SECONDS);
-    let deadline = tokio::time::Instant::now()
-        + std::time::Duration::from_secs(limits::upload_budget_seconds(limit));
+    let started = tokio::time::Instant::now();
+    let mut last_byte = started;
     loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            return Err(fault(408, "Upload timed out; retry the file."));
-        }
-        let Some(chunk) = tokio::time::timeout(idle.min(remaining), input.next())
-            .await
-            .map_err(|_| fault(408, "Upload timed out; retry the file."))?
-        else {
-            break;
+        let wait = next_upload_wait(started.elapsed(), last_byte.elapsed(), bytes, cap_bytes)
+            .map_err(|_| fault(408, "Upload timed out; retry the file."))?;
+        // The sleep is a recheck, not a failure. Dropping it leaves the body stream.
+        let chunk = tokio::select! {
+            biased;
+            chunk = input.next() => chunk,
+            _ = tokio::time::sleep(wait) => continue,
         };
+        let Some(chunk) = chunk else { break };
         let chunk = chunk.map_err(|_| fault(400, "Upload was interrupted; retry the file."))?;
+        if chunk.is_empty() {
+            continue;
+        }
+        last_byte = tokio::time::Instant::now();
         bytes = bytes.saturating_add(chunk.len() as u64);
         anyhow::ensure!(bytes <= limit, fault(413, "file exceeds the upload limit"));
         if enabled {
@@ -569,11 +642,15 @@ pub(super) async fn build_status(
     });
     Ok(reply(result))
 }
-/// Non-fatal upload signal. Publish still requires `sdk_contract::script`:
-/// the versioned path when the manifest declares an SDK, otherwise `/_infuser/sdk.js`.
+/// Non-fatal upload signal. Publish still requires a `<script src>` for
+/// `sdk_contract::script`: the versioned path when the manifest declares an SDK,
+/// otherwise `/_infuser/sdk.js`. The publisher CLI uses the same detection.
+fn index_has_sdk_script(manifest: &Manifest, index: &str) -> bool {
+    crate::publisher::html_has_sdk_script(index, crate::sdk_contract::script(manifest))
+}
 fn sdk_script_warning(manifest: &Manifest, index: &str) -> Option<Value> {
     let script = crate::sdk_contract::script(manifest);
-    if index.contains(script) {
+    if index_has_sdk_script(manifest, index) {
         None
     } else {
         Some(json!({"code":"missing_sdk_script","script":script}))
@@ -766,7 +843,7 @@ impl Platform {
         }
         let script = crate::sdk_contract::script(&b.manifest);
         anyhow::ensure!(
-            index.contains(script),
+            index_has_sdk_script(&b.manifest, &index),
             fault(
                 422,
                 &format!(
@@ -1612,5 +1689,140 @@ mod storage_tests {
         assert!(!claim_interval(&clock, 100, 10));
         assert!(!claim_interval(&clock, 109, 10));
         assert!(claim_interval(&clock, 110, 10));
+    }
+
+    #[test]
+    fn declared_length_cannot_trickle_past_bytes_received() {
+        use std::time::Duration;
+        let floor = Duration::from_secs(limits::REQUEST_SECONDS);
+        let max = limits::FILE_BYTES;
+        // A declared maximum still dies once 240s have passed and almost no bytes arrived.
+        assert!(
+            next_upload_wait(
+                floor + Duration::from_secs(1),
+                Duration::from_secs(1),
+                1,
+                max
+            )
+            .is_err()
+        );
+        // The same instant is fine while the bytes received justify the pace.
+        assert!(
+            next_upload_wait(
+                floor + Duration::from_secs(1),
+                Duration::from_secs(1),
+                4_000_000,
+                max
+            )
+            .is_ok()
+        );
+        // The declared size remains an overall cap, including for a tiny file.
+        assert!(next_upload_wait(floor, Duration::from_secs(1), 16, 16).is_err());
+        let cap = limits::upload_budget_seconds(max);
+        assert!(
+            next_upload_wait(Duration::from_secs(cap), Duration::from_secs(1), max, max).is_err()
+        );
+        let on_pace = next_upload_wait(
+            Duration::from_secs(1_000),
+            Duration::from_secs(1),
+            32_000 * 1_000,
+            max,
+        )
+        .unwrap();
+        assert_eq!(on_pace, Duration::from_secs(120) + Duration::from_millis(1));
+        // The first 240 seconds are not a rate failure, and silence still is.
+        assert!(next_upload_wait(floor, Duration::from_secs(1), 1, max).is_ok());
+        assert!(
+            next_upload_wait(
+                Duration::from_secs(30),
+                Duration::from_secs(limits::UPLOAD_IDLE_SECONDS),
+                50_000_000,
+                max
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn content_length_over_the_cap_is_rejected_before_any_body() {
+        let over_header = capped_content_length(Some(limits::FILE_BYTES + 1), limits::FILE_BYTES);
+        assert_eq!(
+            over_header
+                .unwrap_err()
+                .downcast_ref::<Fault>()
+                .unwrap()
+                .status,
+            413
+        );
+        assert_eq!(
+            capped_content_length(Some(16), limits::FILE_BYTES).unwrap(),
+            Some(16)
+        );
+        assert_eq!(
+            capped_content_length(None, limits::FILE_BYTES).unwrap(),
+            None
+        );
+        let mut headers = HeaderMap::new();
+        assert_eq!(content_length_header(&headers).unwrap(), None);
+        headers.insert(header::CONTENT_LENGTH, " 16 ".parse().unwrap());
+        assert_eq!(content_length_header(&headers).unwrap(), Some(16));
+        headers.insert(header::CONTENT_LENGTH, "nope".parse().unwrap());
+        assert_eq!(
+            content_length_header(&headers)
+                .unwrap_err()
+                .downcast_ref::<Fault>()
+                .unwrap()
+                .status,
+            400
+        );
+    }
+
+    #[test]
+    fn sdk_warning_ignores_comments_source_maps_and_inert_markup() {
+        let manifest: Manifest = serde_json::from_value(json!({
+            "schema_version": 1,
+            "app_id": "pond",
+            "title": "Pond",
+            "play_modes": ["solo"],
+            "solo_runtime": "client_only",
+            "multiplayer": null
+        }))
+        .unwrap();
+        assert!(sdk_script_warning(&manifest, "<!-- /_infuser/sdk.js -->").is_some());
+        assert!(
+            sdk_script_warning(&manifest, "<script src=\"/_infuser/sdk.js.map\"></script>")
+                .is_some()
+        );
+        assert!(
+            sdk_script_warning(
+                &manifest,
+                "<template><script src=\"/_infuser/sdk.js\"></script></template>"
+            )
+            .is_some()
+        );
+        assert!(
+            sdk_script_warning(&manifest, "<script src=\"/_infuser/sdk.js\"></script>").is_none()
+        );
+        assert_eq!(
+            sdk_script_warning(&manifest, "<p>Play</p>").unwrap()["script"],
+            "/_infuser/sdk.js"
+        );
+        let versioned: Manifest = serde_json::from_value(json!({
+            "schema_version": 1,
+            "app_id": "pond",
+            "title": "Pond",
+            "play_modes": ["solo"],
+            "solo_runtime": "client_only",
+            "multiplayer": null,
+            "sdk": {"major": 1, "api_major": 1, "required_capabilities": ["identity.v1"]}
+        }))
+        .unwrap();
+        assert!(
+            sdk_script_warning(&versioned, "<script src=\"/_infuser/sdk.js\"></script>").is_some()
+        );
+        assert!(
+            sdk_script_warning(&versioned, "<script src=\"/_infuser/sdk/v1.js\"></script>")
+                .is_none()
+        );
     }
 }

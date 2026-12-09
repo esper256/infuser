@@ -97,10 +97,10 @@ in the manifest means the same thing. Do not publish the Cargo root without one
 of them. That upload includes source and `target/`.
 
 The CLI inserts `<script type="module" src="/_infuser/sdk/v1.js"></script>` into
-the **uploaded** `index.html` when that path is missing. It does not edit `dist/`
+the **uploaded** `index.html` when that script tag is missing. It does not edit `dist/`
 on disk. An HTTP upload has to contain the script itself. Uploading `index.html`
 without it succeeds with a `missing_sdk_script` warning, and publish then returns
-422 until the file contains the path. See [HTTP publishing](../publishing-http.md).
+422 until the file includes that script tag. See [HTTP publishing](../publishing-http.md).
 
 To hold a build back until you publish it, see
 [Optional: unpublished beta](../agents.md#optional-unpublished-beta).
