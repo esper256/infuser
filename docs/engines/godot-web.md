@@ -42,7 +42,7 @@ threaded exports; set `cross_origin_isolation` explicitly in `infuser.game.json`
 if the export needs different behavior. An HTTP build request sends that flag at
 the top level of the body, not inside `manifest`. Missing WASM/assets return 404. Large
 assets support HTTP range requests. Current limits: 128 MiB per file, 512 MiB and 8,192 files per build.
-Files above 64 MiB are served without server-generated compression. Read the target installation's advertised `max_file_bytes` and `max_build_bytes` before integration; these limits can differ on older installations. If a Godot `.pck` exceeds the live per-file limit, don't split or modify the export just to get an upload accepted: reduce assets through the normal Godot build pipeline if appropriate or ask the operator about increasing the limit.
+Files above 64 MiB are not auto-compressed. Read the target installation's advertised `max_file_bytes` and `max_build_bytes` before integration; these limits can differ on older installations. If a Godot `.pck` exceeds the live per-file limit, don't split or modify the export just to get an upload accepted: reduce assets through the normal Godot build pipeline if appropriate or ask the operator about increasing the limit.
 
 For eligible files up to 64 MiB, publishing stores gzip and Brotli copies of the large engine files beside the
 originals: the WebAssembly module, the engine JavaScript, and the `.pck` when
@@ -50,8 +50,10 @@ the copy is actually smaller. Browsers that accept those encodings download the
 smaller copy. Godot still receives the original bytes, and its loading bar uses
 the file sizes recorded in the export. A byte-range request, and a browser that
 does not accept compression, receive the original file. Upload the export as
-Godot wrote it; do not add `.br` or `.gz` siblings yourself. Cross-origin
-isolation headers stay the same on these responses.
+Godot wrote it. For a file over 64 MiB, or for stronger compression, you may
+also upload `name.br` (and optionally `name.gz`) next to the original. Infuser
+keeps that copy as-is and does not regenerate it. Players get it in place of
+the original, and it counts like any other uploaded file. Cross-origin isolation headers stay the same on these responses.
 
 Declare SDK major 1 as in the [example manifest](../../examples/godot-web/infuser.game.json).
 That file is CLI input: `cross_origin_isolation` moves to the top level of an HTTP

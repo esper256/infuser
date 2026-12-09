@@ -95,8 +95,10 @@ The platform pins each browser launch to its build. Missing assets return 404;
 SPA fallback applies only to appropriate navigation requests. Large web files
 also have gzip and Brotli copies beside the originals. Publishing writes them.
 The first start after an upgrade writes any that are missing after `/healthz`
-is already answering, one file at a time. They are not
-separate catalog entries. A copy that would cross the free-disk reserve is
+is already answering, one file at a time. Copies that publishing writes are not
+separate catalog entries. An uploaded `.br` or `.gz` is a catalog file and
+counts toward that build's 512 MiB limit and the installation content budget.
+A copy that would cross the free-disk reserve is
 skipped, and that file stays uncompressed.
 
 The older `infuser render-caddy` command renders manually configured static sites

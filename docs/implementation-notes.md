@@ -64,13 +64,21 @@ and modification time are unchanged. A sibling left on disk without that record,
 which is what a start killed during the pass leaves behind, is kept when it
 decodes to the source instead of being compressed again. The record lives
 under `precompress/` in the state directory, outside the files players can
-request. Siblings are not catalog entries, so they do not count toward the
-content budget or the 512 MiB build limit, and a direct request for the
-sibling name is a 404.
+request. A sibling Infuser writes is not a catalog entry. It is not checked
+against the 128 MiB per-file limit, it is not included in the 512 MiB
+per-build total or the installation content budget, and a direct request for
+that generated name is a 404. An uploaded `.br` or `.gz` is a catalog file.
+It must be at most 128 MiB, and its size is included in the 512 MiB per-build
+total and the installation content budget. A player request for the original
+negotiates that uploaded sibling unless the request has a Range header. A
+direct request for an uploaded sibling whose plain name ends in `.wasm`,
+`.js`, `.data`, or `.bundle` is served with that file's `content-encoding`
+and the uncompressed content type.
 
 A sibling is stored only when the original is between 8 KiB and 64 MiB inclusive and the copy saves
 at least 4 KiB and 10 percent. Images, audio, archives, `.unityweb`, and an
-uploaded `.br` or `.gz` are left alone. Brotli quality is 5 with a 4 MiB window,
+uploaded `.br` or `.gz` are left alone, including when the uploaded bytes do
+not decode to the original. Brotli quality is 5 with a 4 MiB window,
 and gzip is level 6, so one engine module finishes well inside the publisher
 client's four-minute timeout and the service memory limit. Writing a copy that
 would cross the free-disk reserve is skipped; the original is still served.
