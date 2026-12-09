@@ -115,8 +115,12 @@ then enter the title screen or consume a Join Friend request. Never call save,
 checkpoint, or presence APIs inside per-frame render or physics loops, and cap 3D
 WebGL drawing buffers to a 1080p (`1920 × 1080`) pixel budget so full-window 4K
 and Retina displays maintain 60 fps. If standalone play
-is wanted, preserve a separate local path. An expired or failed Infuser session
-must not silently become standalone play or public matchmaking.
+is wanted, preserve a separate local path. Hosted play is the Infuser player:
+it serves the SDK and sets `window.infuserHosted`. The player cannot be framed,
+so the game reads that flag from `window.top`. Opening the same files with no
+Infuser top window is standalone. Do not add an SDK script tag for Infuser's
+sake. One that is already in the export is harmless. An expired or failed
+Infuser session must not silently become standalone play or public matchmaking.
 
 Use versioned save data, deliberate checkpoints, a conflict chooser, and fresh
 guest initialization. Local storage is not cloud saving. Use stable IDs for

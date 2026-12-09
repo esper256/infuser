@@ -12,6 +12,26 @@ short design review before release: concrete request/response examples, failure
 behavior, and what happens to an older game. This is a focused review of durable
 interfaces, not an approval process for ordinary UI changes.
 
+## The host adds the SDK. It does not own the page
+
+Infuser hosts an engine export as the engine wrote it. That `index.html` is the
+loader: Unity's loader config, Godot's bootstrap, a Bevy or trunk wasm init, or
+a Vite entry. Replacing it with an Infuser template would mean one template per
+engine, kept in step with every exporter change. Leaving the file alone also
+keeps the same build runnable outside Infuser.
+
+So Infuser does not own the page. When it serves a hosted build's `index.html`
+inside the player, it adds the SDK module for that build's manifest. The player
+page sets `window.infuserHosted` and sends `frame-ancestors 'none'`, so it is
+always the top window. A same-origin game, including one whose engine runs in a
+child frame, reads that flag from `window.top`. A top-level open of the game
+host is not that launch, and Infuser does not add the script there. An
+author-written module tag is optional. A page that already has one for the
+exact path is left unchanged. A page over 4 MiB, or a UTF-16 page, is not
+injected. Helpers that read `window.top` and import the SDK still work. Only an
+older build whose bundled helper looks for the script tag needs
+`<script type="module" src=...>`.
+
 The [accepted SDK 1.0 decisions](sdk-1.0-decisions.md) guide the
 [stabilization plan](proposals/sdk-1.0-stabilization.md), which separates implemented
 preview contracts from the evidence needed to freeze them. The

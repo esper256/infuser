@@ -480,7 +480,7 @@ async fn hidden_delete_locked_rename_and_duplicate_title_warning() -> Result<()>
 }
 
 #[tokio::test]
-async fn index_upload_warns_when_the_sdk_script_is_missing() -> Result<()> {
+async fn index_upload_publishes_without_an_author_sdk_tag() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let cfg: Config = toml::from_str(&format!(
         "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64",
@@ -516,6 +516,13 @@ async fn index_upload_warns_when_the_sdk_script_is_missing() -> Result<()> {
     ensure!(status == 200, "create {status}: {created}");
     assert!(created.get("warnings").is_none());
 
+    let (status, tagged) = send(
+        call(Method::PUT, format!("{base}/files/index.html"))
+            .body("<script type=\"module\" src=\"/_infuser/sdk/v1.js\"></script>"),
+    )
+    .await?;
+    ensure!(status == 200, "present script {status}: {tagged}");
+    assert!(tagged.get("warnings").is_none());
     let (status, missing) = send(
         call(Method::PUT, format!("{base}/files/index.html"))
             .body("<!doctype html><title>Lantern</title>"),
@@ -524,41 +531,13 @@ async fn index_upload_warns_when_the_sdk_script_is_missing() -> Result<()> {
     ensure!(status == 200, "missing script {status}: {missing}");
     assert_eq!(missing["path"], "index.html");
     assert!(missing["bytes"].as_u64().unwrap() > 0);
-    assert_eq!(missing["warnings"].as_array().unwrap().len(), 1);
-    assert_eq!(missing["warnings"][0]["code"], "missing_sdk_script");
-    assert_eq!(missing["warnings"][0]["script"], "/_infuser/sdk/v1.js");
+    assert!(missing.get("warnings").is_none());
 
     let (status, asset) =
         send(call(Method::PUT, format!("{base}/files/game.js")).body("game")).await?;
     ensure!(status == 200, "other file {status}: {asset}");
     assert!(asset.get("warnings").is_none());
 
-    // The legacy path is not the script this manifest requires.
-    let (status, legacy_only) = send(
-        call(Method::PUT, format!("{base}/files/index.html"))
-            .body("<script type=module src='/_infuser/sdk.js'></script>"),
-    )
-    .await?;
-    ensure!(status == 200, "legacy script {status}: {legacy_only}");
-    assert_eq!(legacy_only["warnings"][0]["script"], "/_infuser/sdk/v1.js");
-    let (status, rejected) =
-        send(call(Method::POST, format!("{base}/publish")).json(&json!({"listed": true}))).await?;
-    assert_eq!(status, 422, "{rejected}");
-    assert!(
-        rejected["error"]
-            .as_str()
-            .unwrap()
-            .contains("/_infuser/sdk/v1.js")
-    );
-    assert!(!p.db.catalog()?.apps.contains_key("lantern"));
-
-    let (status, ready) = send(
-        call(Method::PUT, format!("{base}/files/index.html"))
-            .body("<script type=\"module\" src=\"/_infuser/sdk/v1.js\"></script>"),
-    )
-    .await?;
-    ensure!(status == 200, "versioned script {status}: {ready}");
-    assert!(ready.get("warnings").is_none());
     let (status, published) =
         send(call(Method::POST, format!("{base}/publish")).json(&json!({"listed": true}))).await?;
     ensure!(status == 200, "publish {status}: {published}");
@@ -581,15 +560,7 @@ async fn index_upload_warns_when_the_sdk_script_is_missing() -> Result<()> {
         send(call(Method::PUT, format!("{next}/files/index.html")).body("<title>old</title>"))
             .await?;
     ensure!(status == 200, "legacy missing {status}: {warned}");
-    assert_eq!(warned["warnings"][0]["code"], "missing_sdk_script");
-    assert_eq!(warned["warnings"][0]["script"], "/_infuser/sdk.js");
-    let (status, quiet) = send(
-        call(Method::PUT, format!("{next}/files/index.html"))
-            .body("<script type=module src='/_infuser/sdk.js'></script>"),
-    )
-    .await?;
-    ensure!(status == 200, "legacy present {status}: {quiet}");
-    assert!(quiet.get("warnings").is_none());
+    assert!(warned.get("warnings").is_none());
     let (status, published) =
         send(call(Method::POST, format!("{next}/publish")).json(&json!({"listed": true}))).await?;
     ensure!(status == 200, "legacy publish {status}: {published}");

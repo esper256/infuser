@@ -306,6 +306,11 @@ pub(crate) fn ensure_during(
 }
 
 fn candidate(path: &str) -> bool {
+    // The portal rewrites this document when serving it, so a sibling would
+    // freeze the page from before that injection.
+    if path == "index.html" {
+        return false;
+    }
     let name = path.rsplit('/').next().unwrap_or(path);
     if name.ends_with(".br") || name.ends_with(".gz") || name.ends_with(".unityweb") {
         return false;
@@ -505,6 +510,20 @@ mod tests {
         fs::create_dir_all(dir).unwrap();
         fs::write(dir.join(name), bytes).unwrap();
         BTreeMap::from([(name.to_string(), bytes.len() as u64)])
+    }
+
+    #[test]
+    fn index_html_is_not_precompressed() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("build");
+        let html = repetitive(24 * 1024);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("index.html"), &html).unwrap();
+        let files = BTreeMap::from([("index.html".into(), html.len() as u64)]);
+        let report = ensure(&dir, &files, 0, &root.path().join("stamp.json"), true).unwrap();
+        assert!(report.wrote.is_empty());
+        assert!(!dir.join("index.html.br").exists());
+        assert!(!dir.join("index.html.gz").exists());
     }
 
     #[test]

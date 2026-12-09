@@ -44,18 +44,19 @@ changes to an arbitrary `net.js`.
 
 Copy [`sdk/optional.js`](../sdk/optional.js) into the project as
 `infuser-platform.js`, then import it using a normal relative/bundled import.
-Call `connectInfuser()` during startup. It returns `null` for standalone play and
-makes no Infuser requests. The publisher injects the versioned SDK script into
-the **uploaded export**; source HTML stays runnable outside Infuser. The HTTP
-publishing recipe must insert that script too.
+Call `connectInfuser()` during startup. It returns `null` when `window.top` is
+not the Infuser player and makes no Infuser requests. The player sets
+`window.infuserHosted` and cannot be framed. The helper reads that flag from
+`window.top`, so an engine running in a child frame still sees the launch. It
+does not look for a script tag. Source HTML stays runnable outside Infuser.
 
-When the script is present, the helper loads the SDK and verifies the launch
+When the launch is hosted, the helper loads the SDK and verifies the launch
 through `ready`. Handle a rejected promise with retry/return-to-Library UI;
 **never catch a failed Infuser login and silently use public matchmaking**.
 Don't hardcode a particular Infuser hostname or infer authorization from a query
-parameter. The script is only an environment marker; API authentication remains
-server enforced. For standalone builds, keep `/_infuser/` imports out of static
-module dependencies and don't copy the published HTML back into the source.
+parameter. The parent marker is only an environment signal; API authentication
+remains server enforced. For standalone builds, keep `/_infuser/` imports out of
+static module dependencies.
 
 ```js
 import Peer from 'peerjs'; // Keep the project's existing import style/version.

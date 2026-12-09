@@ -1,8 +1,16 @@
 // Unity adapter preview. Platform behavior stays in the versioned browser SDK.
+// The player sets window.infuserHosted and cannot be framed. The game reads it
+// from window.top, including when the engine runs in a child iframe.
+export function hostedLaunch() {
+  try {
+    return window.top !== window && !!window.top.infuserHosted;
+  } catch {
+    return false;
+  }
+}
 async function connect() {
-  const path = '/_infuser/sdk/v1.js';
-  if (![...document.scripts].some(s => s.getAttribute('src') === path)) return null;
-  const {Infuser} = await import(path);
+  if (!hostedLaunch()) return null;
+  const {Infuser} = await import('/_infuser/sdk/v1.js');
   await Infuser.ready; // Hosted authentication failure is never standalone mode.
   return Infuser;
 }

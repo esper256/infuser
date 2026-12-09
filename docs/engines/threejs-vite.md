@@ -28,10 +28,11 @@ npm ci
 infuser publish /private/moon.credentials.json .
 ```
 
-Infuser detects Vite, runs `npm run build`, uploads only `dist`, inserts the SDK
-script in the uploaded `index.html`, and publishes. It does not change source
-files, rewrite asset paths, or ask for a container. A game is served at its own
-origin's `/`, so existing root-relative paths work.
+Infuser detects Vite, runs `npm run build`, uploads only `dist`, and publishes.
+It does not change source files, the built `index.html`, or asset paths, and it
+does not ask for a container. When the page is served for a hosted launch,
+Infuser adds the SDK module. A game is served at its own origin's `/`, so
+existing root-relative paths work.
 
 For a different output directory, use `--web-dir build`. This means **already
 built**: run the project's build first. A plain HTML/JS game can publish its
@@ -41,7 +42,7 @@ should still contain only public game assets.
 
 ## Add cloud saves to the actual gameplay loop
 
-The CLI includes the SDK for session maintenance. Integrate the game's real save
+The hosted page includes the SDK for session maintenance. Integrate the game's real save
 and load operations as well; automatically including a script cannot know what
 progress means in your game. Load the SDK at runtime so Vite does not try to
 bundle the server-provided file:

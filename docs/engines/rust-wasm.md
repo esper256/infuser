@@ -78,15 +78,16 @@ system.
 ## Hosted play does not fall back to local saves
 
 [`sdk/optional.js`](../../sdk/optional.js) is the JavaScript form of this rule.
-Standalone is **only** when no script tag has `src` exactly
-`/_infuser/sdk/v1.js` (`getAttribute("src")`, not the absolute `.src` URL). The
-CLI adds that tag to the uploaded page, not to a local trunk build. Then there
-is no Infuser session, and the game's own local save is fine.
+Standalone is **only** when `window.top` is not the Infuser player. The player
+sets `window.infuserHosted` and cannot be framed, so a game frame, including a
+child frame around the engine, reads `window.top.infuserHosted`. A local trunk
+build has no such top window, so there is no Infuser session, and the game's
+own local save is fine. An author script tag is not the signal.
 
-When the tag is present, wait for `Infuser.ready`. A rejection is a hosted
+When the parent marker is set, wait for `Infuser.ready`. A rejection is a hosted
 error. Show it and offer retry or a return to the Library. Do not catch it and
 open a local save, another player's progress, or public matchmaking. A missing
-`window.Infuser` on a page that has the tag is the same kind of failure, not a
+`window.Infuser` on a hosted launch is the same kind of failure, not a
 standalone launch.
 
 Progress that must survive an update belongs in an Infuser slot or checkpoint.
@@ -133,15 +134,13 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, poll_saves);
     spawn_local(async move { let _ = tx.send(start().await); });
 }
-fn sdk_script_present() -> bool {
-    let Ok(document) = Reflect::get(&js_sys::global(), &"document".into()) else { return false };
-    let Ok(scripts) = Reflect::get(&document, &"scripts".into()) else { return false };
-    let n = Reflect::get(&scripts, &"length".into()).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as u32;
-    (0..n).any(|i| {
-        let Ok(node) = Reflect::get(&scripts, &i.into()) else { return false };
-        Reflect::get(&node, &"getAttribute".into()).ok().and_then(|get| get.dyn_into::<Function>().ok())
-            .and_then(|fun| fun.call1(&node, &"src".into()).ok()).and_then(|v| v.as_string()).as_deref() == Some("/_infuser/sdk/v1.js")
-    })
+fn infuser_hosted() -> bool {
+    let global = js_sys::global();
+    let Ok(window) = Reflect::get(&global, &"window".into()) else { return false };
+    if window.is_null() || window.is_undefined() { return false; }
+    let Ok(top) = Reflect::get(&window, &"top".into()) else { return false };
+    if top.is_null() || top.is_undefined() || top == window { return false; }
+    Reflect::get(&top, &"infuserHosted".into()).ok().and_then(|v| v.as_bool()).unwrap_or(false)
 }
 async fn call(this: &JsValue, method: &str, args: &[JsValue]) -> Result<JsValue, JsValue> {
     let fun: Function = Reflect::get(this, &method.into())?.dyn_into()?;
@@ -157,7 +156,7 @@ fn send(message: Boot) { TX.with(|tx| { if let Some(tx) = tx.borrow().as_ref() {
 fn newest() -> Option<Progress> { SLOT.with(|slot| slot.borrow().as_ref().map(|pending| pending.progress.clone())) }
 
 async fn start() -> Boot {
-    if !sdk_script_present() { return Boot::Standalone(Progress { schema: 1, level: 1 }); }
+    if !infuser_hosted() { return Boot::Standalone(Progress { schema: 1, level: 1 }); }
     match hosted().await { Ok(loaded) => Boot::Hosted(loaded), Err(error) => Boot::Failed(error) }
 }
 async fn fetch_slot() -> Result<(Progress, u64), String> {

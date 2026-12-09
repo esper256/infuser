@@ -13,6 +13,7 @@ pub mod deployment;
 pub mod docker;
 pub mod game_urls;
 pub mod host_health;
+mod hosted_sdk;
 pub mod launch_intent;
 pub mod maintenance;
 pub mod manifest;

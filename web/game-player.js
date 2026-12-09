@@ -12,6 +12,7 @@ const viewport=document.getElementById('viewport'),resolutionButton=document.get
 const MAX_RENDER_PIXELS=1920*1080;
 let hdCap=true,currentAppId=null,diagnostics,resolutionTouched=false;
 window.infuserHdCap=()=>hdCap;
+window.infuserHosted=true;
 try{const {recorder}=await import('/_infuser/telemetry.js');diagnostics=recorder({source:'player',endpoint:'/_infuser/telemetry',scope:document.documentElement.dataset.diagnosticLaunch});}catch{}
 const playerFetch=window.fetch.bind(window);
 function resolutionChoiceMatters(){

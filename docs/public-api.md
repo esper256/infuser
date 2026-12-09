@@ -76,17 +76,22 @@ See [readable game URLs](game-urls.md) for authenticated resolution and naming.
 Publishing responses include the canonical `slug` and `url`.
 
 The manifest follows `examples/game-manifest.json`. IDs are lowercase slug strings,
-up to 48 characters, beginning with a letter. Upload a UTF-8 `index.html` including
-`<script type="module" src="/_infuser/sdk/v1.js"></script>` for a major-1
-declaration, or `/_infuser/sdk.js` for legacy builds; the CLI adds it for you.
-The `index.html` upload still returns 200 when that script tag is absent. Its JSON then
-includes `warnings` with code `missing_sdk_script` and the required `script` path.
-Publish still rejects the build until `index.html` contains
-`<script type="module" src="/_infuser/sdk/v1.js"></script>` for a major-1 declaration,
-or `<script type="module" src="/_infuser/sdk.js"></script>` for a legacy build. The CLI
-adds that tag. Only that exact `src` path counts. An inline `import`, a `./` path,
-or an absolute URL does not. A comment, a longer name such as `sdk.js.map`, or that tag inside
-`<template>`, `<textarea>`, `<noscript>`, `<style>`, or `<title>` does not.
+up to 48 characters, beginning with a letter. Upload the engine's UTF-8
+`index.html` as exported. When a browser loads that page inside the player,
+Infuser adds `<script type="module" src="/_infuser/sdk/v1.js"></script>` for SDK
+major 1, or `/_infuser/sdk.js` otherwise, before the first element. A script
+that already has that exact `src`, `type="module"`, and no `nomodule` is left
+as it is. A classic script tag does not count. The player cannot be framed, and
+it sets `window.infuserHosted`. The game reads that flag from `window.top`.
+Opening the game host itself as a top-level page does not add the script. An
+`index.html` over 4 MiB, or a UTF-16 page, is not injected. The current helpers
+still work: they read `window.top` and import the SDK themselves. Only an older
+build whose bundled helper looks for the script tag needs
+`<script type="module" src=...>`. Do not load two SDK URLs in one page,
+such as the legacy file and v1, or the same file with a query string. That is
+unsupported: the second copy's exports are not a second session. The upload
+response is the path and size. It does not warn when the tag is absent, and
+publish does not require the tag.
 Files are limited to 128 MiB, builds to 512 MiB and 8,192 files, and each app to 12 builds.
 An upload that sends no bytes for 240 seconds is closed. After those 240 seconds the
 server also closes it when the elapsed time is longer than the budget for the bytes
