@@ -19,8 +19,8 @@ For a new Three.js/Vite integration, put this in `infuser.game.json`:
 }
 ```
 
-Import at runtime; the CLI includes the same selected SDK once in the uploaded
-HTML for automatic session renewal:
+Import at runtime. Infuser adds the selected SDK module when it serves the
+hosted page, so a local build does not need the script tag:
 
 ```js
 const url = new URL('/_infuser/sdk/v1.js', location.origin).href;
@@ -29,10 +29,11 @@ const session = await infuser.ready;
 console.log(infuser.version); // {major: 1, apiMajor: 1, status: 'preview'}
 ```
 
-The CLI does not rewrite a game's bundled JavaScript. When opting an existing
-project into major 1, update its runtime import and remove its old SDK script
-from the source HTML. Do not load two SDK generations into the same document.
-Existing projects with no `sdk` declaration keep the legacy injected script.
+Infuser does not rewrite a game's bundled JavaScript or its exported
+`index.html`. When opting an existing project into major 1, update its runtime
+import. An old script tag can stay: a page that already has the exact path for
+this manifest is left as it is, and a second copy of the SDK does not open
+another session. Builds with no `sdk` declaration are served `/_infuser/sdk.js`.
 
 ## Required and optional features
 

@@ -46,9 +46,10 @@ infuser publish /private/game.credentials.json /path/to/project
 ```
 
 `web_dir` is relative to the project. `--web-dir /absolute/export/path` overrides
-it. The publisher uploads that export and injects the versioned browser SDK into
-the uploaded HTML; it leaves your local export unchanged. Unity source projects
-without an explicit export path are rejected with instructions.
+it. The publisher uploads that export unchanged and leaves your local export
+unchanged. Infuser adds the versioned browser SDK when it serves the hosted
+page. Unity source projects without an explicit export path are rejected with
+instructions.
 
 Gzip or Brotli with **Decompression Fallback off** uses browser decompression.
 Fallback exports ending in `.unityweb` also work: Unity's loader handles them.

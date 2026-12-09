@@ -81,7 +81,15 @@ test('PeerJS reconnects signaling, and late poll replies cannot resurrect a clos
   connection.emit('data','late');assert.deepEqual(h.messages,[]);
 });
 test('standalone bootstrap makes no platform requests',async t=>{
-  const original=globalThis.document;globalThis.document={scripts:[]};t.after(()=>{if(original===undefined)delete globalThis.document;else globalThis.document=original;});
+  const window={infuserHosted:true};window.parent=window;
+  const originalDocument=globalThis.document;
+  const originalWindow=Object.getOwnPropertyDescriptor(globalThis,'window');
+  globalThis.document={scripts:[{getAttribute:()=> '/_infuser/sdk/v1.js'}]};
+  Object.defineProperty(globalThis,'window',{configurable:true,writable:true,value:window});
+  t.after(()=>{
+    if(originalDocument===undefined)delete globalThis.document;else globalThis.document=originalDocument;
+    if(originalWindow)Object.defineProperty(globalThis,'window',originalWindow);else delete globalThis.window;
+  });
   t.mock.method(globalThis,'fetch',()=>{throw new Error('unexpected platform dependency');});
   assert.equal(await connectInfuser(),null);
 });

@@ -12,6 +12,32 @@ function load(path){
       .replace(/^import .*;$/m,'const checkpoints = {};').replace(/^export /gm,'');
 }
 
+test('a second evaluation does not open another session', async () => {
+  for (const path of ['../sdk/infuser.js', '../sdk/v1/infuser.js']) {
+    const source = load(path);
+    const window = new EventTarget();
+    window.parent = window;
+    let intervals = 0, contexts = 0;
+    const fetch = (url) => {
+      if (String(url).endsWith('/context')) contexts++;
+      return Promise.resolve(Response.json({}));
+    };
+    const run = () => vm.runInNewContext(source, {
+      window, fetch, EventTarget, CustomEvent,
+      location: {origin: 'https://game.invalid'},
+      setInterval() { intervals++; return 1; },
+      clearInterval() {}
+    });
+    run();
+    const first = window.Infuser;
+    run();
+    await first.ready;
+    assert.equal(intervals, 1, path);
+    assert.equal(contexts, 1, path);
+    assert.equal(window.Infuser, first, path);
+  }
+});
+
 for(const path of ['../sdk/infuser.js','../sdk/v1/infuser.js']){
   test(path+' stops once on a marked denial, including in-flight heartbeats', async()=>{
     const source=load(path);

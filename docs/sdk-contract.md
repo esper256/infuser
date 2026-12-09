@@ -12,6 +12,22 @@ short design review before release: concrete request/response examples, failure
 behavior, and what happens to an older game. This is a focused review of durable
 interfaces, not an approval process for ordinary UI changes.
 
+## The host adds the SDK. It does not own the page
+
+Infuser hosts an engine export as the engine wrote it. That `index.html` is the
+loader: Unity's loader config, Godot's bootstrap, a Bevy or trunk wasm init, or
+a Vite entry. Replacing it with an Infuser template would mean one template per
+engine, kept in step with every exporter change. Leaving the file alone also
+keeps the same build runnable outside Infuser.
+
+So Infuser does not own the page. When it serves a hosted build's `index.html`,
+it adds the SDK module for that build's manifest. The player page sets
+`window.infuserHosted`, and the same-origin game reads it from `window.parent`,
+the same way it already reads `infuserHdCap`. A standalone open has no Infuser
+parent and does not start a hosted session. An author-written script tag is
+optional. A page that already has a script whose `src` is exactly that path is
+left unchanged.
+
 The [accepted SDK 1.0 decisions](sdk-1.0-decisions.md) guide the
 [stabilization plan](proposals/sdk-1.0-stabilization.md), which separates implemented
 preview contracts from the evidence needed to freeze them. The

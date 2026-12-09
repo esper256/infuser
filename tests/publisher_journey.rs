@@ -336,9 +336,9 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     assert!(succeeded(cli(root, &publish, None).await?)?.contains("Ready in the Library"));
     let first = db.read()?.apps["existing-game"].build.clone();
     let content = cfg.controller.state_dir.join("content/existing-game");
-    assert!(
-        std::fs::read_to_string(content.join(&first).join("index.html"))?
-            .contains("/_infuser/sdk/v1.js")
+    assert_eq!(
+        std::fs::read(content.join(&first).join("index.html"))?,
+        std::fs::read(export.join("index.html"))?
     );
     assert_eq!(
         std::fs::read(content.join(&first).join("assets/level one@2.js"))?,

@@ -2339,6 +2339,67 @@ async fn verify_ticket(
         json!({"app_id":app,"player_id":if l.guest{format!("guest-{id}")}else{data.player_id(&l.email)},"name":if l.guest{"Guest"}else{&data.members[&l.email].name},"guest":l.guest,"expires_at":l.expires}),
     ))
 }
+fn hosted_index_response(
+    method: axum::http::Method,
+    if_none_match: Option<&header::HeaderValue>,
+    body: Vec<u8>,
+    isolated: bool,
+) -> Response {
+    let tag = crate::hosted_sdk::etag(&body);
+    let not_modified = if_none_match
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| crate::hosted_sdk::etag_matches(value, &tag));
+    let length = body.len();
+    let payload = if not_modified || method == axum::http::Method::HEAD {
+        Body::empty()
+    } else {
+        Body::from(body)
+    };
+    let mut response = Response::new(payload);
+    *response.status_mut() = if not_modified {
+        StatusCode::NOT_MODIFIED
+    } else {
+        StatusCode::OK
+    };
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("text/html"),
+    );
+    headers.insert(
+        header::ETAG,
+        header::HeaderValue::from_str(&tag).expect("etag is quoted hex"),
+    );
+    if !not_modified {
+        headers.insert(
+            header::CONTENT_LENGTH,
+            header::HeaderValue::from_str(&length.to_string()).expect("content length"),
+        );
+    }
+    headers.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("private, no-cache"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        header::HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        "x-content-type-options",
+        header::HeaderValue::from_static("nosniff"),
+    );
+    if isolated {
+        headers.insert(
+            "cross-origin-opener-policy",
+            header::HeaderValue::from_static("same-origin"),
+        );
+        headers.insert(
+            "cross-origin-embedder-policy",
+            header::HeaderValue::from_static("require-corp"),
+        );
+    }
+    response
+}
 async fn game_file(State(p): State<Platform>, mut request: Request) -> Answer {
     ensure!(
         !request.uri().path().starts_with("/_infuser/"),
@@ -2391,6 +2452,36 @@ async fn game_file(State(p): State<Platform>, mut request: Request) -> Answer {
     );
     let encoded = encoded_web_asset(&selected);
     let file = p.root().join(&l.app).join(&l.build).join(&selected);
+    // index.html is the engine's loader. Rewrite the original file as it is
+    // served. A stored .br/.gz sibling is not that page, and a file mtime must
+    // not 304 a body that depends on the injected SDK path. Published and beta
+    // launches both resolve their build above.
+    if selected == "index.html"
+        && matches!(
+            request.method(),
+            &axum::http::Method::GET | &axum::http::Method::HEAD
+        )
+    {
+        let sdk_path = crate::sdk_contract::script(&b.manifest);
+        let isolated = b.cross_origin_isolation;
+        let method = request.method().clone();
+        let if_none_match = request.headers().get(header::IF_NONE_MATCH).cloned();
+        let bytes = match tokio::fs::read(&file).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(fault(404, "asset not found").into());
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let body = crate::hosted_sdk::inject(&bytes, sdk_path)
+            .map_err(|_| fault(500, "could not prepare the game page"))?;
+        return Ok(hosted_index_response(
+            method,
+            if_none_match.as_ref(),
+            body,
+            isolated,
+        ));
+    }
     // Never forward a platform or game credential into a filesystem service.
     request.headers_mut().remove("cookie");
     request.headers_mut().remove("authorization");
@@ -2402,7 +2493,7 @@ async fn game_file(State(p): State<Platform>, mut request: Request) -> Answer {
     // Unity loaders request compressed filenames explicitly. Do not negotiate
     // another compressed sibling for bytes which already have an encoding.
     let service = ServeFile::new(file);
-    let service = if negotiable && !ranged {
+    let service = if negotiable && !ranged && selected != "index.html" {
         service.precompressed_br().precompressed_gzip()
     } else {
         service

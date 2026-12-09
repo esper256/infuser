@@ -152,20 +152,14 @@ Replace APP, the title, tags, and save paths. A threaded Godot export sets
 `cross_origin_isolation` to true. `resolution` is `hd` or `native`; see the
 [Godot recipe](engines/godot-web.md).
 
-Ensure the staged UTF-8 `index.html` contains this module script for SDK major 1:
-
-```html
-<script type="module" src="/_infuser/sdk/v1.js"></script>
-```
-
-The CLI normally injects it; this route must include it explicitly. Do not include
-the legacy SDK script as well. Integrate the relevant runtime APIs—the script
-alone does not implement saves or multiplayer for the game.
-
-Uploading `index.html` still succeeds when that script is missing. The response
-then includes `warnings` with code `missing_sdk_script` and the `script` path this
-manifest requires (`/_infuser/sdk/v1.js` when `sdk` is set, otherwise
-`/_infuser/sdk.js`). Publish still returns 422 until `index.html` contains `<script type="module" src="/_infuser/sdk/v1.js"></script>` when `sdk` is set, or `<script type="module" src="/_infuser/sdk.js"></script>` otherwise. Only that exact `src` path counts. An inline `import` does not count. A comment or a longer filename does not count.
+Upload the engine's UTF-8 `index.html` as the exporter wrote it. Infuser adds
+`<script type="module" src="/_infuser/sdk/v1.js"></script>` when it serves a
+hosted build whose manifest declares SDK major 1, or `/_infuser/sdk.js` for a
+legacy manifest. Put the tag in the file only if you want it there. An exact
+match is left unchanged, and a tag is not required to publish. The upload
+response is the path and size. Integrate the runtime APIs the game actually
+uses. The served script keeps the hosted session alive. It does not implement
+saves or multiplayer by itself.
 
 For a managed Node server, follow the [Node recipe](engines/node-server.md) and
 require `server_packaging.enabled`. In the build request, replace `server:null`

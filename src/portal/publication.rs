@@ -642,20 +642,6 @@ pub(super) async fn build_status(
     });
     Ok(reply(result))
 }
-/// Non-fatal upload signal. Publish still requires a `<script src>` for
-/// `sdk_contract::script`: the versioned path when the manifest declares an SDK,
-/// otherwise `/_infuser/sdk.js`. The publisher CLI uses the same detection.
-fn index_has_sdk_script(manifest: &Manifest, index: &str) -> bool {
-    crate::publisher::html_has_sdk_script(index, crate::sdk_contract::script(manifest))
-}
-fn sdk_script_warning(manifest: &Manifest, index: &str) -> Option<Value> {
-    let script = crate::sdk_contract::script(manifest);
-    if index_has_sdk_script(manifest, index) {
-        None
-    } else {
-        Some(json!({"code":"missing_sdk_script","script":script}))
-    }
-}
 pub(super) async fn upload(
     State(p): State<Platform>,
     Path((app, build, path)): Path<(String, String, String)>,
@@ -721,14 +707,7 @@ pub(super) async fn upload(
         std::fs::File::open(target.parent().unwrap())?.sync_all()?;
         p.db.record_build_file(&key, path.clone(), size)?;
         upload.succeed();
-        let mut uploaded = json!({"path":path,"bytes":size});
-        if path == "index.html"
-            && let Ok(index) = std::fs::read_to_string(&target)
-            && let Some(warning) = sdk_script_warning(&b.manifest, &index)
-        {
-            uploaded["warnings"] = json!([warning]);
-        }
-        Ok(reply(uploaded))
+        Ok(reply(json!({"path":path,"bytes":size})))
     })
     .await
     .map_err(|e| fault(500, &format!("upload worker failed: {e}")))?
@@ -833,7 +812,6 @@ impl Platform {
             b.files.contains_key("index.html"),
             fault(422, "web build needs index.html")
         );
-        let index = std::fs::read_to_string(self.root().join(&key).join("index.html"))?;
         if let Some(sdk) = &b.manifest.sdk {
             sdk.admit(&crate::sdk_contract::with_peerjs(
                 self.relay.is_some(),
@@ -841,16 +819,6 @@ impl Platform {
             ))
             .map_err(|e| fault(422, &e.to_string()))?;
         }
-        let script = crate::sdk_contract::script(&b.manifest);
-        anyhow::ensure!(
-            index_has_sdk_script(&b.manifest, &index),
-            fault(
-                422,
-                &format!(
-                    "include <script type=module src=\"{script}\"></script> so the game maintains its session"
-                )
-            )
-        );
         if let Some(size) = b.files.get(crate::card_art::PATH) {
             anyhow::ensure!(
                 *size <= crate::card_art::MAX_BYTES as u64,
@@ -1774,55 +1742,6 @@ mod storage_tests {
                 .unwrap()
                 .status,
             400
-        );
-    }
-
-    #[test]
-    fn sdk_warning_ignores_comments_source_maps_and_inert_markup() {
-        let manifest: Manifest = serde_json::from_value(json!({
-            "schema_version": 1,
-            "app_id": "pond",
-            "title": "Pond",
-            "play_modes": ["solo"],
-            "solo_runtime": "client_only",
-            "multiplayer": null
-        }))
-        .unwrap();
-        assert!(sdk_script_warning(&manifest, "<!-- /_infuser/sdk.js -->").is_some());
-        assert!(
-            sdk_script_warning(&manifest, "<script src=\"/_infuser/sdk.js.map\"></script>")
-                .is_some()
-        );
-        assert!(
-            sdk_script_warning(
-                &manifest,
-                "<template><script src=\"/_infuser/sdk.js\"></script></template>"
-            )
-            .is_some()
-        );
-        assert!(
-            sdk_script_warning(&manifest, "<script src=\"/_infuser/sdk.js\"></script>").is_none()
-        );
-        assert_eq!(
-            sdk_script_warning(&manifest, "<p>Play</p>").unwrap()["script"],
-            "/_infuser/sdk.js"
-        );
-        let versioned: Manifest = serde_json::from_value(json!({
-            "schema_version": 1,
-            "app_id": "pond",
-            "title": "Pond",
-            "play_modes": ["solo"],
-            "solo_runtime": "client_only",
-            "multiplayer": null,
-            "sdk": {"major": 1, "api_major": 1, "required_capabilities": ["identity.v1"]}
-        }))
-        .unwrap();
-        assert!(
-            sdk_script_warning(&versioned, "<script src=\"/_infuser/sdk.js\"></script>").is_some()
-        );
-        assert!(
-            sdk_script_warning(&versioned, "<script src=\"/_infuser/sdk/v1.js\"></script>")
-                .is_none()
         );
     }
 }

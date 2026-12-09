@@ -1,8 +1,15 @@
 // Unity adapter preview. Platform behavior stays in the versioned browser SDK.
+// The player page sets window.infuserHosted. The game reads it from window.parent.
+export function hostedLaunch() {
+  try {
+    return window.parent !== window && !!window.parent.infuserHosted;
+  } catch {
+    return false;
+  }
+}
 async function connect() {
-  const path = '/_infuser/sdk/v1.js';
-  if (![...document.scripts].some(s => s.getAttribute('src') === path)) return null;
-  const {Infuser} = await import(path);
+  if (!hostedLaunch()) return null;
+  const {Infuser} = await import('/_infuser/sdk/v1.js');
   await Infuser.ready; // Hosted authentication failure is never standalone mode.
   return Infuser;
 }

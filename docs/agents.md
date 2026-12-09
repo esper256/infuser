@@ -103,7 +103,9 @@ no Rust crate, and native Bevy is unsupported. Do not promise support based
 only on an engine's ability to export a web page.
 
 For new integrations, declare [SDK/API major 1 and required capabilities](sdk-versioning.md)
-in `infuser.game.json`; import `/_infuser/sdk/v1.js`. Major 1 is still a preview,
+in `infuser.game.json` and call `/_infuser/sdk/v1.js` from the game. Infuser adds
+that module when it serves the hosted page, so the export does not need a script
+tag. Major 1 is still a preview,
 not a frozen SDK 1.0. Existing games keep their declared version unless deliberately
 migrated. Achievements are not implemented.
 
@@ -244,8 +246,8 @@ infuser publish .local/APP.credentials.json . --web-dir dist
 
 This reads `infuser.game.json` and project artwork. `--web-dir` skips building;
 it must point to an existing export. Follow the engine recipe for other formats.
-Upload only public runtime assets. The CLI injects the SDK into uploaded HTML;
-it does not implement saves or networking for you.
+Upload only public runtime assets. Infuser adds the SDK when it serves the
+hosted page. Uploading does not implement saves or networking for you.
 
 If using HTTP, follow [Prepare the existing game](publishing-http.md#prepare-the-existing-game)
 and [Upload and publish](publishing-http.md#upload-and-publish), then return here.

@@ -66,11 +66,10 @@ It retains callbacks and returns explicit results. Connect it at the game's
 existing load/checkpoint boundary; keep simulation and multiplayer in GDScript.
 Never call `Infuser.call_api(...)` inside `_process` or `_physics_process`.
 
-The HTTP route does not inject the SDK script. Set the Web preset's
-`html/head_include` to
-`<script type="module" src="/_infuser/sdk/v1.js"></script>` so the exported
-`index.html` already contains it, or edit the export before upload. The CLI
-injects that script when it is missing.
+Upload the export as Godot wrote it. Infuser adds the SDK module when it serves
+`index.html`. A Web preset `html/head_include` that already contains
+`<script type="module" src="/_infuser/sdk/v1.js"></script>` is optional and
+harmless.
 
 For 3D games, keep WebGL2 (`gl_compatibility`) render resolution bounded on 4K
 and HiDPI displays: set `window/stretch/mode="viewport"` (or pair

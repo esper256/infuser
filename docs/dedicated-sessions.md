@@ -56,8 +56,8 @@ standalone server's public URL. SDK configuration supplies the hosted URL.
 ## Browser: enter a run
 
 Keep the existing title screen. Use the [optional helper](../sdk/optional.js) to
-choose the hosted integration only when Infuser injected its SDK script. An
-invalid hosted launch is an error, not a reason to switch to public matchmaking.
+choose the hosted integration only when the Infuser player launched the game.
+An invalid hosted launch is an error, not a reason to switch to public matchmaking.
 
 ```js
 const socket = await Infuser.sessions.connect({action: 'create', activity: 'multiplayer'});

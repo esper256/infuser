@@ -72,14 +72,14 @@ When `spa` is true, only a dotless path whose request accepts HTML falls back
 to `index.html`. A missing `assets/` file or `.wasm` is still 404.
 
 `"resolution": "hd"` is the default. The player then keeps the iframe inside a
-1080p budget and the SDK caps `window.devicePixelRatio`. The CLI inserts the
-module immediately after the first `<head>` tag, in any case and with any
-attributes. A page with no head gets the module after `<html>`, or before the
-first `<script>`, or at the start of the document. A page that already contains
-the SDK path is left as it is. The module is deferred, like trunk's wasm
-module. When that module runs first, Bevy's read of `devicePixelRatio` sees the
-cap. A classic script can run before deferred modules and cache the uncapped
-ratio; keep the wasm startup as a module after the SDK tag. Set `"resolution": "native"` when the game already limits its own
+1080p budget and the SDK caps `window.devicePixelRatio`. When Infuser serves
+the page it inserts the module at the start of `<head>`, or before the first
+element when the export has no head, so it runs before trunk's wasm module.
+A page that already has that exact `src` is left as it is. The module is
+deferred, like trunk's wasm module. When that module runs first, Bevy's read of
+`devicePixelRatio` sees the cap. A classic script can run before deferred
+modules and cache the uncapped ratio; keep the wasm startup as a module.
+Set `"resolution": "native"` when the game already limits its own
 render buffer, or when it should open at the display's full resolution. Players
 can switch **HD** and **MAX**. See the
 [Three.js pixel budget](threejs-vite.md#keep-3d-rendering-fast-on-4k-and-hidpi-displays).
@@ -96,11 +96,11 @@ infuser publish .local/APP.credentials.json . --web-dir dist
 in the manifest means the same thing. Do not publish the Cargo root without one
 of them. That upload includes source and `target/`.
 
-The CLI inserts `<script type="module" src="/_infuser/sdk/v1.js"></script>` into
-the **uploaded** `index.html` when that script tag is missing. It does not edit `dist/`
-on disk. An HTTP upload has to contain the script itself. Uploading `index.html`
-without it succeeds with a `missing_sdk_script` warning, and publish then returns
-422 until the file includes that script tag. See [HTTP publishing](../publishing-http.md).
+Publish the export as trunk wrote it. Infuser adds
+`<script type="module" src="/_infuser/sdk/v1.js"></script>` when it serves the
+hosted page. It does not edit `dist/` on disk, and publish does not require the
+tag. An author tag with that exact `src` is harmless. See
+[HTTP publishing](../publishing-http.md).
 
 To hold a build back until you publish it, see
 [Optional: unpublished beta](../agents.md#optional-unpublished-beta).
