@@ -37,8 +37,12 @@ async function open(guest,versioned=false,previous){
   const observer=await transport('/_infuser/sdk/v1/session-fetch.js',{headers});assert.equal(observer.status,200);
   const observerUrl='data:text/javascript;base64,'+Buffer.from(await observer.text()).toString('base64');
   const cloudUrl='data:text/javascript;base64,'+Buffer.from((await cloud.text()).replace("'./session-fetch.js'",JSON.stringify(observerUrl))).toString('base64');
+  const store=await transport('/_infuser/sdk/v1/device-store.js',{headers});assert.equal(store.status,200);
+  const storeUrl='data:text/javascript;base64,'+Buffer.from(await store.text()).toString('base64');
+  const deviceResp=await transport('/_infuser/sdk/v1/device.js',{headers});assert.equal(deviceResp.status,200);
+  const deviceUrl='data:text/javascript;base64,'+Buffer.from((await deviceResp.text()).replace("'./device-store.js'",JSON.stringify(storeUrl))).toString('base64');
   const r=await transport('/_infuser/sdk/v1.js',{headers});assert.equal(r.status,200);
-  source='data:text/javascript;base64,'+Buffer.from((await r.text()).replace("'/_infuser/sdk/v1/gamepads.js'",JSON.stringify(padsUrl)).replace("'/_infuser/sdk/v1/cloud.js'",JSON.stringify(cloudUrl)).replace("'/_infuser/sdk/v1/session-fetch.js'",JSON.stringify(observerUrl))).toString('base64')+'#'+(++serial);
+  source='data:text/javascript;base64,'+Buffer.from((await r.text()).replace("'/_infuser/sdk/v1/gamepads.js'",JSON.stringify(padsUrl)).replace("'/_infuser/sdk/v1/cloud.js'",JSON.stringify(cloudUrl)).replace("'/_infuser/sdk/v1/session-fetch.js'",JSON.stringify(observerUrl)).replace("'/_infuser/sdk/v1/device.js'",JSON.stringify(deviceUrl))).toString('base64')+'#'+(++serial);
  }
  else source=pathToFileURL(new URL('./fixtures/legacy-sdk/infuser.js',import.meta.url).pathname).href+'?instance='+(++serial);
  const sdk=await import(source);const context=await sdk.ready;await Promise.all(outstanding);
