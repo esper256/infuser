@@ -21,7 +21,8 @@ or [HTTP publishing](publishing-http.md); no Infuser build toolchain is required
 
 - Engines: [Three.js/Vite and HTML](engines/threejs-vite.md), [Node servers](engines/node-server.md),
   [Godot web](engines/godot-web.md), [Godot multiplayer](engines/godot-multiplayer.md),
-  [Godot native](engines/godot-native.md), [Unity Web](engines/unity-web.md), [Bevy limitations](engines/bevy.md).
+  [Godot native](engines/godot-native.md), [Unity Web](engines/unity-web.md),
+  [Bevy web (not playtested)](engines/bevy.md), [Rust/wasm saves](engines/rust-wasm.md).
 - SDK: [versions and capabilities](sdk-versioning.md), [cloud saves](cloud-save-design.md),
   [on-demand servers](runtime-sessions.md), [dedicated sessions](dedicated-sessions.md),
   [WebRTC peers](peer-hosting.md), [PeerJS](peerjs.md), [presence](presence.md),
