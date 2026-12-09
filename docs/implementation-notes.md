@@ -71,8 +71,11 @@ sibling name is a 404.
 A sibling is stored only when the original is between 8 KiB and 64 MiB inclusive and the copy saves
 at least 4 KiB and 10 percent. Images, audio, archives, `.unityweb`, and an
 uploaded `.br` or `.gz` are left alone. Brotli quality is 5 with a 4 MiB window,
-and gzip is level 6, so one engine module finishes well inside the publisher
-client's four-minute timeout and the service memory limit. Writing a copy that
+and gzip is level 6, so one engine module finishes well inside the four minutes
+the publisher waits on the publish request, and inside the service memory limit.
+That four-minute wait is the publish call, not each file upload. A file upload
+may run longer while bytes keep arriving; see the publisher API. Files above
+64 MiB are outside this pass. Writing a copy that
 would cross the free-disk reserve is skipped; the original is still served.
 That skip is not remembered, so a later start tries again.
 
