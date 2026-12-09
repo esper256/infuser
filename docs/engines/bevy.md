@@ -121,12 +121,20 @@ before upload when a file or the total is over them.
   `_infuser/`. Trunk names such as `name-hash_bg.wasm` fit. Unicode filenames do
   not: the upload returns 400.
 - `.wasm` is served as `application/wasm`, including a gzip or Brotli response.
-  Files under 8 KiB stay as uploaded. Publishing writes those siblings for
-  `.wasm` (and for js, css, html, json, and similar types) up to 64 MiB when the
-  compressed copy is at most 90% of the file and at least 4 KiB smaller. A larger
-  file is stored as uploaded.
-  Upload the original `.wasm` only. An uploaded `.br` or `.gz` sibling is kept
-  as-is and is not regenerated.
+  Infuser auto-compresses eligible files up to 64 MiB. Files under 8 KiB stay as
+  uploaded. Publishing writes `.br` and `.gz` copies for `.wasm` (and for js,
+  css, html, json, and similar types) when the copy is at most 90% of the file
+  and at least 4 KiB smaller.
+  For a `.wasm` or other file over 64 MiB, or when you want stronger compression,
+  compress it yourself and upload `name.wasm.br` (and optionally `name.wasm.gz`)
+  next to the original `name.wasm`, for example with `brotli -q 11 -k`. Keep the
+  original too. Players get the compressed copy automatically and the loader is
+  unchanged. Infuser keeps that uploaded copy as-is and does not regenerate it,
+  so it must be the compressed bytes of the original beside it. It counts toward
+  the 128 MiB per-file limit, the 512 MiB per-build limit, and the installation
+  content budget, like any other uploaded file. A copy Infuser writes does not.
+  Before compressing, shrink the build: release profile, strip debug info,
+  `wasm-opt -Oz`.
 - A running game's files are served without a Content-Security-Policy header.
   The player page has its own policy, on the player document. The game iframe is
   same-origin, loaded at `/`, with `allow="fullscreen; autoplay; gamepad"` and
