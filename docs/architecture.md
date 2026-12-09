@@ -68,6 +68,9 @@ Updates upload immediately, then wait for the current server or all live peer ro
 before activation. Existing browser launches retain their selected artifacts.
 Old clients must reopen before entering a newer build's multiplayer session.
 Preview is a visibility setting, not a parallel branch or a second server.
+An unpublished beta is an opt-in held build for the uploading member. It does not
+replace the active build. Group admins still see a brand-new unlisted game the
+same way they see other hidden games.
 A binary rollback cannot undo a game-owned save/world migration.
 
 ## Identity and storage

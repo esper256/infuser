@@ -16,7 +16,12 @@ pub(super) async fn resolve(
     let selected = d
         .apps
         .get(app)
-        .filter(|a| a.listed || inspecting || d.members[&email].admin)
+        .filter(|game| {
+            game.listed
+                || inspecting
+                || d.members[&email].admin
+                || d.betas.get(app).is_some_and(|beta| beta.owner == email)
+        })
         .ok_or_else(|| fault(404, "Game unavailable."))?;
     let mut value = view(&d, app, p.domain());
     value["title"] = json!(metadata::title(

@@ -653,6 +653,26 @@ impl Platform {
         }
         Ok(credential.app.clone())
     }
+    /// Member tied to this game's publishing credential. Betas are visible to that member.
+    fn publishing_member(&self, h: &HeaderMap, app: &str) -> Result<String> {
+        self.publisher(h, Some(app), "publish")?;
+        let digest = hash(bearer(h).expect("publisher token"));
+        let data = self.db.catalog()?;
+        data.credentials
+            .values()
+            .find(|credential| {
+                credential.hash == digest && credential.role == "publish" && credential.app == app
+            })
+            .and_then(|credential| credential.owner.clone())
+            .or_else(|| data.owners.get(app).cloned())
+            .filter(|email| data.profile_enabled(email))
+            .ok_or_else(|| {
+                fault(
+                    422,
+                    "This connection is not tied to a member, so it cannot upload an unpublished beta.",
+                )
+            })
+    }
     async fn admit(&self, h: &HeaderMap) -> bool {
         let Some(socket) = &self.config().controller.firewall_socket else {
             return false;
@@ -814,6 +834,10 @@ pub fn router(platform: Platform) -> Router {
             put(urls::publisher_rename),
         )
         .route("/api/publisher/apps/{app}", delete(publication::unpublish))
+        .route(
+            "/api/publisher/apps/{app}/beta",
+            delete(publication::discard_beta),
+        )
         .route(
             "/api/publisher/apps/{app}/server-diagnostics",
             get(server_diagnostics::get),
@@ -1214,6 +1238,9 @@ struct LaunchRequest {
     mode: Option<String>,
     #[serde(default)]
     intent: Option<crate::launch_intent::Intent>,
+    /// Play the uploading member's unpublished beta instead of the live build.
+    #[serde(default)]
+    beta: bool,
 }
 fn reconcile_borrowed(p: &Platform) -> Result<()> {
     let data = p.db.catalog()?;
@@ -1255,10 +1282,41 @@ async fn launch(
         .ok_or_else(|| fault(404, "unknown game"))?;
     ensure!(
         data.apps.get(&app).is_some_and(|a| a.listed)
-            || (!borrowed && data.groups.member(&email) == group && data.members[&email].admin),
+            || (!borrowed && groups::opens_unlisted(&data, &email, &app)),
         fault(404, "unknown game")
     );
-    let b = &data.builds[&build_key(&app, &selected.build)];
+    let beta_build = if body.beta {
+        data.betas
+            .get(&app)
+            .filter(|beta| beta.owner == email)
+            .map(|beta| beta.build.clone())
+            .ok_or_else(|| fault(404, "unknown game"))?
+    } else {
+        selected.build.clone()
+    };
+    let playing_beta = data
+        .betas
+        .get(&app)
+        .is_some_and(|beta| beta.build == beta_build);
+    ensure!(
+        !(playing_beta && (body.guest || body.intent.is_some() || visit.is_some() || borrowed)),
+        fault(403, "An unpublished beta is only for you.")
+    );
+    let b = &data.builds[&build_key(&app, &beta_build)];
+    if playing_beta
+        && (b.server.is_some()
+            || b.manifest
+                .multiplayer
+                .as_ref()
+                .is_some_and(|mode| matches!(mode.mode, Mode::Dedicated | Mode::PersistentWorld))
+            || matches!(b.manifest.solo_runtime, Some(SoloRuntime::SharedServer)))
+    {
+        return Err(fault(
+            422,
+            "An unpublished beta stays on this computer. Publish the game before it uses a shared server.",
+        )
+        .into());
+    }
     if (visit.is_some() || borrowed)
         && let Some(reason) = b.visit_unavailable()
     {
@@ -1315,7 +1373,7 @@ async fn launch(
     } else {
         // A new build must not replace cookies/assets in an already-open old tab.
         // Personal cloud saves keep the same player/app key across these origins.
-        hash(&format!("{email}/{app}/{}", selected.build))[..32].into()
+        hash(&format!("{email}/{app}/{beta_build}"))[..32].into()
     };
     let gamehost = crate::game_urls::host(&data, &app, &host_id, p.domain());
     let session = (!body.guest && visit.is_none())
@@ -1325,7 +1383,7 @@ async fn launch(
         visit,
         intent: body.intent,
         app,
-        build: selected.build.clone(),
+        build: beta_build,
         email,
         guest: body.guest,
         host: gamehost.clone(),
@@ -1345,6 +1403,7 @@ async fn launch(
             .as_ref()
             .and_then(|l| l["lease_token"].as_str())
             .map(str::to_owned),
+        beta: playing_beta,
     };
     p.db.insert_launch(&id, &l)?;
     telemetry::launch_event(&p, &id, &l, "launch.create", None);
@@ -1435,6 +1494,7 @@ async fn react(
     let email = p.member(&h, true).await?;
     p.visible_app(&h, &email, &app)?;
     let (group, _) = p.group_view(&h, &email)?;
+    let source = app.clone();
     let app =
         p.db.catalog()?
             .deployment_for(&app, &group)
@@ -1449,6 +1509,12 @@ async fn react(
     );
     p.db.edit_transaction(|d, tx| {
         ensure!(d.deployed(&app).is_some(), fault(404, "unknown game"));
+        let unpublished_beta = d.betas.get(&source).is_some_and(|beta| {
+            d.apps
+                .get(&source)
+                .is_some_and(|game| !game.listed && game.build == beta.build)
+        });
+        ensure!(!unpublished_beta, fault(404, "Game not found."));
         ensure!(
             !d.members[&email].limited_communication
                 || (body.text.trim().is_empty() && body.screenshot.is_none()),
@@ -1903,6 +1969,10 @@ async fn peer_join(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Pee
     let _guard = p.publishing.lock().unwrap();
     let (id, launch) = p.game(&h)?;
     let data = p.db.read()?;
+    if data.launch_is_beta(&launch) {
+        failure.disarm();
+        return Err(fault(403, "An unpublished beta stays on this computer.").into());
+    }
     if data
         .deployed(launch.runtime_id())
         .is_none_or(|app| app.build != launch.build)
@@ -2173,7 +2243,8 @@ async fn save_get(State(p): State<Platform>, Path(slot): Path<String>, h: Header
     } else {
         p.db.catalog()?.player_id(&l.email)
     };
-    let (version, data) = p.db.save_read(&owner, l.runtime_id(), &slot)?;
+    let (version, data) =
+        p.db.save_read(&owner, &p.db.catalog()?.save_app(&l), &slot)?;
     Ok(reply(json!({"version":version,"data":data})))
 }
 #[derive(Deserialize)]
@@ -2199,10 +2270,13 @@ async fn save_put(
     let write = p
         .activity
         .begin(crate::product_metrics::AttemptKind::CloudSlot);
-    let version = match p
-        .db
-        .save_write(&owner, l.runtime_id(), &slot, body.version, &body.data)
-    {
+    let version = match p.db.save_write(
+        &owner,
+        &p.db.catalog()?.save_app(&l),
+        &slot,
+        body.version,
+        &body.data,
+    ) {
         Ok(version) => version,
         Err(error) => {
             if error
@@ -2693,7 +2767,7 @@ impl Platform {
         &self,
         h: &HeaderMap,
         group: &str,
-    ) -> Result<(String, Launch, crate::cloud::Group)> {
+    ) -> Result<(String, String, Launch, crate::cloud::Group)> {
         let (id, launch) = self.game(h)?;
         let data = self.db.catalog()?;
         let declaration = data
@@ -2714,15 +2788,16 @@ impl Platform {
         } else {
             data.player_id(&launch.email)
         };
-        Ok((owner, launch, declaration))
+        let save_app = data.save_app(&launch);
+        Ok((owner, save_app, launch, declaration))
     }
 }
 async fn cloud_load(State(p): State<Platform>, Path(group): Path<String>, h: HeaderMap) -> Answer {
-    let (owner, launch, _) = p.cloud_group(&h, &group)?;
+    let (owner, app, _, _) = p.cloud_group(&h, &group)?;
     Ok(reply(p.db.cloud_load(
         crate::cloud::Scope {
             owner: &owner,
-            app: launch.runtime_id(),
+            app: &app,
             group: &group,
         },
         None,
@@ -2733,11 +2808,11 @@ async fn cloud_revision(
     Path((group, revision)): Path<(String, String)>,
     h: HeaderMap,
 ) -> Answer {
-    let (owner, launch, _) = p.cloud_group(&h, &group)?;
+    let (owner, app, _, _) = p.cloud_group(&h, &group)?;
     Ok(reply(p.db.cloud_load(
         crate::cloud::Scope {
             owner: &owner,
-            app: launch.runtime_id(),
+            app: &app,
             group: &group,
         },
         Some(&revision),
@@ -2748,10 +2823,10 @@ async fn cloud_history(
     Path(group): Path<String>,
     h: HeaderMap,
 ) -> Answer {
-    let (owner, launch, _) = p.cloud_group(&h, &group)?;
+    let (owner, app, _, _) = p.cloud_group(&h, &group)?;
     Ok(reply(p.db.cloud_history(crate::cloud::Scope {
         owner: &owner,
-        app: launch.runtime_id(),
+        app: &app,
         group: &group,
     })?))
 }
@@ -2761,7 +2836,7 @@ async fn cloud_commit(
     h: HeaderMap,
     body: std::result::Result<Json<crate::cloud::Commit>, axum::extract::rejection::JsonRejection>,
 ) -> Answer {
-    let (owner, launch, declaration) = p.cloud_group(&h, &group)?;
+    let (owner, app, launch, declaration) = p.cloud_group(&h, &group)?;
     p.origin(&h, host(&h))?;
     let Json(body) = body.map_err(|e| {
         crate::cloud::fault(
@@ -2776,7 +2851,7 @@ async fn cloud_commit(
     let result = p.db.cloud_commit(
         crate::cloud::Scope {
             owner: &owner,
-            app: launch.runtime_id(),
+            app: &app,
             group: &group,
         },
         &declaration,

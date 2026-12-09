@@ -159,6 +159,19 @@ pub struct Launch {
     pub seen: u64,
     pub lease_id: Option<String>,
     pub lease_token: Option<String>,
+    /// Unpublished beta play. Saves and presence stay off the live game.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub beta: bool,
+}
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+/// One unpublished build the uploading member can play before everyone else.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Beta {
+    pub build: String,
+    pub owner: String,
+    pub updated: u64,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -260,6 +273,9 @@ pub struct Data {
     pub identity_version: u32,
     pub credentials: BTreeMap<String, Credential>,
     pub apps: BTreeMap<String, App>,
+    /// Opt-in unpublished builds. Absent unless someone asked for a beta.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub betas: BTreeMap<String, Beta>,
     // Admin hides survive publication, including updates already queued.
     #[serde(default)]
     pub admin_hidden_apps: BTreeSet<String>,
@@ -267,6 +283,30 @@ pub struct Data {
     pub launches: BTreeMap<String, Launch>,
     pub presence: BTreeMap<String, u64>,
     pub reactions: BTreeMap<String, BTreeMap<String, Reaction>>,
+}
+impl Data {
+    pub fn launch_is_beta(&self, launch: &Launch) -> bool {
+        launch.beta
+            || self
+                .betas
+                .get(&launch.app)
+                .is_some_and(|beta| beta.build == launch.build && beta.owner == launch.email)
+    }
+
+    /// Cloud saves for a beta launch never share the published player/app key.
+    pub fn save_app(&self, launch: &Launch) -> String {
+        if self.launch_is_beta(launch) {
+            format!("{}#beta", launch.runtime_id())
+        } else {
+            launch.runtime_id().to_owned()
+        }
+    }
+}
+pub(crate) fn delete_beta_saves(tx: &Transaction<'_>, app: &str) -> Result<()> {
+    let key = format!("{app}#beta");
+    tx.execute("DELETE FROM saves WHERE app=?1", [&key])?;
+    crate::cloud::delete_app(tx, &key)?;
+    Ok(())
 }
 // Side tables preserve declarations across compatible binary rollbacks. The
 // identity genesis is a deliberate lower bound: pre-genesis daemons cannot read
@@ -1115,7 +1155,7 @@ pub fn preview(
         if let Some(intent) = &intent { intent.validate(&build.manifest)?; }
         let id=secret()[..32].to_string();let token=secret();
         let host=crate::game_urls::host(d, app, &id, &config.controller.domain);
-        d.launches.insert(id.clone(),Launch { deployment: None, visit: None,intent,app:app.into(),build:selected.build.clone(),email,guest:true,host:host.clone(),token_hash:hash(&token),exchanged:false,expires:now()+300,ended:false, end_reason: None, library_session: String::new(),grant_expires:now()+120,seen:now(),lease_id:None,lease_token:None});
+        d.launches.insert(id.clone(),Launch { deployment: None, visit: None,intent,app:app.into(),build:selected.build.clone(),email,guest:true,host:host.clone(),token_hash:hash(&token),exchanged:false,expires:now()+300,ended:false, end_reason: None, library_session: String::new(),grant_expires:now()+120,seen:now(),lease_id:None,lease_token:None,beta:false});
         Ok(serde_json::json!({"launch_id":id,"url":format!("https://{host}/_infuser/launch#infuser={token}")}))
     })
 }

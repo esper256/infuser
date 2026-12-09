@@ -434,6 +434,8 @@ fn purge(data: &mut platform::Data, tx: &rusqlite::Transaction<'_>, app: &str) -
     data.server_builds
         .retain(|key, _| !key.starts_with(&prefix));
     data.apps.remove(app);
+    data.betas.remove(app);
+    platform::delete_beta_saves(tx, app)?;
     data.admin_hidden_apps.remove(app);
     data.pending_promotions.remove(app);
     data.tags.remove(app);

@@ -266,7 +266,8 @@ metadata with the publisher credential. Confirm the intended build is active or
 queued, and that the title, tags, description, and art request/cover are correct.
 Successful publication is enough to hand the game back to its player; lack of a
 Google login is **not a publishing blocker**. Do not stop after uploading files:
-complete publication and check its result. Only admins can play `--preview`
+complete publication and check its result. Publishing without `--beta` behaves
+exactly as it does today. Only admins can play `--preview`
 publications; do not hide a user's game from them by using it. Queued updates wait
 for active rooms or the running backend to finish; do not describe them as live yet.
 
@@ -290,6 +291,39 @@ which checks ran. Do not claim an unplayed game was gameplay-tested.
 has its description and cover or art request, and the user has their play link
 and an accurate summary of the checks. A queued update or pending artwork does
 not require keeping the user waiting; explain its status.
+
+## Optional: unpublished beta
+
+Skip this unless the user wants to try a build before anyone else can see it.
+It is not a step in the checklist above. Check `unpublished_beta.version` in
+`GET /api/publisher/capabilities` first. If that field is missing, this Infuser
+does not support betas: publish normally.
+
+An unpublished beta is an explicit opt-in:
+
+- CLI: add `--beta` to the publish command. Do not combine it with `--preview`.
+- HTTP: set `"beta": true` in the publish JSON. `"listed"` is ignored while
+  `beta` is true.
+
+The response `state` is `beta`. The uploading member can open the game and press
+Play. Nobody else sees it in the Library, Recently, gifts, reactions, or other
+member listings, and a direct link does not open it for them. Group admins still
+see a brand-new unpublished game the same way they see other hidden games. A
+beta of a game that is already published does not change the build everyone else
+plays; the uploader gets **Play unpublished beta** on that game's card.
+
+Publish that same build again without `--beta` to make it a normal public
+update (`state` `published` or `queued`). Discard it with
+`DELETE /api/publisher/apps/APP/beta`. Discarding a brand-new beta removes it
+from the Library. Discarding a beta of a published game leaves the live build
+alone.
+
+Browser storage stays on that build's own origin, so beta play does not write
+another player's `localStorage` or IndexedDB. Cloud saves written during beta
+go to a private bucket for the uploading member. Promote and discard delete
+that bucket. They do not copy it onto the published cloud saves, including the
+uploader's. Shared servers and multiplayer rooms are not part of beta play;
+publish the build before using them.
 
 ## Later updates
 

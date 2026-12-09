@@ -361,6 +361,7 @@ async fn authenticated_peers_pin_build_until_host_leaves() -> Result<()> {
                     seen: now(),
                     lease_id: None,
                     lease_token: None,
+                    beta: false,
                 },
             );
         }

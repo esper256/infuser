@@ -106,6 +106,7 @@ impl View<'_> {
             .filter(|(_, launch)| {
                 !self.activity.closed_hosts.contains(&launch.host)
                     && launch.runtime_id() == runtime
+                    && !data.launch_is_beta(launch)
                     && launch.exchanged
                     && launch.live(self.time)
                     && launch.seen + 90 > self.time
@@ -236,7 +237,8 @@ impl View<'_> {
             "multiplayer":build.manifest.multiplayer,
             "build":app.build,
             "updated":app.updated,
-            "preview":!listed,
+            "preview":!listed && !data.betas.get(id).is_some_and(|beta| beta.owner == self.email),
+            "beta":data.betas.get(id).filter(|beta| beta.owner == self.email).map(|beta| json!({"build":beta.build,"title":data.builds.get(&build_key(id,&beta.build)).map(|build| metadata::title(data,id,&build.manifest.title)),"updated":beta.updated})),
             "players":players,
             "reactions":reactions,
             "can_moderate_reactions":self.moderates_reactions,

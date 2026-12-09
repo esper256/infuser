@@ -354,7 +354,7 @@ async fn stage(p: &Platform, body: Body, limit: u64) -> Result<Staged> {
 pub(super) async fn capabilities(State(p): State<Platform>, h: HeaderMap) -> Answer {
     let app = p.publisher(&h, None, "publish")?;
     Ok(reply(
-        json!({"sessions":crate::dedicated::capabilities(),"diagnostic_events":{"version":1,"retention_hours":48},"server_diagnostics":crate::docker::diagnostics_capabilities(),"server_packaging":server_builds::capabilities(&p),"game_metadata":{"input_methods":metadata::INPUT_METHODS,"title_locked":true,"duplicate_titles":{"version":1,"confirm":"allow_duplicate_title","normalization":"trim-lowercase"},"orientations":["landscape","portrait"],"resolutions":["hd","native"],"version":1,"title_max_chars":80,"description_max_chars":2000,"art_prompt_max_chars":4000,"author_model_max_chars":120,"effort_level_max_chars":40,"estimated_prompts_max":1_000_000,"card_art_override":true},"native_delivery":{"version":1,"status":"preview","engine":"godot","platforms":infuser_native_protocol::PLATFORMS},"card_art":crate::card_art::capabilities(),"supported_engines":crate::publisher::supported_engines(),"sdk":crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some()),"schema_version":1,"app_id":app,"architecture":std::env::consts::ARCH,"client_types":["web"],"play_modes":["solo","multiplayer"],"multiplayer":{"peer_hosted":p.relay.is_some(),"relayed":false,"dedicated":true,"persistent_world":true},"session_policy":"one_per_app","runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"max_file_bytes":limits::FILE_BYTES,"max_build_bytes":limits::BUILD_BYTES,"cloud_saves":true,"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"guest_mode":true,"sdk_path":"/_infuser/sdk.js"}),
+        json!({"sessions":crate::dedicated::capabilities(),"diagnostic_events":{"version":1,"retention_hours":48},"server_diagnostics":crate::docker::diagnostics_capabilities(),"server_packaging":server_builds::capabilities(&p),"game_metadata":{"input_methods":metadata::INPUT_METHODS,"title_locked":true,"duplicate_titles":{"version":1,"confirm":"allow_duplicate_title","normalization":"trim-lowercase"},"orientations":["landscape","portrait"],"resolutions":["hd","native"],"version":1,"title_max_chars":80,"description_max_chars":2000,"art_prompt_max_chars":4000,"author_model_max_chars":120,"effort_level_max_chars":40,"estimated_prompts_max":1_000_000,"card_art_override":true},"native_delivery":{"version":1,"status":"preview","engine":"godot","platforms":infuser_native_protocol::PLATFORMS},"card_art":crate::card_art::capabilities(),"supported_engines":crate::publisher::supported_engines(),"sdk":crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some()),"schema_version":1,"app_id":app,"architecture":std::env::consts::ARCH,"client_types":["web"],"play_modes":["solo","multiplayer"],"multiplayer":{"peer_hosted":p.relay.is_some(),"relayed":false,"dedicated":true,"persistent_world":true},"session_policy":"one_per_app","runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"max_file_bytes":limits::FILE_BYTES,"max_build_bytes":limits::BUILD_BYTES,"cloud_saves":true,"unpublished_beta":{"version":1},"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"guest_mode":true,"sdk_path":"/_infuser/sdk.js"}),
     ))
 }
 #[derive(Deserialize)]
@@ -548,6 +548,12 @@ pub(super) async fn build_status(
         .is_some_and(|p| p.build == build)
     {
         "queued"
+    } else if d.betas.get(&app).is_some_and(|beta| beta.build == build)
+        && d.apps
+            .get(&app)
+            .is_none_or(|game| !game.listed || game.build != build)
+    {
+        "beta"
     } else if d.apps.get(&app).is_some_and(|a| a.build == build) {
         "published"
     } else if b.ready {
@@ -652,6 +658,9 @@ pub(super) struct Promotion {
     /// First publication only. An update never consults this flag.
     #[serde(default)]
     allow_duplicate_title: bool,
+    /// Hold the build for the uploading member instead of publishing it.
+    #[serde(default)]
+    beta: bool,
 }
 pub(super) async fn publish(
     State(p): State<Platform>,
@@ -661,6 +670,12 @@ pub(super) async fn publish(
     body: Option<Json<Promotion>>,
 ) -> Answer {
     p.publisher(&h, Some(&app), "publish")?;
+    let beta = body.as_ref().is_some_and(|request| request.beta);
+    let beta_owner = if beta {
+        Some(p.publishing_member(&h, &app)?)
+    } else {
+        None
+    };
     tokio::task::spawn_blocking(move || -> Answer {
     let _mutation = mutation;
     let publish = p
@@ -692,7 +707,11 @@ pub(super) async fn publish(
         publish.disarm();
         return Ok(games::duplicate_conflict(&duplicates));
     }
-    let state = p.promote(&app, &build, listed)?;
+    let state = if let Some(owner) = beta_owner {
+        p.hold_beta(&app, &build, &owner)?
+    } else {
+        p.promote(&app, &build, listed)?
+    };
     publish.succeed();
     let slug = p.db.catalog()?.game_urls[&app].slug.clone();
     let mut published = json!({"app_id":app,"build_id":build,"branch":"default","state":state,"slug":slug,"url":format!("https://{}/games/{slug}",p.domain())});
@@ -878,6 +897,84 @@ impl Platform {
                 true,
             ));
     }
+    // Callers hold the publication lock. A beta does not replace the live build
+    // or start its shared server. A new game is stored unlisted; an update only
+    // records the held build.
+    fn hold_beta(&self, app: &str, build: &str, owner: &str) -> Result<&'static str> {
+        let key = build_key(app, build);
+        self.db.edit_transaction(|d, tx| {
+            let staged = d
+                .builds
+                .get(&key)
+                .cloned()
+                .ok_or_else(|| fault(404, "unknown build"))?;
+            anyhow::ensure!(
+                d.server_builds.get(&key).is_none_or(|job| job.state
+                    == crate::server_package::Phase::Ready
+                    && staged.server.is_some()),
+                fault(409, "server packaging has not passed readiness checks")
+            );
+            ensure!(
+                d.apps.get(app).is_none_or(|game| {
+                    game.build != build || (game.publication.is_none() && !game.listed)
+                }),
+                fault(
+                    409,
+                    "this build is already published; upload a new build to test an unpublished beta"
+                )
+            );
+            crate::game_urls::assign(d, app, &staged.manifest.title);
+            let display = metadata::title(d, app, &staged.manifest.title).to_owned();
+            for credential in d.credentials.values_mut().filter(|credential| {
+                credential.app == app && credential.role == "publish" && credential.label == "Existing game"
+            }) {
+                credential.label = display.clone();
+            }
+            d.builds.get_mut(&key).unwrap().ready = true;
+            let public_game = d
+                .apps
+                .get(app)
+                .is_some_and(|game| game.listed || game.publication.is_some());
+            if let Some(previous) = d
+                .betas
+                .get(app)
+                .map(|beta| beta.build.clone())
+                .filter(|previous| previous != build)
+            {
+                for launch in d
+                    .launches
+                    .values_mut()
+                    .filter(|launch| launch.app == app && launch.build == previous)
+                {
+                    launch.end(now(), platform::LaunchEnd::BuildRemoved);
+                }
+            }
+            if !public_game {
+                d.tags.entry(app.into()).or_insert(staged.manifest.tags.clone());
+                d.apps.insert(
+                    app.into(),
+                    App {
+                        publication: None,
+                        build: build.into(),
+                        updated: now(),
+                        listed: false,
+                    },
+                );
+            }
+            d.betas.insert(
+                app.into(),
+                platform::Beta {
+                    build: build.into(),
+                    owner: owner.into(),
+                    updated: now(),
+                },
+            );
+            platform::storage_lifecycle::mark_success(tx, &key, now())?;
+            Ok(())
+        })?;
+        self.publication_event(app, build, "beta", "");
+        Ok("beta")
+    }
     // Callers hold the publication lock, also used by player launches. Never switch
     // the client pointer while its shared server is still on the previous build.
     fn promote(&self, app: &str, build: &str, listed: bool) -> Result<&'static str> {
@@ -979,6 +1076,17 @@ impl Platform {
                 },
             );
             d.pending_promotions.remove(app);
+            if d.betas.get(app).is_some_and(|beta| beta.build == build) {
+                d.betas.remove(app);
+                platform::delete_beta_saves(tx, app)?;
+                for launch in d
+                    .launches
+                    .values_mut()
+                    .filter(|launch| launch.app == app && launch.build == build && launch.beta)
+                {
+                    launch.end(now(), platform::LaunchEnd::Ended);
+                }
+            }
             platform::storage_lifecycle::mark_success(tx, &key, now())?;
             Ok(("published", ""))
         })?;
@@ -1097,15 +1205,56 @@ pub(super) async fn unpublish(
     if p.controller.snapshot().games.contains_key(&app) {
         p.controller.stop(&app)?;
     }
-    p.db.edit(|d| {
+    p.db.edit_transaction(|d, tx| {
         d.apps.remove(&app);
         d.pending_promotions.remove(&app);
+        d.betas.remove(&app);
+        platform::delete_beta_saves(tx, &app)?;
         for l in d.launches.values_mut().filter(|l| l.app == app) {
             l.end(now(), platform::LaunchEnd::Unpublished);
         }
         Ok(())
     })?;
     Ok(reply(json!({"ok":true})))
+}
+pub(super) async fn discard_beta(
+    State(p): State<Platform>,
+    Path(app): Path<String>,
+    h: HeaderMap,
+) -> Answer {
+    p.publisher(&h, Some(&app), "publish")?;
+    let build = {
+        let _guard = p.publishing.lock().unwrap();
+        p.db.edit_transaction(|d, tx| {
+            let beta = d
+                .betas
+                .get(&app)
+                .cloned()
+                .ok_or_else(|| fault(404, "This game has no unpublished beta."))?;
+            let public_game = d
+                .apps
+                .get(&app)
+                .is_some_and(|game| game.listed || game.publication.is_some());
+            d.betas.remove(&app);
+            platform::delete_beta_saves(tx, &app)?;
+            for launch in d
+                .launches
+                .values_mut()
+                .filter(|launch| launch.app == app && launch.build == beta.build)
+            {
+                launch.end(now(), platform::LaunchEnd::BuildRemoved);
+            }
+            if !public_game {
+                d.apps.remove(&app);
+                d.pending_promotions.remove(&app);
+            }
+            Ok(beta.build)
+        })?
+    };
+    if let Err(error) = p.retire_build(&app, &build, now(), false) {
+        tracing::warn!(app, build, %error, "unpublished beta files stayed on disk");
+    }
+    Ok(reply(json!({"ok":true,"discarded":build})))
 }
 // Catalog retirement and a durable filesystem cleanup intent are one transaction.
 fn storage_pending(tx: &rusqlite::Transaction<'_>, key: &str) -> Result<bool> {
@@ -1164,6 +1313,7 @@ impl Platform {
                 || d.pending_promotions
                     .get(app)
                     .is_some_and(|p| p.build == build)
+                || d.betas.get(app).is_some_and(|beta| beta.build == build)
                 || d.launches
                     .values()
                     .any(|l| l.app == app && l.build == build && l.live(time))

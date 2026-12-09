@@ -74,8 +74,24 @@ pub(super) fn visible(
     };
     shown
         && d.apps.get(app).is_some_and(|game| {
-            game.listed || (!gift && (inspecting || (owned && home && d.members[email].admin)))
+            // A brand-new beta is unlisted, so group admins and inspectors see it
+            // the same way they see every other hidden game. The uploader sees it
+            // too. An unpublished update of a listed game stays on `betas` and is
+            // not a second library card.
+            let beta_owner =
+                owned && home && d.betas.get(app).is_some_and(|beta| beta.owner == email);
+            game.listed
+                || (!gift
+                    && (inspecting || (owned && home && d.members[email].admin) || beta_owner))
         })
+}
+
+/// Home member who may open a game that is not listed: a group admin, or the
+/// member who uploaded its unpublished beta.
+pub(super) fn opens_unlisted(d: &platform::Data, email: &str, app: &str) -> bool {
+    d.groups.member(email) == d.groups.app(app)
+        && (d.members.get(email).is_some_and(|member| member.admin)
+            || d.betas.get(app).is_some_and(|beta| beta.owner == email))
 }
 
 /// Visit id to record on a launch. Gift play by a member of the receiving

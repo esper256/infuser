@@ -176,6 +176,7 @@ body:has(#welcome:not([hidden])) > main { max-width: none; min-height: 100svh; p
 .game:focus-within,.game:hover { z-index: 1; }
 .tone-0 { --avatar-bg: #244d49; }.tone-1 { --avatar-bg: #44405e; }.tone-2 { --avatar-bg: #5a4933; }.tone-3 { --avatar-bg: #28465d; }.tone-4 { --avatar-bg: #573c52; }.tone-5 { --avatar-bg: #40533a; }
 .game-visibility { margin: 0; padding: 4px 8px; border-radius: 9px; background: #061b25cf; color: #d2e5df; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.beta-label { background: #3d2a12; color: #ffe7b8; }
 .game[data-launching] { border-color: #b5ead6; box-shadow: 0 0 25px #b5ead616; }
 .game[data-launching] .game-mark { animation: launch-glow 1.4s ease-in-out infinite alternate; }
 @keyframes launch-glow { to { filter: brightness(1.15); } }
