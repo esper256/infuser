@@ -2380,6 +2380,10 @@ fn hosted_index_response(method: axum::http::Method, body: Vec<u8>, isolated: bo
         header::CONTENT_LENGTH,
         header::HeaderValue::from_str(&length.to_string()).expect("content length"),
     );
+    headers.insert(
+        header::VARY,
+        header::HeaderValue::from_static("sec-fetch-dest"),
+    );
     game_asset_headers(headers, isolated);
     response
 }
@@ -2520,6 +2524,12 @@ async fn game_file(State(p): State<Platform>, mut request: Request) -> Answer {
         );
     }
     game_asset_headers(response.headers_mut(), b.cross_origin_isolation);
+    if selected == "index.html" {
+        response.headers_mut().append(
+            header::VARY,
+            header::HeaderValue::from_static("sec-fetch-dest"),
+        );
+    }
     Ok(response)
 }
 // .unityweb is deliberately excluded: Unity's fallback loader decompresses it.

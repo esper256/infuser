@@ -184,6 +184,7 @@ async fn hosted_index_is_injected_without_a_stale_validator() -> Result<()> {
     assert!(played.headers().get("content-encoding").is_none());
     assert!(played.headers().get("last-modified").is_none());
     assert!(played.headers().get("etag").is_none());
+    assert_eq!(played.headers()["vary"], "sec-fetch-dest");
     assert_eq!(played.headers()["content-type"], "text/html");
     assert_eq!(played.headers()["cache-control"], "private, no-cache");
     assert_eq!(
@@ -216,6 +217,13 @@ async fn hosted_index_is_injected_without_a_stale_validator() -> Result<()> {
         .send()
         .await?;
     assert_eq!(direct.status(), 200);
+    assert!(
+        direct
+            .headers()
+            .get_all("vary")
+            .iter()
+            .any(|value| value.to_str().unwrap_or("").contains("sec-fetch-dest"))
+    );
     assert_eq!(direct.text().await?, head);
     let head_req = game(reqwest::Method::HEAD, "/").send().await?;
     assert_eq!(head_req.status(), 200);

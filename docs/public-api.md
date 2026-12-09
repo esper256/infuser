@@ -84,8 +84,10 @@ that already has that exact `src`, `type="module"`, and no `nomodule` is left
 as it is. A classic script tag does not count. The player cannot be framed, and
 it sets `window.infuserHosted`. The game reads that flag from `window.top`.
 Opening the game host itself as a top-level page does not add the script. An
-`index.html` over 4 MiB, or a UTF-16 page, is served unchanged, so that page
-has to include the module tag itself. Do not load two SDK URLs in one page,
+`index.html` over 4 MiB, or a UTF-16 page, is not injected. The current helpers
+still work: they read `window.top` and import the SDK themselves. Only an older
+build whose bundled helper looks for the script tag needs
+`<script type="module" src=...>`. Do not load two SDK URLs in one page,
 such as the legacy file and v1, or the same file with a query string. That is
 unsupported: the second copy's exports are not a second session. The upload
 response is the path and size. It does not warn when the tag is absent, and
