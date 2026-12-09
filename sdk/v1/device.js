@@ -54,13 +54,14 @@ export function createPostMessageTransport(host, timeoutMs = 5000) {
   });
 }
 
-// A cross-origin parent throws on location access. Posting to this origin would
-// be dropped, so use memory immediately instead of waiting out the timeout.
+// A cross-origin parent throws on location access, and a same-origin parent that
+// is not the player never answers. Both would drop or ignore the post, so use
+// memory immediately instead of waiting out the timeout.
 export function embeddedTransport(host) {
   try {
-    if (host?.parent && host.parent !== host && host.parent.location.origin === host.location.origin) {
-      return createPostMessageTransport(host);
-    }
+    const player = host?.parent && host.parent !== host && host.parent.location.origin === host.location.origin
+      && typeof host.parent.infuserHdCap === 'function';
+    if (player) return createPostMessageTransport(host);
   } catch { /* Cross-origin parent. */ }
   return memoryTransport();
 }

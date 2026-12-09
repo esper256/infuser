@@ -46,9 +46,11 @@ try {
       localStorage.setItem('infuser.hd.pond', '0');
     }
   });
+  let delayRelayScript = false;
   await context.route(/https:\/\/[^/]+\.library\.test\//, async route => {
     const url = new URL(route.request().url());
     const guest = url.hostname.startsWith('guest-');
+    if (url.hostname === 'late.library.test') delayRelayScript = true;
     if (url.pathname === '/_infuser/play') {
       return route.fulfill({
         body: await text('web/game-player.html'),
@@ -84,6 +86,10 @@ try {
       });
     }
     if (url.pathname === '/assets/device-settings.js') {
+      if (delayRelayScript) {
+        delayRelayScript = false;
+        await new Promise(resolve => setTimeout(resolve, 2500));
+      }
       return route.fulfill({body: await text('web/device-settings.js'), headers: headers('text/javascript')});
     }
     if (url.pathname === '/assets/device-store.js') {
@@ -195,6 +201,22 @@ try {
   assert.match(await stored(guestKey), /"sound":true/);
   assert.equal((await stored(storageKey)).includes('"sound"'), false);
   assert.deepEqual(seen, []);
+
+  await library.evaluate(key => localStorage.setItem(key, JSON.stringify({
+    v: 1, settings: {saved: 'from-before', keep: 'yes'}, platform: {resolution: 'max'},
+  })), storageKey);
+  const late = await launch('late.library.test');
+  assert.deepEqual(await call(late, 'set', 'graphics', 'session-write'), {persisted: false});
+  assert.deepEqual(await call(late, 'remove', 'keep'), {persisted: false});
+  await library.waitForFunction(key => {
+    const raw = localStorage.getItem(key) || '';
+    return raw.includes('session-write') && raw.includes('from-before') && !raw.includes('"keep"');
+  }, storageKey);
+  assert.equal(await call(late, 'get', 'saved'), 'from-before');
+  assert.equal(await call(late, 'get', 'graphics'), 'session-write');
+  assert.equal(await call(late, 'get', 'keep'), null);
+  assert.equal(await call(late, 'persisted'), true);
+  assert.equal(await late.locator('#resolution').textContent(), 'MAX');
   await context.close();
 
   for (const [label, script] of [

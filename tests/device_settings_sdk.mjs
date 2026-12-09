@@ -95,7 +95,8 @@ test('a corrupt entry is ignored until the next write, and blocked storage does 
     removeItem() {},
   };
   const fallback = createDeviceStore(blocked, open);
-  assert.equal(fallback.persisted, false);
+  assert.equal(fallback.persisted, true);
+  assert.deepEqual(fallback.all(), {});
   assert.throws(() => fallback.set('a', 1), error => error.code === 'device_unavailable');
   const memory = createDeviceStore(memoryStorage(), {...open, persisted: false});
   assert.deepEqual(memory.set('a', 1), {persisted: false});
@@ -195,6 +196,31 @@ test('request ids are prefixed per transport, and a cross-origin parent uses mem
   top.parent = top;
   const local = createDeviceApi(embeddedTransport(top));
   assert.equal(await local.persisted(), false);
+  const stranger = {location: {origin: 'https://game.test'}};
+  const sibling = {parent: stranger, location: {origin: 'https://game.test'}, addEventListener() {}};
+  const notPlayer = createDeviceApi(embeddedTransport(sibling));
+  const immediate = await Promise.race([
+    notPlayer.set('graphics', 'low'),
+    new Promise(resolve => setTimeout(() => resolve('slow'), 200)),
+  ]);
+  assert.deepEqual(immediate, {persisted: false});
+});
+
+test('a failed read keeps the last good copy', () => {
+  let fail = false;
+  const items = new Map();
+  const backend = {
+    getItem(key) { if (fail) throw new Error('blocked'); return items.has(key) ? items.get(key) : null; },
+    setItem(key, value) { items.set(String(key), String(value)); },
+    removeItem(key) { items.delete(key); },
+  };
+  const store = createDeviceStore(backend, open);
+  store.set('graphics', 'low');
+  fail = true;
+  assert.equal(store.get('graphics'), 'low');
+  assert.equal(store.persisted, true);
+  assert.deepEqual(store.all(), {graphics: 'low'});
+  assert.equal(store.resolution(), null);
 });
 
 test('outside the player the API works and reports that it did not persist', async () => {

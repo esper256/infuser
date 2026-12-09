@@ -444,13 +444,16 @@ and leaves the stored values unchanged.
 
 Beta and live share this bag. Version the key (`graphics.v2`) or put a schema
 version in the value. A build that does not understand the value must leave it
-in place.
+in place. Two tabs share the bag. Each write reads it again first, and the
+write that finishes last replaces the bag: concurrent writes are
+last-writer-wins.
 
 Apply defaults first. Do not block game startup on `Infuser.device` for more
 than about a second. The player shows the game after at most 800 ms even when
 the Library page is still loading, then applies a saved HD/MAX choice when
 that page answers. A relay that never answers leaves the calls on page memory
-(`persisted: false`) instead of hanging.
+(`persisted: false`) instead of hanging. A relay that answers after that
+takes over, and keys written in the meantime are copied onto it.
 
 Nothing is sent to the server. The player asks a hidden Library-origin page to
 keep one entry for this app and this profile. A new build, a Join friend
@@ -462,8 +465,11 @@ memory for the current page, and a reload starts empty. Outside the Infuser
 player, including a local trunk build, the calls do the same.
 
 Guests share one settings bag for that game in this browser. It is not a
-profile, it is not the owner's settings, and it is not synced, but it does
-last across guest launches on this device. Join friend and visits keep the
+profile, it is not the owner's settings, and it is not synced. It lasts across
+guest launches when the browser gives the Library iframe the Library's own
+storage. A browser that partitions storage by the top-level site gives each
+guest launch an empty bag, because every guest launch is a new origin.
+Signed-in players are unaffected. Join friend and visits keep the
 signed-in profile's own bag. `/device-settings` and its scripts are not behind
 the Library sign-in gate (`session_auth` only gates `/api/*`), so a guest
 iframe can load them without a Library session. The chat preview is separate:

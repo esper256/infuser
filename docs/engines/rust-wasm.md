@@ -297,8 +297,15 @@ not every frame.
 `Infuser.device` keeps a few small preferences on this browser across builds.
 Beta and live share one bag, so version the key (`settings.v1`) or put a schema
 version in the value. A build that does not understand the value must leave it
-in place. Names starting with `infuser.` are reserved, and so are `__proto__`,
-`constructor`, and `prototype`.
+in place. Two tabs share the bag. Each write reads it again first, and the
+write that finishes last replaces the bag: concurrent writes are
+last-writer-wins. Names starting with `infuser.` are reserved, and so are
+`__proto__`, `constructor`, and `prototype`.
+
+Guest settings last across guest launches when the browser gives the Library
+iframe the Library's own storage. A browser that partitions storage by the
+top-level site gives each guest launch an empty bag, because every guest
+launch is a new origin. Signed-in players are unaffected.
 
 Apply defaults first. Do not block startup on `Infuser.device` for more than
 about a second. The player shows the game after at most 800 ms, then applies a

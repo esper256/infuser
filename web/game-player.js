@@ -78,7 +78,8 @@ if(typeof ResizeObserver!=='undefined')new ResizeObserver(onViewportResize).obse
 addEventListener('resize',onViewportResize);
 let sessionEnded=false;
 let deviceFrame=null,deviceOrigin=null,relayLive=false,deviceMemory=null,deviceProfile=null;
-const deviceQueue=[],deviceLocal=new Set(),deviceForwarded=new Map();
+const deviceQueue=[],deviceLocal=new Set(),deviceForwarded=new Map(),deviceWrites=new Map();
+let deviceResolutionWrite=null;
 let deviceSeq=0,onDeviceReady=null;
 const DEVICE_OPS=new Set(['get','set','remove','all','persisted']);
 function postToRelay(message){
@@ -89,14 +90,29 @@ function postToRelay(message){
 function answerFromMemory(item){
   try{
     if(item.op==='get')replyToGame(item.gameId,{ok:true,value:deviceMemory.get(item.key),persisted:false});
-    else if(item.op==='set')replyToGame(item.gameId,{ok:true,persisted:deviceMemory.set(item.key,item.value).persisted});
-    else if(item.op==='remove')replyToGame(item.gameId,{ok:true,persisted:deviceMemory.remove(item.key).persisted});
-    else if(item.op==='all')replyToGame(item.gameId,{ok:true,value:deviceMemory.all(),persisted:false});
+    else if(item.op==='set'){
+      deviceMemory.set(item.key,item.value);
+      deviceWrites.set(item.key,{op:'set',value:item.value});
+      replyToGame(item.gameId,{ok:true,persisted:false});
+    }else if(item.op==='remove'){
+      deviceMemory.remove(item.key);
+      deviceWrites.set(item.key,{op:'remove'});
+      replyToGame(item.gameId,{ok:true,persisted:false});
+    }else if(item.op==='all')replyToGame(item.gameId,{ok:true,value:deviceMemory.all(),persisted:false});
     else if(item.op==='persisted')replyToGame(item.gameId,{ok:true,persisted:false});
-    else if(item.op==='resolution-set')deviceMemory.setResolution(item.value);
+    else if(item.op==='resolution-set'){
+      deviceMemory.setResolution(item.value);
+      deviceResolutionWrite=item.value;
+    }
   }catch(error){
     if(!item.local)replyToGame(item.gameId,{ok:false,error:{message:error.message||'Device settings failed.',code:error.code||'device_unavailable'}});
   }
+}
+function replayMemory(){
+  for(const [key,write] of deviceWrites)enqueueDevice({local:true,op:write.op,key,value:write.value});
+  if(deviceResolutionWrite)enqueueDevice({local:true,op:'resolution-set',value:deviceResolutionWrite});
+  deviceWrites.clear();
+  deviceResolutionWrite=null;
 }
 function flushDeviceQueue(){
   if(!relayLive&&!deviceMemory)return;
@@ -225,15 +241,16 @@ addEventListener('message',event=>{
     if(sessionEnded)return;
     const resolution=data.resolution==='hd'||data.resolution==='max'?data.resolution:null;
     applyStoredResolution(resolution);
-    if(!deviceMemory){
-      relayLive=true;
-      if(!resolution&&!resolutionTouched){
-        const legacy=legacyResolution();
-        if(legacy){
-          applyStoredResolution(legacy);
-          enqueueDevice({local:true,op:'resolution-set',value:legacy});
-        }
+    relayLive=true;
+    if(!resolution&&!resolutionTouched){
+      const legacy=legacyResolution();
+      if(legacy){
+        applyStoredResolution(legacy);
+        enqueueDevice({local:true,op:'resolution-set',value:legacy});
       }
+    }
+    if(deviceMemory)replayMemory();
+    else{
       onDeviceReady?.({persisted:data.persisted===true,resolution});
       flushDeviceQueue();
     }

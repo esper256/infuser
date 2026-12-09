@@ -136,22 +136,11 @@ export function createDeviceStore(storage, {app, profile, persisted}) {
   function load() {
     let raw = null;
     try { raw = storage.getItem(key); }
-    catch {
-      durable = false;
-      state = {settings: Object.create(null), resolution: null};
-      return state;
-    }
+    catch { return state; }
     state = readBlob(raw);
     return state;
   }
   load();
-  try {
-    if (typeof window !== 'undefined' && window.localStorage === storage) {
-      window.addEventListener('storage', event => {
-        if (event.key === key || event.key === null) load();
-      });
-    }
-  } catch { /* Blocked storage cannot be subscribed. Ops re-read anyway. */ }
 
   function commit(next) {
     const payload = {v: 1, settings: next.settings};
