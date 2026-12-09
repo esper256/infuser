@@ -5,11 +5,10 @@ Audience: game authors and their agents.
 Infuser's game SDK is a **pre-1.0 preview** in JavaScript:
 [`sdk/v1/infuser.js`](../../sdk/v1/infuser.js) sets `window.Infuser`. The other
 in-tree adapter is the [Unity bridge](../../sdk/unity/Assets/Infuser/Web/bridge.mjs).
-There is no Rust crate. The block below is example glue a wasm game can copy. It
-is not a supported library. A Rust crate may come later.
+There is no Rust crate. The block below is example glue a wasm game can copy,
+not a supported library. A Rust crate may come later.
 
-Bevy's publish steps are in the [Bevy web recipe](bevy.md). That recipe is a
-reading of the publisher and this SDK, not a Bevy playtest. The same save rules
+Bevy's publish steps are in the [Bevy web recipe](bevy.md). The same save rules
 apply to any `wasm32-unknown-unknown` game that runs in the Infuser page.
 
 ## Two ways to save
@@ -117,22 +116,22 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 #[derive(Clone, Serialize, Deserialize)]
 struct Progress { schema: u32, level: u32 }
 struct Loaded { version: u64, progress: Progress }
-enum Boot { Standalone(Progress), Hosted(Loaded), Failed(String), Saved { version: u64, still_dirty: bool }, Conflict }
+struct Pending { progress: Progress, version: u64, dirty: bool, busy: bool, conflict: bool }
+enum Boot { Standalone(Progress), Hosted(Loaded), Failed(String), Saved { version: u64, still_dirty: bool }, Conflict, Resolved { version: u64, progress: Progress, dirty: bool } }
 #[derive(Resource)]
-struct Cloud { rx: Mutex<mpsc::Receiver<Boot>>, version: u64, progress: Progress, dirty: bool, hosted: bool }
-thread_local! { // (progress, version, dirty, busy). JsValue stays in the task: it is not Send.
+struct Cloud { rx: Mutex<mpsc::Receiver<Boot>>, version: u64, progress: Progress, dirty: bool, hosted: bool, conflict: bool }
+thread_local! { // JsValue stays in the task: it is not Send.
     static TX: RefCell<Option<mpsc::Sender<Boot>>> = const { RefCell::new(None) };
-    static SLOT: RefCell<Option<(Progress, u64, bool, bool)>> = const { RefCell::new(None) };
+    static SLOT: RefCell<Option<Pending>> = const { RefCell::new(None) };
 }
 
 pub fn plugin(app: &mut App) {
     let (tx, rx) = mpsc::channel();
     TX.with(|slot| *slot.borrow_mut() = Some(tx.clone()));
-    app.insert_resource(Cloud { rx: Mutex::new(rx), version: 0, progress: Progress { schema: 1, level: 1 }, dirty: false, hosted: false })
+    app.insert_resource(Cloud { rx: Mutex::new(rx), version: 0, progress: Progress { schema: 1, level: 1 }, dirty: false, hosted: false, conflict: false })
         .add_systems(Update, poll_saves);
     spawn_local(async move { let _ = tx.send(start().await); });
 }
-
 fn sdk_script_present() -> bool {
     let Ok(document) = Reflect::get(&js_sys::global(), &"document".into()) else { return false };
     let Ok(scripts) = Reflect::get(&document, &"scripts".into()) else { return false };
@@ -154,15 +153,14 @@ fn infuser() -> Result<JsValue, JsValue> {
     if value.is_null() || value.is_undefined() { Err("no Infuser".into()) } else { Ok(value) }
 }
 fn send(message: Boot) { TX.with(|tx| { if let Some(tx) = tx.borrow().as_ref() { let _ = tx.send(message); } }); }
+fn newest() -> Option<Progress> { SLOT.with(|slot| slot.borrow().as_ref().map(|pending| pending.progress.clone())) }
 
 async fn start() -> Boot {
     if !sdk_script_present() { return Boot::Standalone(Progress { schema: 1, level: 1 }); }
     match hosted().await { Ok(loaded) => Boot::Hosted(loaded), Err(error) => Boot::Failed(error) }
 }
-async fn hosted() -> Result<Loaded, String> {
-    let infuser = infuser().map_err(|_| "hosted session failed; local saves stay unused".to_string())?;
-    JsFuture::from(Reflect::get(&infuser, &"ready".into()).and_then(|v| v.dyn_into::<Promise>()).map_err(|_| "ready")?).await
-        .map_err(|_| "hosted session failed; local saves stay unused".to_string())?;
+async fn fetch_slot() -> Result<(Progress, u64), String> {
+    let infuser = infuser().map_err(|_| "load failed; local saves stay unused".to_string())?;
     let saves = Reflect::get(&infuser, &"saves".into()).map_err(|_| "saves")?;
     let loaded = call(&saves, "load", &["progress".into()]).await.map_err(|_| "load failed; local saves stay unused".to_string())?;
     let version = Reflect::get(&loaded, &"version".into()).map_err(|_| "version")?.as_f64().ok_or("version")? as u64;
@@ -171,7 +169,14 @@ async fn hosted() -> Result<Loaded, String> {
         serde_json::from_str(&String::from(js_sys::JSON::stringify(&data).map_err(|_| "json")?)).map_err(|err| err.to_string())?
     };
     if progress.schema != 1 { return Err("unsupported save; refusing to overwrite".into()); }
-    SLOT.with(|slot| *slot.borrow_mut() = Some((progress.clone(), version, false, false)));
+    Ok((progress, version))
+}
+async fn hosted() -> Result<Loaded, String> {
+    let infuser = infuser().map_err(|_| "hosted session failed; local saves stay unused".to_string())?;
+    JsFuture::from(Reflect::get(&infuser, &"ready".into()).and_then(|v| v.dyn_into::<Promise>()).map_err(|_| "ready")?).await
+        .map_err(|_| "hosted session failed; local saves stay unused".to_string())?;
+    let (progress, version) = fetch_slot().await?;
+    SLOT.with(|slot| *slot.borrow_mut() = Some(Pending { progress: progress.clone(), version, dirty: false, busy: false, conflict: false }));
     let leave = Closure::<dyn FnMut(JsValue)>::new(|reason: JsValue| {
         if matches!(reason.as_string().as_deref(), Some("hidden" | "pagehide")) { kick(); }
     });
@@ -182,22 +187,32 @@ async fn hosted() -> Result<Loaded, String> {
 }
 fn kick() {
     let Some((progress, version)) = SLOT.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let (progress, version, dirty, busy) = slot.as_mut()?;
-        if !*dirty || *busy { return None; }
-        *busy = true; *dirty = false;
-        Some((progress.clone(), *version))
+        let mut borrowed = slot.borrow_mut();
+        let pending = borrowed.as_mut()?;
+        if pending.conflict || !pending.dirty || pending.busy { return None; }
+        pending.busy = true;
+        pending.dirty = false;
+        Some((pending.progress.clone(), pending.version))
     }) else { return };
     spawn_local(async move { save(progress, version).await; });
 }
 async fn save(progress: Progress, version: u64) {
     let outcome = match attempt(&progress, version).await {
         Ok(outcome) => outcome,
-        Err(message) => { SLOT.with(|slot| { if let Some((_, _, dirty, busy)) = slot.borrow_mut().as_mut() { *dirty = true; *busy = false; } }); Boot::Failed(message) }
+        Err(message) => { mark_unsaved(false); Boot::Failed(message) }
     };
     let again = matches!(outcome, Boot::Saved { still_dirty: true, .. });
     send(outcome);
     if again { kick(); }
+}
+fn mark_unsaved(conflict: bool) {
+    SLOT.with(|slot| {
+        if let Some(pending) = slot.borrow_mut().as_mut() {
+            pending.busy = false;
+            pending.dirty = true;
+            pending.conflict = conflict || pending.conflict;
+        }
+    });
 }
 async fn attempt(progress: &Progress, version: u64) -> Result<Boot, String> {
     let infuser = infuser().map_err(|_| "save failed; progress kept".to_string())?;
@@ -206,47 +221,72 @@ async fn attempt(progress: &Progress, version: u64) -> Result<Boot, String> {
     match call(&saves, "save", &["progress".into(), data, JsValue::from_f64(version as f64)]).await {
         Ok(ack) => {
             let next = Reflect::get(&ack, &"version".into()).map_err(|_| "version")?.as_f64().ok_or("version")? as u64;
-            let still_dirty = SLOT.with(|slot| slot.borrow_mut().as_mut().map(|(_, ver, dirty, busy)| { *ver = next; *busy = false; *dirty }).unwrap_or(true));
-            if !still_dirty { let _ = Reflect::get(&saves, &"setDirty".into()).and_then(|v| v.dyn_into::<Function>()).and_then(|fun| fun.call1(&saves, &JsValue::FALSE)); }
+            let still_dirty = SLOT.with(|slot| slot.borrow_mut().as_mut().map(|pending| { pending.version = next; pending.busy = false; pending.conflict = false; pending.dirty }).unwrap_or(true));
+            if !still_dirty { let _ = set_dirty(&saves, false); }
             Ok(Boot::Saved { version: next, still_dirty })
         }
         Err(error) => {
-            SLOT.with(|slot| { if let Some((_, _, dirty, busy)) = slot.borrow_mut().as_mut() { *dirty = true; *busy = false; } });
             let status = Reflect::get(&error, &"status".into()).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as u16;
-            Ok(if status == 409 { Boot::Conflict } else { Boot::Failed(format!("save failed ({status}); progress kept")) })
+            // Leave SLOT.progress alone: a newer edit may have landed during this request.
+            if status == 409 { mark_unsaved(true); Ok(Boot::Conflict) } else { mark_unsaved(false); Ok(Boot::Failed(format!("save failed ({status}); progress kept"))) }
         }
     }
+}
+fn set_dirty(saves: &JsValue, dirty: bool) -> Result<(), JsValue> {
+    Reflect::get(saves, &"setDirty".into()).and_then(|v| v.dyn_into::<Function>()).and_then(|fun| fun.call1(saves, &JsValue::from_bool(dirty))).map(|_| ())
 }
 fn poll_saves(mut cloud: ResMut<Cloud>) {
     let Ok(message) = cloud.rx.lock().expect("save channel").try_recv() else { return };
     match message {
         Boot::Standalone(progress) => cloud.progress = progress,
-        Boot::Hosted(loaded) => { cloud.hosted = true; cloud.version = loaded.version; cloud.progress = loaded.progress; }
-        Boot::Failed(error) => { if cloud.hosted { cloud.dirty = true; } error!("{error}"); }
-        Boot::Saved { version, still_dirty } => { cloud.version = version; cloud.dirty = still_dirty; }
-        Boot::Conflict => { cloud.dirty = true; error!("conflict: reload the slot and let the player choose"); }
+        Boot::Hosted(loaded) => { cloud.hosted = true; cloud.conflict = false; cloud.version = loaded.version; cloud.progress = loaded.progress; }
+        Boot::Failed(error) => { if cloud.hosted { cloud.dirty = true; if let Some(progress) = newest() { cloud.progress = progress; } } error!("{error}"); }
+        Boot::Saved { version, still_dirty } => { cloud.version = version; cloud.dirty = still_dirty; cloud.conflict = false; }
+        Boot::Conflict => { cloud.dirty = true; cloud.conflict = true; if let Some(progress) = newest() { cloud.progress = progress; } error!("conflict: reload the slot and let the player choose"); }
+        Boot::Resolved { version, progress, dirty } => { cloud.version = version; cloud.progress = progress; cloud.dirty = dirty; cloud.conflict = false; }
     }
 }
-/// Call at a checkpoint, not from a frame loop, and only after `Hosted`.
+/// Saves on every call. Call it at a checkpoint, not every frame.
+/// While `conflict` is set it only records the edit; `resolve_conflict` saves.
 fn note_progress(cloud: &mut Cloud, level: u32) {
     if !cloud.hosted { return; }
     cloud.progress.level = level;
     cloud.dirty = true;
-    SLOT.with(|slot| { if let Some((progress, _, dirty, _)) = slot.borrow_mut().as_mut() { progress.level = level; *dirty = true; } });
+    SLOT.with(|slot| { if let Some(pending) = slot.borrow_mut().as_mut() { pending.progress.level = level; pending.dirty = true; } });
     if let Ok(infuser) = infuser() {
-        if let Ok(saves) = Reflect::get(&infuser, &"saves".into()) {
-            let _ = Reflect::get(&saves, &"setDirty".into()).and_then(|v| v.dyn_into::<Function>()).and_then(|fun| fun.call1(&saves, &JsValue::TRUE));
-        }
+        if let Ok(saves) = Reflect::get(&infuser, &"saves".into()) { let _ = set_dirty(&saves, true); }
     }
     kick();
+}
+/// Reload the slot, keep the player's choice, then save with the loaded version.
+fn resolve_conflict(keep_local: bool) {
+    spawn_local(async move {
+        let Ok((remote, version)) = fetch_slot().await else { return };
+        let Some(progress) = SLOT.with(|slot| {
+            let mut borrowed = slot.borrow_mut();
+            let pending = borrowed.as_mut()?;
+            pending.version = version;
+            pending.busy = false;
+            pending.conflict = false;
+            if keep_local { pending.dirty = true; } else { pending.progress = remote; pending.dirty = false; }
+            Some(pending.progress.clone())
+        }) else { return };
+        send(Boot::Resolved { version, progress, dirty: keep_local });
+        if keep_local { kick(); }
+        else if let Ok(infuser) = infuser() {
+            if let Ok(saves) = Reflect::get(&infuser, &"saves".into()) { let _ = set_dirty(&saves, false); }
+        }
+    });
 }
 ```
 
 `load` and `save` return promises. `ready` is a promise property. `setDirty` and
 `onBeforeLeave` return immediately; do not wrap them in `JsFuture`. `save`
-resolves to `{version}` only. A 409 leaves the pending progress in place and
-does not invent a new version. Versions are JSON numbers and round-trip through
-`f64`. `kick` does nothing while a save is in flight, so `"hidden"` and
-`"pagehide"` share one write. `poll_saves` is the Bevy system. `note_progress`
-is the checkpoint. It is not an Update system: calling it every frame would
-save every frame.
+resolves to `{version}` only. Versions are JSON numbers and round-trip through
+`f64`. `kick` does nothing while a save is in flight or `conflict` is set, so a
+409 is not sent again from `"hidden"` or `"pagehide"`. Call `resolve_conflict`:
+it reloads the slot, the `keep_local` argument is the player's choice, and a
+kept edit is saved with the version just loaded. A failed save does not copy
+the in-flight snapshot over `cloud.progress`; the resource keeps the newest
+edit in `SLOT`. `note_progress` saves on every call, so call it at checkpoints,
+not every frame.
