@@ -30,7 +30,7 @@ pub(super) async fn inventory(State(p): State<Platform>, h: HeaderMap) -> Answer
     let actor = p.admin(&h, false).await?;
     let (group, _) = p.group_view(&h, &actor)?;
     let data = p.db.read()?;
-    let games: Vec<_> = data.apps.iter().filter(|(id, _)| data.groups.app(id) == group)
+    let games: Vec<_> = data.apps.iter().filter(|(id, _)| data.groups.app(id) == group && !matches!(data.beta_kind(id), platform::BetaKind::New))
         .map(|(id, app)| json!({"id":id,
             "title":metadata::title(&data,id,&data.builds[&build_key(id,&app.build)].manifest.title),
             "authors":credits(&data,id)})).collect();

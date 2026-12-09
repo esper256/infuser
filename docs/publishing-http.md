@@ -240,6 +240,12 @@ publish with `"allow_duplicate_title": true` in `.local/publish.json` only when 
 separate copy is intentional. An update to a game that already published does not
 return this code. Titles match after trimming whitespace and ignoring case.
 
+Optional, and not the normal path: if `capabilities.unpublished_beta.version` is
+present and the user wants to try the build privately first, send `"beta": true`
+as well. `state:"beta"` means only the uploading member can play it. Publish that
+build again without `beta` to make it public, or `DELETE` `$API/api/publisher/apps/$APP/beta`
+to discard it. See [Unpublished beta](agents.md#optional-unpublished-beta).
+
 Inspect the response: `state:"queued"` means a managed server or peer session is
 still active. The update waits for shutdown/session end; do not call it live yet.
 GET `$BUILD_URL` for `publication_state` and check metadata with the publisher

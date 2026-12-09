@@ -356,6 +356,7 @@ async fn shared_chat_permissions_retries_retention_and_update_detection() -> Res
                 seen: now(),
                 lease_id: None,
                 lease_token: None,
+                beta: false,
             },
         );
         Ok(())

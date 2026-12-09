@@ -203,10 +203,15 @@ async fn play(
             .ok_or_else(|| fault(404, "game not found"))?;
         ensure!(
             d.apps.get(&app).is_some_and(|a| a.listed)
-                || (deployment.is_none()
-                    && d.groups.member(&email) == group
-                    && d.members[&email].admin),
+                || (deployment.is_none() && super::groups::opens_unlisted(d, &email, &app)),
             fault(404, "game not found")
+        );
+        ensure!(
+            d.held_build(&app) != Some(active.build.as_str()),
+            fault(
+                403,
+                "An unpublished beta stays in the browser. Publish it before playing on this computer."
+            )
         );
         let b = &d.builds[&build_key(&app, &active.build)];
         ensure!(
@@ -272,7 +277,14 @@ async fn claim(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Claim>)
         }
         let runtime=request.deployment.as_deref().unwrap_or(&request.app);
         let active = d.deployed(runtime).ok_or_else(|| fault(410, "game was removed"))?;
-        ensure!(d.apps.get(&request.app).is_some_and(|a|a.listed) || (request.visit.is_none() && d.members[&device.email].admin), fault(404, "game not found"));
+        ensure!(
+            d.held_build(&request.app) != Some(request.build.as_str()),
+            fault(
+                403,
+                "An unpublished beta stays in the browser. Publish it before playing on this computer."
+            )
+        );
+        ensure!(d.apps.get(&request.app).is_some_and(|a|a.listed) || (request.visit.is_none() && super::groups::opens_unlisted(d, &device.email, &request.app)), fault(404, "game not found"));
         ensure!(active.build == request.build, fault(409, "game was updated; press Play again"));
         let b = &d.builds[&build_key(&request.app, &request.build)];
         let manifest = bundle(&p, &request.app, &request.build, b)?.ok_or_else(|| fault(422, "desktop build unavailable"))?;
@@ -283,7 +295,7 @@ async fn claim(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Claim>)
         let game_host = crate::game_urls::host(d, &request.app, &launch_id, p.domain());
         let player = if request.guest { format!("guest-{launch_id}") } else { d.player_id(&device.email) };
         let response = json!({"version":1,"app_id":request.app,"deployment_id":runtime,"visit":request.visit.as_ref().and_then(|id|d.visits.get(id)).map(|v|json!({"expires_at":v.expires,"authorization_seconds":30})),"build_id":request.build,"title":b.manifest.title,"player_id":player,"guest":request.guest,"launch_id":launch_id,"game_origin":format!("https://{game_host}"),"token":game_token,"artifact":artifact});
-        let launch=Launch { deployment: request.deployment, visit: request.visit, intent: None, app: request.app, build: request.build, email: device.email.clone(), guest: request.guest, host: game_host, token_hash: hash(&game_token), exchanged: true, expires: now()+INITIAL_LAUNCH_SECONDS, ended: false, end_reason: None, library_session: String::new(), grant_expires: 0, seen: now(), lease_id: None, lease_token: None };
+        let launch=Launch { deployment: request.deployment, visit: request.visit, intent: None, app: request.app.clone(), build: request.build.clone(), email: device.email.clone(), guest: request.guest, host: game_host, token_hash: hash(&game_token), exchanged: true, expires: now()+INITIAL_LAUNCH_SECONDS, ended: false, end_reason: None, library_session: String::new(), grant_expires: 0, seen: now(), lease_id: None, lease_token: None, beta: false };
         ensure!(d.launch_allowed(&launch,now()),fault(403,"Game authorization ended."));
         n.launch_devices.insert(launch_id.clone(),key.clone());
         d.launches.insert(launch_id,launch);

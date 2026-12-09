@@ -8,15 +8,23 @@ pub(super) fn normalize_title(value: &str) -> String {
 }
 
 pub(super) fn new_publication(data: &platform::Data, app: &str) -> bool {
+    if data.apps.contains_key(app) {
+        // Holding a beta inserts the app row before the first public publish.
+        return matches!(data.beta_kind(app), platform::BetaKind::New);
+    }
     let prefix = format!("{app}/");
-    !data.apps.contains_key(app)
-        && !data
-            .builds
-            .iter()
-            .any(|(key, build)| key.starts_with(&prefix) && build.ready)
+    !data
+        .builds
+        .iter()
+        .any(|(key, build)| key.starts_with(&prefix) && build.ready)
 }
 
-pub(super) fn duplicate_matches(data: &platform::Data, app: &str, title: &str) -> Vec<Value> {
+pub(super) fn duplicate_matches(
+    data: &platform::Data,
+    app: &str,
+    title: &str,
+    publisher: &str,
+) -> Vec<Value> {
     let wanted = normalize_title(title);
     if wanted.is_empty() {
         return Vec::new();
@@ -25,6 +33,11 @@ pub(super) fn duplicate_matches(data: &platform::Data, app: &str, title: &str) -
     let mut found = Vec::new();
     for (id, game) in &data.apps {
         if id == app || data.groups.app(id) != group {
+            continue;
+        }
+        // Another publisher must not learn that this title is an unpublished beta.
+        if matches!(data.beta_kind(id), platform::BetaKind::New) && !data.beta_owner(id, publisher)
+        {
             continue;
         }
         let Some(build) = data.builds.get(&build_key(id, &game.build)) else {
@@ -96,7 +109,10 @@ pub(super) async fn list(State(p): State<Platform>, h: HeaderMap) -> Answer {
     let mut games: Vec<_> = data
         .apps
         .iter()
-        .filter(|(id, _)| data.groups.app(id) == group)
+        .filter(|(id, _)| {
+            data.groups.app(id) == group
+                && (data.beta_kind(id) != platform::BetaKind::New || data.beta_owner(id, &email))
+        })
         .map(|(id, game)| {
             json!({
                 "id": id,
@@ -434,6 +450,8 @@ fn purge(data: &mut platform::Data, tx: &rusqlite::Transaction<'_>, app: &str) -
     data.server_builds
         .retain(|key, _| !key.starts_with(&prefix));
     data.apps.remove(app);
+    data.betas.remove(app);
+    platform::delete_beta_saves(tx, app)?;
     data.admin_hidden_apps.remove(app);
     data.pending_promotions.remove(app);
     data.tags.remove(app);

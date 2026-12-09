@@ -354,6 +354,7 @@ function renderGames() {
     const buzz=gameBuzz(game);if(buzz){if(game.preview)card.append(buzz);else bottom.prepend(buzz);}
     card.onclick=event=>{if(event.target.closest('button,a,input,summary,details,select'))return;if(Date.now()<suppressContextUntil&&heldCard===card)return;openGameDetail(game);};
     if(game.preview)dock.append(el('p','Hidden','game-visibility'));else card.insertBefore(meta,bottom);
+    const betaNote=betaLabel(game);if(betaNote){(game.preview?dock:meta).append(betaNote);}
     const tags=el('div',undefined,'game-tags');for(const tag of game.tags||[]){const chip=el('button',tagLabel(tag),'tag-chip');chip.title=tagLabel(tag);chip.onclick=()=>{activeTag=activeTag===tag?'':tag;renderFilters();renderGames();};tags.append(chip);}if(game.can_edit_tags&&!me.inspecting){const edit=el('button','＋ Tags','edit-tags');edit.onclick=()=>openTags(game);tags.append(edit);}if(!game.preview){meta.append(tags);prepareTagRow(tags);}
     heading.append(creatorButton(game));dock.append(heading,gameActions(game,card));
     if(theme==='field-notes'){
@@ -391,6 +392,11 @@ function bindLaunch(button, launch) {
   button.onclick = () => launch(false);
   controllerLaunches.set(button, () => launch(true));
 }
+function betaLabel(game){
+  if(!game.beta)return null;
+  const text=game.beta.build===game.build?'Unpublished beta':'Unpublished beta ready';
+  return el('p',text,'game-visibility beta-label');
+}
 function gameActions(game,card){
     const unavailable=!!me.inspecting||!!game.play_unavailable;
     const actions=el('div',undefined,'actions'), play=el('button','Play'), menu=el('details',undefined,'play-menu');
@@ -404,13 +410,21 @@ function gameActions(game,card){
       desktop.onclick=()=>{menu.open=false;startDesktop(game,play,card,{menuButton:desktop});};
       items.append(desktop);
     }
-    const guest=el('button','Play in guest mode');bindLaunch(guest,viaPad=>{menu.open=false;start(game,play,card,{guest:true,viaPad});});items.append(guest);
+    const privateBeta=game.beta&&game.beta.build===game.build;
+    const guest=el('button','Play in guest mode');bindLaunch(guest,viaPad=>{menu.open=false;start(game,play,card,{guest:true,viaPad});});if(!privateBeta)items.append(guest);
+    if(game.beta&&game.beta.build!==game.build&&!game.native_only){
+      const betaPlay=el('button','Play unpublished beta');
+      betaPlay.disabled=unavailable;
+      betaPlay.onclick=()=>{menu.open=false;start(game,betaPlay,card,{beta:true});};
+      items.append(betaPlay);
+    }
     for(const target of game.join_targets||[]){
       const join=el('button','Join '+target.name);bindLaunch(join,viaPad=>{menu.open=false;start(game,play,card,{viaPad,intent:{kind:'join_friend',session_id:target.session_id,player_id:target.player_id}});});items.append(join);
     }
-    if(game.url){const copy=el('button','Copy game link');copy.onclick=async()=>{try{await navigator.clipboard.writeText(game.url);menu.open=false;notice('Game link copied.');}catch{notice('Open '+game.url+' to share this game.');}};items.append(copy);}
+    if(game.url&&!privateBeta){const copy=el('button','Copy game link');copy.onclick=async()=>{try{await navigator.clipboard.writeText(game.url);menu.open=false;notice('Game link copied.');}catch{notice('Open '+game.url+' to share this game.');}};items.append(copy);}
     menu.append(arrow,items);menu.ontoggle=()=>card.classList.toggle('menu-open',menu.open);
-    play.disabled=guest.disabled=unavailable;
+    play.disabled=unavailable||(privateBeta&&game.native_only);if(!privateBeta)guest.disabled=unavailable;
+    if(privateBeta&&game.native_only)play.title='Publish this beta before playing it on a computer.';
     if(game.play_unavailable){play.title=game.play_unavailable;items.prepend(el('p',game.play_unavailable));for(const b of items.querySelectorAll('button'))if(b.textContent.startsWith('Join '))b.disabled=true;}
     if(me.inspecting)for(const button of items.querySelectorAll('button')){if(button.textContent!=='Copy game link')button.disabled=true;}
     bindLaunch(play,viaPad=>start(game,play,card,{viaPad}));
@@ -483,6 +497,7 @@ function renderGameDetail(){
   if(game.can_manage_visibility&&me.admin&&!me.inspecting)headingRow.append(gameAdminActions(game));
   info.append(headingRow);
   if(game.preview)info.append(el('p','Hidden','game-visibility'));
+  const betaNote=betaLabel(game);if(betaNote)info.append(betaNote);
   const creator=el('div',undefined,'detail-creator');
   const credits=el('ol',undefined,'detail-authors');credits.setAttribute('aria-label','Game authors');
   for(const author of gameAuthors(game)){const credit=el('li');credit.append(creatorButton(game,[author]),el('strong',author.name));credits.append(credit);}
@@ -889,9 +904,12 @@ $('games').addEventListener('contextmenu',event=>{
   if(tagHold||Date.now()<suppressContextUntil&&heldCard?.contains(event.target))event.preventDefault();
 });
 let sameTabLaunchPending = false;
-async function start(game,button,card,{guest=false,intent,viaPad=false}={}) {
+async function start(game,button,card,{guest=false,intent,viaPad=false,beta=false}={}) {
   if(me.inspecting || card.dataset.launching || sameTabLaunchPending)return;
-  if(game.native_only)return startDesktop(game,button,card,{guest});
+  if(game.native_only){
+    if(beta)return;
+    return startDesktop(game,button,card,{guest});
+  }
   const padLayouts = captureGamepadLayouts();
   const tab = window.open('about:blank','_blank');
   const sameTab = !tab && viaPad;
@@ -920,7 +938,8 @@ async function start(game,button,card,{guest=false,intent,viaPad=false}={}) {
   }
   function restored(event) { if (event.persisted) reset(); }
   try {
-    const launch=await api(`/api/apps/${game.id}/launch`,{method:'POST',body:JSON.stringify({guest,intent})});
+    const body={guest,intent};if(beta)body.beta=true;
+    const launch=await api(`/api/apps/${game.id}/launch`,{method:'POST',body:JSON.stringify(body)});
     const deadline=Date.now()+120000;let state=launch.state;
     while(state!=='ready') {
       if(tab?.closed)throw Error('Game launch cancelled.');

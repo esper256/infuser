@@ -375,7 +375,10 @@ fn dedicated_items(
 fn playing_item(data: &Data, covered: &BTreeSet<String>, time: u64) -> Option<Item> {
     let mut games: BTreeMap<String, Vec<&crate::platform::Launch>> = BTreeMap::new();
     for launch in data.launches.values() {
-        if launch_open(launch, time) && !covered.contains(&launch.app) {
+        if launch_open(launch, time)
+            && !covered.contains(&launch.app)
+            && !data.launch_is_beta(launch)
+        {
             games.entry(launch.app.clone()).or_default().push(launch);
         }
     }

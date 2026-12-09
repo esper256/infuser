@@ -87,6 +87,7 @@ async fn main() -> Result<()> {
                     seen: now(),
                     lease_id: None,
                     lease_token: None,
+                    beta: false,
                 },
             );
         }

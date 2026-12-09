@@ -74,8 +74,32 @@ pub(super) fn visible(
     };
     shown
         && d.apps.get(app).is_some_and(|game| {
-            game.listed || (!gift && (inspecting || (owned && home && d.members[email].admin)))
+            // A brand-new beta is visible only to its uploader. An update beta
+            // does not reveal a live game an admin has hidden.
+            let uploader = matches!(d.beta_kind(app), platform::BetaKind::New)
+                && owned
+                && home
+                && d.beta_owner(app, email);
+            game.listed
+                || uploader
+                || (!gift
+                    && !matches!(d.beta_kind(app), platform::BetaKind::New)
+                    && (inspecting || (owned && home && d.members[email].admin)))
         })
+}
+
+/// Home member who may open a game that is not listed.
+/// A new beta opens only for its uploader. Any other unlisted game opens for a group admin.
+pub(super) fn opens_unlisted(d: &platform::Data, email: &str, app: &str) -> bool {
+    if d.groups.member(email) != d.groups.app(app) {
+        return false;
+    }
+    match d.beta_kind(app) {
+        platform::BetaKind::New => d.beta_owner(app, email),
+        platform::BetaKind::Update | platform::BetaKind::None => {
+            d.members.get(email).is_some_and(|member| member.admin)
+        }
+    }
 }
 
 /// Visit id to record on a launch. Gift play by a member of the receiving

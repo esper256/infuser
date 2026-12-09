@@ -151,7 +151,7 @@ fn plain_web_export_keeps_art_sources_local() -> Result<()> {
 }
 
 pub async fn run(args: &[String]) -> Result<()> {
-    let connection_path=args.get(1).context("usage: infuser publish CONNECTION.credentials.json PROJECT [--solo] [--preview] [--allow-duplicate-title] [--title TITLE] [--web-dir EXPORT] [--native-linux EXPORT] [--native-windows EXPORT] [--native-only]")?;
+    let connection_path=args.get(1).context("usage: infuser publish CONNECTION.credentials.json PROJECT [--solo] [--preview] [--beta] [--allow-duplicate-title] [--title TITLE] [--web-dir EXPORT] [--native-linux EXPORT] [--native-windows EXPORT] [--native-only]")?;
     let connection: Connection = serde_json::from_slice(&std::fs::read(connection_path)?)?;
     let url = reqwest::Url::parse(&connection.api_url)?;
     ensure!(
@@ -753,10 +753,18 @@ pub async fn run(args: &[String]) -> Result<()> {
             .await?;
         }
     }
+    ensure!(
+        !(has(args, "--beta") && has(args, "--preview")),
+        "--beta keeps the game for the uploading member; --preview hides it for admins. Use only one."
+    );
+    let mut publication = json!({"listed":!has(args,"--preview"),"allow_duplicate_title":has(args,"--allow-duplicate-title")});
+    if has(args, "--beta") {
+        publication["beta"] = json!(true);
+    }
     let promotion = response(
         http.post(format!("{build_url}/publish"))
             .bearer_auth(&connection.token)
-            .json(&json!({"listed":!has(args,"--preview"),"allow_duplicate_title":has(args,"--allow-duplicate-title")}))
+            .json(&publication)
             .send_to_infuser()
             .await?,
     )
@@ -765,6 +773,10 @@ pub async fn run(args: &[String]) -> Result<()> {
     if promotion["state"] == "queued" {
         println!(
             "Uploaded {title} ({build}). Update queued; it will activate automatically after the shared session ends and its server sleeps."
+        );
+    } else if promotion["state"] == "beta" {
+        println!(
+            "Uploaded {title} ({build}). Unpublished beta: only you can see and play it. Publish this build again without --beta when you want everyone to play it."
         );
     } else {
         println!(

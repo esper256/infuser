@@ -159,6 +159,28 @@ pub struct Launch {
     pub seen: u64,
     pub lease_id: Option<String>,
     pub lease_token: Option<String>,
+    /// Unpublished beta play. Saves and presence stay off the live game.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub beta: bool,
+}
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+/// One unpublished build the uploading member can play before everyone else.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Beta {
+    pub build: String,
+    pub owner: String,
+    pub updated: u64,
+}
+/// What an app's held build is. Every visibility and launch gate uses this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BetaKind {
+    /// The game's only build. It has never been published.
+    New,
+    /// A held build beside a live game, including one an admin has hidden.
+    Update,
+    None,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -260,6 +282,9 @@ pub struct Data {
     pub identity_version: u32,
     pub credentials: BTreeMap<String, Credential>,
     pub apps: BTreeMap<String, App>,
+    /// Opt-in unpublished builds. Absent unless someone asked for a beta.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub betas: BTreeMap<String, Beta>,
     // Admin hides survive publication, including updates already queued.
     #[serde(default)]
     pub admin_hidden_apps: BTreeSet<String>,
@@ -267,6 +292,76 @@ pub struct Data {
     pub launches: BTreeMap<String, Launch>,
     pub presence: BTreeMap<String, u64>,
     pub reactions: BTreeMap<String, BTreeMap<String, Reaction>>,
+}
+impl Data {
+    /// `New` is an unpublished game whose active build is the held beta.
+    pub fn beta_kind(&self, app: &str) -> BetaKind {
+        let Some(beta) = self.betas.get(app) else {
+            return BetaKind::None;
+        };
+        match self.apps.get(app) {
+            Some(game)
+                if game.build == beta.build && game.publication.is_none() && !game.listed =>
+            {
+                BetaKind::New
+            }
+            Some(_) => BetaKind::Update,
+            None => BetaKind::None,
+        }
+    }
+
+    /// The held build whenever a beta record exists, including one left without an app row.
+    pub fn held_build<'a>(&'a self, app: &str) -> Option<&'a str> {
+        self.betas.get(app).map(|beta| beta.build.as_str())
+    }
+
+    pub fn beta_owner(&self, app: &str, email: &str) -> bool {
+        self.betas.get(app).is_some_and(|beta| beta.owner == email)
+    }
+
+    pub fn launch_is_beta(&self, launch: &Launch) -> bool {
+        launch.beta || self.held_build(&launch.app) == Some(launch.build.as_str())
+    }
+
+    /// Cloud saves for a beta launch never share the published player/app key.
+    pub fn save_app(&self, launch: &Launch) -> String {
+        if self.launch_is_beta(launch) {
+            format!("{}#beta", launch.runtime_id())
+        } else {
+            launch.runtime_id().to_owned()
+        }
+    }
+}
+pub(crate) fn delete_beta_saves(tx: &Transaction<'_>, app: &str) -> Result<()> {
+    let key = format!("{app}#beta");
+    tx.execute("DELETE FROM saves WHERE app=?1", [&key])?;
+    crate::cloud::delete_app(tx, &key)?;
+    Ok(())
+}
+/// Drop private beta saves whose beta record is gone, including after a rollback
+/// that forgot the `betas` map.
+pub(crate) fn purge_orphaned_beta_saves(
+    tx: &Transaction<'_>,
+    betas: &BTreeMap<String, Beta>,
+) -> Result<()> {
+    let mut statement = tx.prepare(
+        "SELECT app FROM saves WHERE app LIKE '%#beta'
+         UNION SELECT app FROM cloud_heads WHERE app LIKE '%#beta'
+         UNION SELECT app FROM cloud_revisions WHERE app LIKE '%#beta'",
+    )?;
+    let namespaced: Vec<String> = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    drop(statement);
+    for namespaced in namespaced {
+        let Some(app) = namespaced.strip_suffix("#beta") else {
+            continue;
+        };
+        if !betas.contains_key(app) {
+            delete_beta_saves(tx, app)?;
+        }
+    }
+    Ok(())
 }
 // Side tables preserve declarations across compatible binary rollbacks. The
 // identity genesis is a deliberate lower bound: pre-genesis daemons cannot read
@@ -626,7 +721,7 @@ impl Database {
             catalog: Mutex::new(None),
             connection: Mutex::new(c),
         };
-        db.edit(|d| {
+        db.edit_transaction(|d, tx| {
             let games: Vec<_> = d
                 .apps
                 .iter()
@@ -643,6 +738,7 @@ impl Database {
             for (app, title) in games {
                 crate::game_urls::assign(d, &app, &title);
             }
+            purge_orphaned_beta_saves(tx, &d.betas)?;
             Ok(())
         })?;
         Ok(db)
@@ -1109,13 +1205,14 @@ pub fn preview(
         d.require_app_group(&email, app)?;
         let selected=d.apps.get(app).context("unknown app")?;
         ensure!(!selected.listed,"operator preview only accepts hidden test games");
+        ensure!(d.held_build(app)!=Some(selected.build.as_str()),"operator preview does not open an unpublished beta");
         let build=d.builds.get(&format!("{app}/{}",selected.build)).context("missing build")?;
         if let Some(sdk) = &build.manifest.sdk { sdk.admit(&crate::sdk_contract::with_peerjs(config.controller.turn.is_some(), config.controller.peerjs_port.is_some()))?; }
         ensure!(build.server.is_none() || build.manifest.server_start.is_some(),"operator preview requires a client-only or on-demand web game");
         if let Some(intent) = &intent { intent.validate(&build.manifest)?; }
         let id=secret()[..32].to_string();let token=secret();
         let host=crate::game_urls::host(d, app, &id, &config.controller.domain);
-        d.launches.insert(id.clone(),Launch { deployment: None, visit: None,intent,app:app.into(),build:selected.build.clone(),email,guest:true,host:host.clone(),token_hash:hash(&token),exchanged:false,expires:now()+300,ended:false, end_reason: None, library_session: String::new(),grant_expires:now()+120,seen:now(),lease_id:None,lease_token:None});
+        d.launches.insert(id.clone(),Launch { deployment: None, visit: None,intent,app:app.into(),build:selected.build.clone(),email,guest:true,host:host.clone(),token_hash:hash(&token),exchanged:false,expires:now()+300,ended:false, end_reason: None, library_session: String::new(),grant_expires:now()+120,seen:now(),lease_id:None,lease_token:None,beta:false});
         Ok(serde_json::json!({"launch_id":id,"url":format!("https://{host}/_infuser/launch#infuser={token}")}))
     })
 }

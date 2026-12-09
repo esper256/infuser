@@ -27,6 +27,8 @@ impl View<'_> {
     fn card(&self, p: &Platform, id: &str, app: &App) -> Value {
         let data = self.data;
         let listed = app.listed;
+        let kind = data.beta_kind(id);
+        let beta_owner = data.beta_owner(id, self.email);
         let runtime = data.deployment_for(id, self.group).unwrap_or(id);
         let app = data.deployed(runtime).unwrap_or(app);
         let build = &data.builds[&build_key(id, &app.build)];
@@ -106,6 +108,7 @@ impl View<'_> {
             .filter(|(_, launch)| {
                 !self.activity.closed_hosts.contains(&launch.host)
                     && launch.runtime_id() == runtime
+                    && !data.launch_is_beta(launch)
                     && launch.exchanged
                     && launch.live(self.time)
                     && launch.seen + 90 > self.time
@@ -236,7 +239,8 @@ impl View<'_> {
             "multiplayer":build.manifest.multiplayer,
             "build":app.build,
             "updated":app.updated,
-            "preview":!listed,
+            "preview":!listed && kind != platform::BetaKind::New,
+            "beta":(beta_owner && kind != platform::BetaKind::None).then(|| { let beta=&data.betas[id]; json!({"build":beta.build,"title":data.builds.get(&build_key(id,&beta.build)).map(|build| metadata::title(data,id,&build.manifest.title)),"updated":beta.updated}) }),
             "players":players,
             "reactions":reactions,
             "can_moderate_reactions":self.moderates_reactions,

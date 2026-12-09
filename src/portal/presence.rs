@@ -148,6 +148,7 @@ pub(super) fn live_launches(data: &platform::Data, app: &str, time: u64) -> BTre
         .iter()
         .filter(|(_, l)| {
             l.runtime_id() == app
+                && !data.launch_is_beta(l)
                 && l.exchanged
                 && l.live(time)
                 && data.profile_enabled(&l.email)

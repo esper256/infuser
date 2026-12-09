@@ -265,6 +265,9 @@ pub(crate) fn record_candidates(
     for (app, promotion) in &data.pending_promotions {
         protected.insert(format!("{app}/{}", promotion.build));
     }
+    for (app, beta) in &data.betas {
+        protected.insert(format!("{app}/{}", beta.build));
+    }
     for launch in data.launches.values().filter(|launch| launch.live(time)) {
         protected.insert(format!("{}/{}", launch.app, launch.build));
     }
