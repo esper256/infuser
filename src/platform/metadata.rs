@@ -73,16 +73,16 @@ pub(super) fn initialize(c: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Use `author_models` when that column is set. A null list falls back to the
-/// legacy column so existing rows need no backfill. If both are set and the
-/// first list item differs, an older binary wrote `author_model` after a
-/// rollback; trust that single model.
+/// A null `author_models` column falls back to the legacy column. A non-empty
+/// list with a null legacy column was cleared by an older binary. If both are
+/// set and the first item differs, the legacy column wins as one model.
 fn reconcile_models(
     stored: Option<String>,
     legacy: Option<String>,
 ) -> (Vec<String>, Option<String>) {
     let list = stored.and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok());
     let models = match (list, legacy) {
+        (Some(models), None) if !models.is_empty() => Vec::new(),
         (Some(models), Some(mirror))
             if models.first().map(String::as_str) != Some(mirror.as_str()) =>
         {

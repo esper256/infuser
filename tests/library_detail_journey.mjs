@@ -105,6 +105,7 @@ try {
  await page.setViewportSize(previousViewport);
  delete game.input_methods;await page.evaluate(()=>refreshTestLibrary());
  game.author_models=['Claude Opus 4.6','GPT-5.4'];game.engine='godot';await page.evaluate(()=>refreshTestLibrary());
+ assert.equal(await dialog.locator('.game-build-meta').getAttribute('aria-label'),'Made with');
  assert.equal(await dialog.locator('.game-build-meta dt').nth(0).textContent(),'Models');
  assert.equal(await dialog.locator('.game-build-meta dd').nth(0).textContent(),'Claude Opus 4.6 · GPT-5.4');
  assert.equal(await dialog.locator('.game-build-meta dt').nth(1).textContent(),'Engine');
@@ -114,13 +115,13 @@ try {
    game.engine=id;await page.evaluate(()=>refreshTestLibrary());
    assert.equal(await dialog.locator('.game-build-meta dd').nth(1).textContent(),label,id);
  }
+ game.author_models=[];await page.evaluate(()=>refreshTestLibrary());
+ assert.equal(await dialog.locator('.game-build-meta').getAttribute('aria-label'),'Made with');
+ assert.equal(await dialog.locator('.game-build-meta dt').textContent(),'Engine');
  game.author_models=['Claude Opus 4.6'];delete game.engine;await page.evaluate(()=>refreshTestLibrary());
  assert.equal(await dialog.locator('.game-build-meta dt').textContent(),'Model');
  assert.equal(await dialog.locator('.game-build-meta dd').textContent(),'Claude Opus 4.6');
- delete game.author_models;game.author_model='GPT-5.4';await page.evaluate(()=>refreshTestLibrary());
- assert.equal(await dialog.locator('.game-build-meta dt').textContent(),'Model');
- assert.equal(await dialog.locator('.game-build-meta dd').textContent(),'GPT-5.4');
- delete game.author_model;await page.evaluate(()=>refreshTestLibrary());
+ delete game.author_models;await page.evaluate(()=>refreshTestLibrary());
  assert.equal(await dialog.locator('.game-build-meta').count(),0);
  await close();
  // The two launch destinations share one card and resolve to different endpoints.

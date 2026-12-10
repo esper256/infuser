@@ -12,6 +12,13 @@ fn valid_author_model(model: &str) -> bool {
         && !model.chars().any(char::is_control)
 }
 
+fn distinct<T: PartialEq>(items: &[T]) -> bool {
+    items
+        .iter()
+        .enumerate()
+        .all(|(index, item)| !items[..index].contains(item))
+}
+
 pub(super) fn title<'a>(data: &'a platform::Data, app: &str, fallback: &'a str) -> &'a str {
     data.metadata
         .get(app)
@@ -164,9 +171,8 @@ pub(super) async fn patch_metadata(
             methods.len() <= INPUT_METHODS.len()
                 && methods
                     .iter()
-                    .enumerate()
-                    .all(|(index, method)| INPUT_METHODS.contains(&method.as_str())
-                        && !methods[..index].contains(method)),
+                    .all(|method| INPUT_METHODS.contains(&method.as_str()))
+                && distinct(methods),
             fault(
                 422,
                 "input_methods must contain distinct supported input methods"
@@ -244,10 +250,7 @@ pub(super) async fn patch_metadata(
         ensure!(
             models.len() <= AUTHOR_MODELS_MAX
                 && models.iter().all(|model| valid_author_model(model))
-                && models
-                    .iter()
-                    .enumerate()
-                    .all(|(index, model)| !models[..index].contains(model)),
+                && distinct(models),
             fault(
                 422,
                 "author_models must contain at most 10 distinct models of 1–120 characters without control characters"

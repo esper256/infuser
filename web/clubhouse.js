@@ -574,15 +574,14 @@ function renderGameDetail(){
     playing.append(el('h3','Playing now'),playerRows(game,players,info));info.append(playing);
   }
   const buildMeta=[];
-  const listed=Array.isArray(game.author_models)?game.author_models:[];
-  const models=listed.length?listed:game.author_model?[game.author_model]:[];
+  const models=Array.isArray(game.author_models)?game.author_models:[];
   if(models.length)buildMeta.push([models.length>1?'Models':'Model',models.join(' · ')]);
   const engineNames={bevy:'Bevy',godot:'Godot',unity:'Unity',threejs:'Three.js',html:'Plain HTML/JS',other:'Other'};
   if(Object.hasOwn(engineNames,game.engine||''))buildMeta.push(['Engine',engineNames[game.engine]]);
   if(game.effort_level)buildMeta.push(['Effort',game.effort_level]);
   if(Number.isInteger(game.estimated_prompts)&&game.estimated_prompts>0)buildMeta.push(['Est. prompts',game.estimated_prompts.toLocaleString()]);
   if(buildMeta.length){
-    const metaList=el('dl',undefined,'game-build-meta');metaList.setAttribute('aria-label','Model authorship');
+    const metaList=el('dl',undefined,'game-build-meta');metaList.setAttribute('aria-label','Made with');
     for(const [label,value] of buildMeta){
       const item=el('div');item.append(el('dt',label),el('dd',value));metaList.append(item);
     }

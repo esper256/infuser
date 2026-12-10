@@ -739,6 +739,15 @@ async fn card_art_preserves_builds_and_supports_independent_presentation_updates
     );
     assert_eq!(library_models["apps"][0]["author_model"], "GPT-5.4");
     assert_eq!(library_models["apps"][0]["engine"], "godot");
+    let kept_engine = json_ok(publisher(Method::PATCH, metadata_path).json(&json!({
+        "author_models": ["Claude Opus 4.6", "GPT-5.4"]
+    })))
+    .await?;
+    assert_eq!(
+        kept_engine["author_models"],
+        json!(["Claude Opus 4.6", "GPT-5.4"])
+    );
+    assert_eq!(kept_engine["engine"], "godot");
     for engine in ["bevy", "godot", "unity", "threejs", "html", "other"] {
         assert_eq!(
             json_ok(publisher(Method::PATCH, metadata_path).json(&json!({"engine": engine})))
@@ -875,6 +884,18 @@ async fn card_art_preserves_builds_and_supports_independent_presentation_updates
         json!(["Claude Opus 4.6", "GPT-5.4"])
     );
     assert_eq!(agreed["author_model"], "Claude Opus 4.6");
+    conn.execute(
+        "UPDATE game_metadata SET author_model=NULL WHERE app='pond'",
+        [],
+    )?;
+    let cleared_mirror = json_ok(publisher(Method::GET, metadata_path)).await?;
+    assert_eq!(cleared_mirror["author_models"], json!([]));
+    assert!(cleared_mirror["author_model"].is_null());
+    assert!(
+        platform::Database::open(temp.path())?.read()?.metadata["pond"]
+            .author_models
+            .is_empty()
+    );
     conn.execute(
         "UPDATE game_metadata SET author_model='Older binary' WHERE app='pond'",
         [],
