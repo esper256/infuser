@@ -1784,9 +1784,18 @@ async fn credentials(State(p): State<Platform>, h: HeaderMap) -> Answer {
         !inspecting,
         fault(403, "Inspection does not expose credentials.")
     );
-    Ok(reply(
-        json!({"credentials":data.credentials.iter().filter(|(_,c)| data.can_manage_credential(&email, c)).map(|(id,c)|json!({"id":id,"app":c.app,"role":c.role,"label":c.label})).collect::<Vec<_>>()}),
-    ))
+    let mut rows: Vec<_> = data
+        .credentials
+        .iter()
+        .filter(|(_, c)| data.can_manage_credential(&email, c))
+        .map(|(id, c)| {
+            json!({"id":id,"app":c.app,"role":c.role,"label":c.label,"created":c.created})
+        })
+        .collect();
+    rows.sort_by_key(|row| {
+        platform::admin_credential_rank(row.get("created").and_then(Value::as_u64))
+    });
+    Ok(reply(json!({"credentials": rows})))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
