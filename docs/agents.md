@@ -221,12 +221,17 @@ for artwork and updates. Cover, description, and Library-title edits do not requ
 a new build.
 
 Optionally, if `capabilities.game_metadata` advertises `author_model_max_chars`,
-you may also record `author_model`, `effort_level`, and cumulative
-`estimated_prompts` through the [metadata API](game-metadata.md#model-authorship-optional).
+you may also record model authorship and an engine family through the
+[metadata API](game-metadata.md#model-authorship-optional).
+`author_models` replaces the whole list. On an update, read the existing list
+and add the models you used; do not overwrite it with only the current model.
+`author_model` still sets that list to one model. Do not send both in one patch.
+`engine` is one ID from `game_metadata.engines`: the engine family, not a
+version or a publishing path, and separate from `supported_engines`.
 **Only set fields you actually know** from your runtime context or the user;
 omit any field you are unsure about rather than guessing or writing placeholders
-like `"unknown"`. On updates, read existing `estimated_prompts` first and add
-your new prompts to keep the total cumulative.
+like `"unknown"`. Do not guess the model name. On updates, read existing
+`estimated_prompts` first and add your new prompts to keep the total cumulative.
 
 **Next:** publish using the command from your recipe, then verify and hand off below.
 

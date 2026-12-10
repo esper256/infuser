@@ -103,7 +103,26 @@ try {
  await page.setViewportSize({width:320,height:640});
  assert(await dialog.locator('.detail-input-methods').evaluate(row=>row.scrollWidth<=row.clientWidth));
  await page.setViewportSize(previousViewport);
- delete game.input_methods;await page.evaluate(()=>refreshTestLibrary());await close();
+ delete game.input_methods;await page.evaluate(()=>refreshTestLibrary());
+ game.author_models=['Claude Opus 4.6','GPT-5.4'];game.engine='godot';await page.evaluate(()=>refreshTestLibrary());
+ assert.equal(await dialog.locator('.game-build-meta dt').nth(0).textContent(),'Models');
+ assert.equal(await dialog.locator('.game-build-meta dd').nth(0).textContent(),'Claude Opus 4.6 · GPT-5.4');
+ assert.equal(await dialog.locator('.game-build-meta dt').nth(1).textContent(),'Engine');
+ assert.equal(await dialog.locator('.game-build-meta dd').nth(1).textContent(),'Godot');
+ const engineLabels={bevy:'Bevy',godot:'Godot',unity:'Unity',threejs:'Three.js',html:'Plain HTML/JS',other:'Other'};
+ for(const [id,label] of Object.entries(engineLabels)){
+   game.engine=id;await page.evaluate(()=>refreshTestLibrary());
+   assert.equal(await dialog.locator('.game-build-meta dd').nth(1).textContent(),label,id);
+ }
+ game.author_models=['Claude Opus 4.6'];delete game.engine;await page.evaluate(()=>refreshTestLibrary());
+ assert.equal(await dialog.locator('.game-build-meta dt').textContent(),'Model');
+ assert.equal(await dialog.locator('.game-build-meta dd').textContent(),'Claude Opus 4.6');
+ delete game.author_models;game.author_model='GPT-5.4';await page.evaluate(()=>refreshTestLibrary());
+ assert.equal(await dialog.locator('.game-build-meta dt').textContent(),'Model');
+ assert.equal(await dialog.locator('.game-build-meta dd').textContent(),'GPT-5.4');
+ delete game.author_model;await page.evaluate(()=>refreshTestLibrary());
+ assert.equal(await dialog.locator('.game-build-meta').count(),0);
+ await close();
  // The two launch destinations share one card and resolve to different endpoints.
  await page.evaluate(()=>Object.defineProperties(navigator,{
    userAgentData:{configurable:true,value:{platform:'Linux'}},platform:{configurable:true,value:'Linux x86_64'}

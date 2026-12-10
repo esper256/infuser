@@ -574,7 +574,11 @@ function renderGameDetail(){
     playing.append(el('h3','Playing now'),playerRows(game,players,info));info.append(playing);
   }
   const buildMeta=[];
-  if(game.author_model)buildMeta.push(['Model',game.author_model]);
+  const listed=Array.isArray(game.author_models)?game.author_models:[];
+  const models=listed.length?listed:game.author_model?[game.author_model]:[];
+  if(models.length)buildMeta.push([models.length>1?'Models':'Model',models.join(' · ')]);
+  const engineNames={bevy:'Bevy',godot:'Godot',unity:'Unity',threejs:'Three.js',html:'Plain HTML/JS',other:'Other'};
+  if(Object.hasOwn(engineNames,game.engine||''))buildMeta.push(['Engine',engineNames[game.engine]]);
   if(game.effort_level)buildMeta.push(['Effort',game.effort_level]);
   if(Number.isInteger(game.estimated_prompts)&&game.estimated_prompts>0)buildMeta.push(['Est. prompts',game.estimated_prompts.toLocaleString()]);
   if(buildMeta.length){

@@ -2,6 +2,15 @@ use super::*;
 
 pub(super) const INPUT_METHODS: &[&str] =
     &["keyboard", "mouse", "keyboard_mouse", "touch", "gamepad"];
+pub(super) const ENGINES: &[&str] = &["bevy", "godot", "unity", "threejs", "html", "other"];
+pub(super) const AUTHOR_MODEL_MAX_CHARS: usize = 120;
+pub(super) const AUTHOR_MODELS_MAX: usize = 10;
+
+fn valid_author_model(model: &str) -> bool {
+    !model.is_empty()
+        && model.chars().count() <= AUTHOR_MODEL_MAX_CHARS
+        && !model.chars().any(char::is_control)
+}
 
 pub(super) fn title<'a>(data: &'a platform::Data, app: &str, fallback: &'a str) -> &'a str {
     data.metadata
@@ -29,7 +38,8 @@ fn view(d: &platform::Data, app: &str, root: &std::path::Path) -> Result<Value> 
         json!({"app_id":app,"private_group":d.groups.app(app),"build":active.build,"listed":active.listed,
         "title":title(d,app,&build.manifest.title),"title_override":metadata.title,"title_locked":metadata.title_locked,"orientation":build.manifest.orientation,
         "description":metadata.description,"input_methods":metadata.input_methods,
-        "author_model":metadata.author_model,"effort_level":metadata.effort_level,"estimated_prompts":metadata.estimated_prompts,
+        "author_models":metadata.author_models,"author_model":metadata.author_model,"engine":metadata.engine,
+        "effort_level":metadata.effort_level,"estimated_prompts":metadata.estimated_prompts,
         "art_prompt":metadata.art_prompt,"art_prompt_revision":prompt_revision,"art_prompt_pending":prompt_pending,
         "card_art_url":card_art::url(app,&active.build,build,d.metadata.get(app),root),
         "card_art_override":metadata.card_art_revision,"updated":metadata.updated,
@@ -69,7 +79,9 @@ pub(super) async fn list_metadata(State(p): State<Platform>, h: HeaderMap) -> An
         .collect::<Result<Vec<_>>>()?;
     Ok(reply(
         json!({"version":1,"apps":apps,"description_max_chars":2000,
-        "art_prompt_max_chars":4000,"author_model_max_chars":120,"effort_level_max_chars":40,"estimated_prompts_max":1_000_000,"card_art":crate::card_art::capabilities()}),
+        "art_prompt_max_chars":4000,"author_model_max_chars":AUTHOR_MODEL_MAX_CHARS,
+        "author_models":{"max_items":AUTHOR_MODELS_MAX,"max_chars":AUTHOR_MODEL_MAX_CHARS},
+        "engines":ENGINES,"effort_level_max_chars":40,"estimated_prompts_max":1_000_000,"card_art":crate::card_art::capabilities()}),
     ))
 }
 
@@ -93,6 +105,10 @@ pub(super) struct Patch {
     art_prompt: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_text")]
     author_model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present_methods")]
+    author_models: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "present_text")]
+    engine: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_text")]
     effort_level: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_u32")]
@@ -129,13 +145,19 @@ pub(super) async fn patch_metadata(
             || body.description.is_some()
             || body.art_prompt.is_some()
             || body.author_model.is_some()
+            || body.author_models.is_some()
+            || body.engine.is_some()
             || body.effort_level.is_some()
             || body.estimated_prompts.is_some()
             || body.input_methods.is_some(),
         fault(
             400,
-            "provide title, description, art_prompt, author_model, effort_level, estimated_prompts, or input_methods; null clears that field"
+            "provide title, description, art_prompt, author_model, author_models, engine, effort_level, estimated_prompts, or input_methods; null clears that field"
         )
+    );
+    ensure!(
+        body.author_model.is_none() || body.author_models.is_none(),
+        fault(400, "send author_model or author_models, not both")
     );
     if let Some(methods) = &body.input_methods {
         ensure!(
@@ -164,6 +186,13 @@ pub(super) async fn patch_metadata(
         .author_model
         .as_ref()
         .map(|v| v.as_deref().map(str::trim));
+    let author_models = body.author_models.as_ref().map(|models| {
+        models
+            .iter()
+            .map(|model| model.trim().to_owned())
+            .collect::<Vec<_>>()
+    });
+    let engine = body.engine.as_ref().map(|value| value.as_deref());
     let effort_level = body
         .effort_level
         .as_ref()
@@ -204,12 +233,33 @@ pub(super) async fn patch_metadata(
     }
     if let Some(Some(model)) = author_model {
         ensure!(
-            !model.is_empty()
-                && model.chars().count() <= 120
-                && !model.chars().any(char::is_control),
+            valid_author_model(model),
             fault(
                 422,
                 "author_model must be 1–120 characters without control characters"
+            )
+        );
+    }
+    if let Some(models) = &author_models {
+        ensure!(
+            models.len() <= AUTHOR_MODELS_MAX
+                && models.iter().all(|model| valid_author_model(model))
+                && models
+                    .iter()
+                    .enumerate()
+                    .all(|(index, model)| !models[..index].contains(model)),
+            fault(
+                422,
+                "author_models must contain at most 10 distinct models of 1–120 characters without control characters"
+            )
+        );
+    }
+    if let Some(Some(engine)) = engine {
+        ensure!(
+            ENGINES.contains(&engine),
+            fault(
+                422,
+                "engine must be bevy, godot, unity, threejs, html, or other"
             )
         );
     }
@@ -240,6 +290,8 @@ pub(super) async fn patch_metadata(
             description,
             art_prompt,
             author_model,
+            author_models: author_models.as_deref(),
+            engine,
             effort_level,
             estimated_prompts,
             input_methods: body.input_methods.as_deref(),

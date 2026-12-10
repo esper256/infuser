@@ -16,6 +16,12 @@ pub struct GameMetadata {
     pub title_locked: bool,
     #[serde(default)]
     pub author_model: Option<String>,
+    /// Models that built or updated the game. Empty when none are recorded.
+    /// `author_model` is the first entry, kept for older readers.
+    #[serde(default)]
+    pub author_models: Vec<String>,
+    #[serde(default)]
+    pub engine: Option<String>,
     #[serde(default)]
     pub effort_level: Option<String>,
     #[serde(default)]
@@ -41,6 +47,8 @@ pub(super) fn initialize(c: &Connection) -> Result<()> {
         "art_prompt",
         "art_prompt_completed_revision",
         "author_model",
+        "author_models",
+        "engine",
         "effort_level",
     ] {
         if !columns.iter().any(|column| column == name) {
@@ -65,9 +73,33 @@ pub(super) fn initialize(c: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Use `author_models` when that column is set. A null list falls back to the
+/// legacy column so existing rows need no backfill. If both are set and the
+/// first list item differs, an older binary wrote `author_model` after a
+/// rollback; trust that single model.
+fn reconcile_models(
+    stored: Option<String>,
+    legacy: Option<String>,
+) -> (Vec<String>, Option<String>) {
+    let list = stored.and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok());
+    let models = match (list, legacy) {
+        (Some(models), Some(mirror))
+            if models.first().map(String::as_str) != Some(mirror.as_str()) =>
+        {
+            vec![mirror]
+        }
+        (Some(models), _) => models,
+        (None, Some(mirror)) => vec![mirror],
+        (None, None) => Vec::new(),
+    };
+    let author_model = models.first().cloned();
+    (models, author_model)
+}
+
 pub(super) fn read(c: &Connection) -> Result<BTreeMap<String, GameMetadata>> {
-    let mut statement = c.prepare("SELECT app,title,card_art_revision,COALESCE(length(card_art),0),updated,description,art_prompt,art_prompt_completed_revision,title_locked,author_model,effort_level,estimated_prompts,input_methods FROM game_metadata")?;
+    let mut statement = c.prepare("SELECT app,title,card_art_revision,COALESCE(length(card_art),0),updated,description,art_prompt,art_prompt_completed_revision,title_locked,author_model,effort_level,estimated_prompts,input_methods,author_models,engine FROM game_metadata")?;
     let rows = statement.query_map([], |r| {
+        let (author_models, author_model) = reconcile_models(r.get(13)?, r.get(9)?);
         Ok((
             r.get(0)?,
             GameMetadata {
@@ -83,7 +115,9 @@ pub(super) fn read(c: &Connection) -> Result<BTreeMap<String, GameMetadata>> {
                 card_art_bytes: r.get(3)?,
                 updated: r.get(4)?,
                 title_locked: r.get::<_, i64>(8)? != 0,
-                author_model: r.get(9)?,
+                author_model,
+                author_models,
+                engine: r.get(14)?,
                 effort_level: r.get(10)?,
                 estimated_prompts: r
                     .get::<_, Option<i64>>(11)?
@@ -100,6 +134,8 @@ pub struct MetadataUpdate<'a> {
     pub description: Option<Option<&'a str>>,
     pub art_prompt: Option<Option<&'a str>>,
     pub author_model: Option<Option<&'a str>>,
+    pub author_models: Option<&'a [String]>,
+    pub engine: Option<Option<&'a str>>,
     pub effort_level: Option<Option<&'a str>>,
     pub estimated_prompts: Option<Option<u32>>,
     pub input_methods: Option<&'a [String]>,
@@ -108,6 +144,19 @@ pub struct MetadataUpdate<'a> {
     pub complete_prompt: Option<&'a str>,
     /// Admin rename. Publisher title edits cannot set or clear the lock.
     pub override_lock: bool,
+}
+
+fn write_models(tx: &Transaction<'_>, app: &str, models: &[String]) -> Result<()> {
+    let encoded = if models.is_empty() {
+        None
+    } else {
+        Some(serde_json::to_string(models)?)
+    };
+    tx.execute(
+        "UPDATE game_metadata SET author_models=?2,author_model=?3,updated=?4 WHERE app=?1",
+        params![app, encoded, models.first().map(String::as_str), now()],
+    )?;
+    Ok(())
 }
 
 impl Database {
@@ -194,10 +243,18 @@ impl Database {
                 params![app, prompt, now()],
             )?;
         }
-        if let Some(author_model) = update.author_model {
+        if let Some(models) = update.author_models {
+            write_models(&tx, app, models)?;
+        } else if let Some(author_model) = update.author_model {
+            let models = author_model
+                .map(|model| vec![model.to_owned()])
+                .unwrap_or_default();
+            write_models(&tx, app, &models)?;
+        }
+        if let Some(engine) = update.engine {
             tx.execute(
-                "UPDATE game_metadata SET author_model=?2,updated=?3 WHERE app=?1",
-                params![app, author_model, now()],
+                "UPDATE game_metadata SET engine=?2,updated=?3 WHERE app=?1",
+                params![app, engine, now()],
             )?;
         }
         if let Some(effort_level) = update.effort_level {
