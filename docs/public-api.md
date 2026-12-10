@@ -131,12 +131,20 @@ manifest title over it. Description accepts
 `art_prompt` (up to 4000 characters, or null to cancel) stores a private pending
 art request when `game_metadata.art_prompt_max_chars` is advertised. Prompts are
 not included in player responses. Optional model authorship fields —
-`author_model` (1–120 characters), `effort_level` (1–40 characters), and
-cumulative `estimated_prompts` (integer `1`–`1000000`), each nullable to clear —
-are accepted when advertised in `game_metadata` and shown on the Library game
-detail popup; agents should omit any field they do not reliably know rather than
-guessing. Descriptions, model authorship, prompts, and overrides survive
-later publications; none requires a manifest field.
+`author_models` (up to 10 distinct names, each 1–120 characters; the patch
+replaces the whole list, so an update reads the existing list and adds the
+models it used), `author_model` (one name, which replaces that list; do not
+send both in one patch), `effort_level` (1–40 characters), and cumulative
+`estimated_prompts` (integer `1`–`1000000`), each nullable to clear — are
+accepted when `game_metadata` advertises them and shown on the Library game
+detail popup. `engine` is one ID from `game_metadata.engines` (`bevy`, `godot`,
+`unity`, `threejs`, `html`, `other`): the engine family, not a version or the
+publishing path, and separate from `supported_engines`. Omit any field you do
+not reliably know rather than guessing, including the model name. Descriptions,
+model authorship, engine, prompts, and overrides survive later publications;
+none requires a manifest field. The all-games metadata list advertises the same
+`author_models` limits and `engines`, and each game includes `author_models`,
+`author_model`, and `engine`.
 
 Publishing keys inherit their creator’s [private group](private-groups.md).
 Manifests cannot choose or change a group.

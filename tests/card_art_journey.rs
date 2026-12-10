@@ -411,6 +411,12 @@ async fn card_art_preserves_builds_and_supports_independent_presentation_updates
     assert_eq!(caps["game_metadata"]["description_max_chars"], 2000);
     assert_eq!(caps["game_metadata"]["art_prompt_max_chars"], 4000);
     assert_eq!(caps["game_metadata"]["author_model_max_chars"], 120);
+    assert_eq!(caps["game_metadata"]["author_models"]["max_items"], 10);
+    assert_eq!(caps["game_metadata"]["author_models"]["max_chars"], 120);
+    assert_eq!(
+        caps["game_metadata"]["engines"],
+        json!(["bevy", "godot", "unity", "threejs", "html", "other"])
+    );
     assert_eq!(caps["game_metadata"]["effort_level_max_chars"], 40);
     assert_eq!(caps["game_metadata"]["estimated_prompts_max"], 1_000_000);
     let metadata_path = "/api/publisher/apps/pond/metadata";
@@ -461,10 +467,11 @@ async fn card_art_preserves_builds_and_supports_independent_presentation_updates
             .status(),
         401
     );
-    assert_eq!(
-        json_ok(publisher(Method::GET, metadata_path)).await?["build"],
-        "without-art"
-    );
+    let initial = json_ok(publisher(Method::GET, metadata_path)).await?;
+    assert_eq!(initial["build"], "without-art");
+    assert_eq!(initial["author_models"], json!([]));
+    assert!(initial["author_model"].is_null());
+    assert!(initial["engine"].is_null());
     for title in [" ".to_string(), "x".repeat(81), "Bad\nTitle".to_string()] {
         assert_eq!(
             publisher(Method::PATCH, metadata_path)
@@ -617,6 +624,14 @@ async fn card_art_preserves_builds_and_supports_independent_presentation_updates
         json!({"author_model": "   "}),
         json!({"author_model": "m".repeat(121)}),
         json!({"author_model": "Bad\nModel"}),
+        json!({"author_models": ["  "]}),
+        json!({"author_models": ["m".repeat(121)]}),
+        json!({"author_models": ["Bad\nModel"]}),
+        json!({"author_models": ["Claude", " Claude "]}),
+        json!({"author_models": (0..11).map(|i| format!("model-{i}")).collect::<Vec<_>>()}),
+        json!({"engine": "unreal"}),
+        json!({"engine": ""}),
+        json!({"engine": " godot"}),
         json!({"effort_level": " "}),
         json!({"effort_level": "e".repeat(41)}),
         json!({"effort_level": "hi\tgh"}),
@@ -641,7 +656,9 @@ async fn card_art_preserves_builds_and_supports_independent_presentation_updates
         "estimated_prompts": 14
     })))
     .await?;
+    assert_eq!(authored["author_models"], json!(["Claude Opus 4.6"]));
     assert_eq!(authored["author_model"], "Claude Opus 4.6");
+    assert!(authored["engine"].is_null());
     assert_eq!(authored["effort_level"], "high");
     assert_eq!(authored["estimated_prompts"], 14);
     assert_eq!(
@@ -652,11 +669,17 @@ async fn card_art_preserves_builds_and_supports_independent_presentation_updates
     let updated_prompts =
         json_ok(publisher(Method::PATCH, metadata_path).json(&json!({"estimated_prompts": 19})))
             .await?;
+    assert_eq!(updated_prompts["author_models"], json!(["Claude Opus 4.6"]));
     assert_eq!(updated_prompts["author_model"], "Claude Opus 4.6");
     assert_eq!(updated_prompts["effort_level"], "high");
     assert_eq!(updated_prompts["estimated_prompts"], 19);
     let lib_authored = json_ok(member("/api/library", "user")).await?;
+    assert_eq!(
+        lib_authored["apps"][0]["author_models"],
+        json!(["Claude Opus 4.6"])
+    );
     assert_eq!(lib_authored["apps"][0]["author_model"], "Claude Opus 4.6");
+    assert!(lib_authored["apps"][0]["engine"].is_null());
     assert_eq!(lib_authored["apps"][0]["effort_level"], "high");
     assert_eq!(
         lib_authored["apps"][0]["input_methods"],
@@ -665,9 +688,14 @@ async fn card_art_preserves_builds_and_supports_independent_presentation_updates
     assert_eq!(lib_authored["apps"][0]["estimated_prompts"], 19);
     let reopened_authored = platform::Database::open(temp.path())?.read()?;
     assert_eq!(
+        reopened_authored.metadata["pond"].author_models,
+        vec!["Claude Opus 4.6".to_string()]
+    );
+    assert_eq!(
         reopened_authored.metadata["pond"].author_model.as_deref(),
         Some("Claude Opus 4.6")
     );
+    assert!(reopened_authored.metadata["pond"].engine.is_none());
     assert_eq!(
         reopened_authored.metadata["pond"].effort_level.as_deref(),
         Some("high")
@@ -686,6 +714,205 @@ async fn card_art_preserves_builds_and_supports_independent_presentation_updates
         json_ok(publisher(Method::PATCH, metadata_path).json(&json!({"input_methods":null})))
             .await?;
     assert_eq!(cleared["input_methods"], json!([]));
+    // `author_models` replaces the whole list. One `author_model` does the same
+    // for a single name and mirrors into the legacy column. Engine is omitted
+    // to keep, and null to clear.
+    let listed = json_ok(publisher(Method::PATCH, metadata_path).json(&json!({
+        "author_models": ["  GPT-5.4  ", "Claude Opus 4.6"],
+        "engine": "godot"
+    })))
+    .await?;
+    assert_eq!(
+        listed["author_models"],
+        json!(["GPT-5.4", "Claude Opus 4.6"])
+    );
+    assert_eq!(listed["author_model"], "GPT-5.4");
+    assert_eq!(listed["engine"], "godot");
+    assert_eq!(listed["estimated_prompts"], 19);
+    let read_back = json_ok(publisher(Method::GET, metadata_path)).await?;
+    assert_eq!(read_back["author_models"], listed["author_models"]);
+    assert_eq!(read_back["engine"], "godot");
+    let library_models = json_ok(member("/api/library", "user")).await?;
+    assert_eq!(
+        library_models["apps"][0]["author_models"],
+        json!(["GPT-5.4", "Claude Opus 4.6"])
+    );
+    assert_eq!(library_models["apps"][0]["author_model"], "GPT-5.4");
+    assert_eq!(library_models["apps"][0]["engine"], "godot");
+    let kept_engine = json_ok(publisher(Method::PATCH, metadata_path).json(&json!({
+        "author_models": ["Claude Opus 4.6", "GPT-5.4"]
+    })))
+    .await?;
+    assert_eq!(
+        kept_engine["author_models"],
+        json!(["Claude Opus 4.6", "GPT-5.4"])
+    );
+    assert_eq!(kept_engine["engine"], "godot");
+    for engine in ["bevy", "godot", "unity", "threejs", "html", "other"] {
+        assert_eq!(
+            json_ok(publisher(Method::PATCH, metadata_path).json(&json!({"engine": engine})))
+                .await?["engine"],
+            engine
+        );
+    }
+    for rejected in ["unreal", "", " godot", "Bevy"] {
+        assert_eq!(
+            publisher(Method::PATCH, metadata_path)
+                .json(&json!({"engine": rejected}))
+                .send()
+                .await?
+                .status(),
+            422
+        );
+    }
+    assert_eq!(
+        json_ok(publisher(Method::GET, metadata_path)).await?["engine"],
+        "other",
+        "an invalid engine leaves the stored id"
+    );
+    let mirrored = json_ok(
+        publisher(Method::PATCH, metadata_path).json(&json!({"author_model": "  Solo Model  "})),
+    )
+    .await?;
+    assert_eq!(mirrored["author_models"], json!(["Solo Model"]));
+    assert_eq!(mirrored["author_model"], "Solo Model");
+    assert_eq!(mirrored["engine"], "other");
+    let mirror_check = rusqlite::Connection::open(temp.path().join("platform.sqlite"))?;
+    mirror_check.busy_timeout(std::time::Duration::from_secs(5))?;
+    let (stored, legacy): (Option<String>, Option<String>) = mirror_check.query_row(
+        "SELECT author_models, author_model FROM game_metadata WHERE app='pond'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(stored.as_deref(), Some(r#"["Solo Model"]"#));
+    assert_eq!(legacy.as_deref(), Some("Solo Model"));
+    for both in [
+        json!({"author_model": "A", "author_models": ["B"]}),
+        json!({"author_model": null, "author_models": []}),
+    ] {
+        assert_eq!(
+            publisher(Method::PATCH, metadata_path)
+                .json(&both)
+                .send()
+                .await?
+                .status(),
+            400
+        );
+    }
+    assert_eq!(
+        json_ok(publisher(Method::GET, metadata_path)).await?["author_model"],
+        "Solo Model"
+    );
+    let cleared_models =
+        json_ok(publisher(Method::PATCH, metadata_path).json(&json!({"author_models": null})))
+            .await?;
+    assert_eq!(cleared_models["author_models"], json!([]));
+    assert!(cleared_models["author_model"].is_null());
+    assert_eq!(cleared_models["engine"], "other");
+    json_ok(publisher(Method::PATCH, metadata_path).json(&json!({"author_models": ["One"]})))
+        .await?;
+    let cleared_models =
+        json_ok(publisher(Method::PATCH, metadata_path).json(&json!({"author_models": []})))
+            .await?;
+    assert_eq!(cleared_models["author_models"], json!([]));
+    assert!(cleared_models["author_model"].is_null());
+    json_ok(publisher(Method::PATCH, metadata_path).json(&json!({"author_model": "Solo"}))).await?;
+    let cleared_model =
+        json_ok(publisher(Method::PATCH, metadata_path).json(&json!({"author_model": null})))
+            .await?;
+    assert_eq!(cleared_model["author_models"], json!([]));
+    assert!(cleared_model["author_model"].is_null());
+    let saved = json_ok(publisher(Method::PATCH, metadata_path).json(&json!({
+        "author_models": ["Claude Opus 4.6", "GPT-5.4"],
+        "engine": "bevy"
+    })))
+    .await?;
+    assert_eq!(saved["author_model"], "Claude Opus 4.6");
+    let conn = rusqlite::Connection::open(temp.path().join("platform.sqlite"))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    let (stored, mirror, engine): (Option<String>, Option<String>, Option<String>) = conn
+        .query_row(
+            "SELECT author_models, author_model, engine FROM game_metadata WHERE app='pond'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+    assert_eq!(stored.as_deref(), Some(r#"["Claude Opus 4.6","GPT-5.4"]"#));
+    assert_eq!(mirror.as_deref(), Some("Claude Opus 4.6"));
+    assert_eq!(engine.as_deref(), Some("bevy"));
+    let reopened_models = platform::Database::open(temp.path())?.read()?;
+    assert_eq!(
+        reopened_models.metadata["pond"].author_models,
+        ["Claude Opus 4.6", "GPT-5.4"]
+    );
+    assert_eq!(
+        reopened_models.metadata["pond"].author_model.as_deref(),
+        Some("Claude Opus 4.6")
+    );
+    assert_eq!(
+        reopened_models.metadata["pond"].engine.as_deref(),
+        Some("bevy")
+    );
+    let cleared_engine =
+        json_ok(publisher(Method::PATCH, metadata_path).json(&json!({"engine": null}))).await?;
+    assert!(cleared_engine["engine"].is_null());
+    assert_eq!(
+        cleared_engine["author_models"],
+        json!(["Claude Opus 4.6", "GPT-5.4"])
+    );
+    json_ok(publisher(Method::PATCH, metadata_path).json(&json!({"engine": "bevy"}))).await?;
+    // A row from a build that only had the legacy column reads as one model.
+    conn.execute(
+        "UPDATE game_metadata SET author_models=NULL, author_model='Legacy only' WHERE app='pond'",
+        [],
+    )?;
+    let legacy = json_ok(publisher(Method::GET, metadata_path)).await?;
+    assert_eq!(legacy["author_models"], json!(["Legacy only"]));
+    assert_eq!(legacy["author_model"], "Legacy only");
+    assert_eq!(
+        platform::Database::open(temp.path())?.read()?.metadata["pond"].author_models,
+        ["Legacy only"]
+    );
+    // Matching columns keep the full list. A later legacy write of a different
+    // `author_model` wins as a one-element list.
+    conn.execute(
+        "UPDATE game_metadata SET author_models=?1, author_model='Claude Opus 4.6' WHERE app='pond'",
+        [r#"["Claude Opus 4.6","GPT-5.4"]"#],
+    )?;
+    let agreed = json_ok(publisher(Method::GET, metadata_path)).await?;
+    assert_eq!(
+        agreed["author_models"],
+        json!(["Claude Opus 4.6", "GPT-5.4"])
+    );
+    assert_eq!(agreed["author_model"], "Claude Opus 4.6");
+    conn.execute(
+        "UPDATE game_metadata SET author_model=NULL WHERE app='pond'",
+        [],
+    )?;
+    let cleared_mirror = json_ok(publisher(Method::GET, metadata_path)).await?;
+    assert_eq!(cleared_mirror["author_models"], json!([]));
+    assert!(cleared_mirror["author_model"].is_null());
+    assert!(
+        platform::Database::open(temp.path())?.read()?.metadata["pond"]
+            .author_models
+            .is_empty()
+    );
+    conn.execute(
+        "UPDATE game_metadata SET author_model='Older binary' WHERE app='pond'",
+        [],
+    )?;
+    let stale = json_ok(publisher(Method::GET, metadata_path)).await?;
+    assert_eq!(stale["author_models"], json!(["Older binary"]));
+    assert_eq!(stale["author_model"], "Older binary");
+    assert_eq!(stale["engine"], "bevy");
+    let reopened_stale = platform::Database::open(temp.path())?.read()?;
+    assert_eq!(
+        reopened_stale.metadata["pond"].author_models,
+        ["Older binary"]
+    );
+    assert_eq!(
+        reopened_stale.metadata["pond"].author_model.as_deref(),
+        Some("Older binary")
+    );
     let mut replacement = Vec::new();
     image_webp::WebPEncoder::new(&mut replacement).encode(
         &vec![17; 1024 * 1024 * 3],
@@ -835,6 +1062,15 @@ async fn card_art_preserves_builds_and_supports_independent_presentation_updates
     let all = json_ok(request(&service_token, Method::GET, "/api/metadata/apps")).await?;
     assert_eq!(all["apps"].as_array().unwrap().len(), 2);
     assert_eq!(all["apps"][0]["art_prompt"], brief);
+    assert_eq!(all["apps"][0]["author_models"], json!(["Older binary"]));
+    assert_eq!(all["apps"][0]["author_model"], "Older binary");
+    assert_eq!(all["apps"][0]["engine"], "bevy");
+    assert_eq!(all["author_models"]["max_items"], 10);
+    assert_eq!(all["author_models"]["max_chars"], 120);
+    assert_eq!(
+        all["engines"],
+        json!(["bevy", "godot", "unity", "threejs", "html", "other"])
+    );
     let library = json_ok(member("/api/library", "admin")).await?;
     for app in library["apps"].as_array().unwrap() {
         assert!(app.get("art_prompt").is_none());
