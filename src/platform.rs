@@ -57,6 +57,9 @@ pub struct Credential {
     pub hash: String,
     #[serde(default)]
     pub owner: Option<String>,
+    /// Unix seconds. Missing on credentials stored before this field existed.
+    #[serde(default)]
+    pub created: Option<u64>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SetupClaim {
@@ -1166,6 +1169,14 @@ pub fn member(config: &Config, email: &str, name: &str, admin: bool, enabled: bo
         Ok(())
     })
 }
+/// Newest credentials first. A missing time sorts after every timestamp.
+pub(crate) fn admin_credential_rank(created: Option<u64>) -> (bool, u64) {
+    match created {
+        Some(time) => (false, u64::MAX - time),
+        None => (true, 0),
+    }
+}
+
 pub fn credential(data: &mut Data, app: &str, role: &str, label: &str) -> Result<(String, String)> {
     ensure!(crate::config::slug(app), "invalid app id");
     ensure!(
@@ -1185,6 +1196,7 @@ pub fn credential(data: &mut Data, app: &str, role: &str, label: &str) -> Result
             label: label.into(),
             hash: hash(&token),
             owner: None,
+            created: Some(now()),
         },
     );
     Ok((id, token))
@@ -1235,5 +1247,37 @@ mod side_table_tests {
         let records: gifts::Records =
             serde_json::from_str(&side_document(&connection, "gifts", "{}").unwrap()).unwrap();
         assert!(records.gifts.is_empty());
+    }
+
+    #[test]
+    fn credentials_without_created_default_and_sort_newest_first() {
+        let legacy = r#"{"app":"pond","role":"publish","label":"Pond","hash":"abc"}"#;
+        let credential: Credential = serde_json::from_str(legacy).unwrap();
+        assert_eq!(credential.created, None);
+        let stored = serde_json::to_string(&credential).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Credential>(&stored).unwrap().created,
+            None
+        );
+        let stamped =
+            r#"{"app":"pond","role":"publish","label":"Pond","hash":"abc","created":1700000000}"#;
+        assert_eq!(
+            serde_json::from_str::<Credential>(stamped).unwrap().created,
+            Some(1_700_000_000)
+        );
+
+        let mut rows = [
+            ("old", Some(10_u64)),
+            ("missing-a", None),
+            ("new", Some(30)),
+            ("missing-b", None),
+            ("mid", Some(20)),
+            ("same", Some(30)),
+        ];
+        rows.sort_by_key(|(_, created)| admin_credential_rank(*created));
+        assert_eq!(
+            rows.map(|(label, _)| label),
+            ["new", "same", "mid", "old", "missing-a", "missing-b"]
+        );
     }
 }

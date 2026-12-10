@@ -1421,7 +1421,15 @@ async function adminRefresh(){
     row.append(label,actions);
     $('members').append(row);
   }
-  $('credentials').replaceChildren();for(const c of credentials.credentials){const row=el('div'),button=el('button','Revoke','secondary');row.append(el('span',c.label+' · '+c.app),button);button.onclick=async()=>{try{await api('/api/admin/credentials/'+c.id,{method:'DELETE'});await adminRefresh();}catch(error){showError(error);}};$('credentials').append(row);}
+  $('credentials').replaceChildren();
+  const passes=credentials.credentials.slice().sort((a,b)=>{
+    const left=Number.isInteger(a.created)?a.created:null,right=Number.isInteger(b.created)?b.created:null;
+    if(left==null&&right==null)return 0;
+    if(left==null)return 1;
+    if(right==null)return -1;
+    return right-left;
+  });
+  for(const c of passes){const row=el('div'),button=el('button','Revoke','secondary');const when=Number.isInteger(c.created)?' · '+new Date(c.created*1000).toLocaleString(undefined,{dateStyle:'short',timeStyle:'short'}):'';row.append(el('span',c.label+' · '+c.app+' · '+String(c.id).slice(0,8)+when),button);button.onclick=async()=>{try{await api('/api/admin/credentials/'+c.id,{method:'DELETE'});await adminRefresh();}catch(error){showError(error);}};$('credentials').append(row);}
   await Promise.all([loadGameTools(),loadHouseCallTools()]);
 }
 async function loadOperatorMembers(){

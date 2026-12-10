@@ -1114,14 +1114,22 @@ impl Platform {
                     f.sync_all()?;
                     token
                 };
+                let id = format!("server-{app}");
+                // Rewriting the same server pass keeps the original created time.
+                let created = d
+                    .credentials
+                    .get(&id)
+                    .map(|existing| existing.created)
+                    .unwrap_or_else(|| Some(now()));
                 d.credentials.insert(
-                    format!("server-{app}"),
+                    id,
                     platform::Credential {
                         app: app.into(),
                         role: "server".into(),
                         label: "container admission".into(),
                         hash: hash(&token),
                         owner: None,
+                        created,
                     },
                 );
                 self.controller.register(app, server)?;
