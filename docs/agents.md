@@ -351,7 +351,7 @@ publish the build before using them.
 
 ## Later updates
 
-Each app keeps at most 12 builds. Creating another retires the oldest build
+Each app keeps at most 12 builds. A valid create at that cap retires the oldest build
 storage cleanup would already remove, without waiting out the seven-day draft
 age or the 24-hour grace, including while cleanup is in report mode. The live
 build and its predecessor stay, as do a beta, a queued or in-progress server

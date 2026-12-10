@@ -105,9 +105,10 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
         let platform = p.clone();
         let key = build_key(&app, build);
         let source_app = app.clone();
-        // Reclaim runs before this request takes the app lock. At the build cap
-        // it can also retire one oldest unprotected build, ignoring age only.
-        // The incoming build is excluded even if a publisher is resuming it.
+        // Reclaim only expired, unprotected objects before this request takes
+        // the app lock. The incoming build is excluded even if a publisher is
+        // resuming it. Cap retirement waits until create_build accepts the
+        // request, so a rejected create does not drop a build.
         match tokio::task::spawn_blocking(move || {
             platform.reclaim_under_pressure(&source_app, &key)
         })
@@ -290,19 +291,18 @@ impl Platform {
             return Ok(());
         }
         let time = now();
-        if claim_interval(&self.storage_pressure_at, time, 10) {
-            // All age-eligible objects are reclaimed; falling below a pressure
-            // threshold never extends their retention.
-            self.cleanup_storage_excluding(time, Some(excluded))?;
+        if !claim_interval(&self.storage_pressure_at, time, 10) {
+            return Ok(());
         }
-        // The cap is per create, including inside the cleaner throttle, and
-        // in report mode. Cleanup above may already have freed the slot.
-        self.retire_capped_build(app, excluded)?;
+        // All age-eligible objects are reclaimed; falling below a pressure
+        // threshold never extends their retention.
+        self.cleanup_storage_excluding(time, Some(excluded))?;
         Ok(())
     }
-    /// One oldest removable build for this app. Same locks as automatic
-    /// cleanup: storage, then a non-blocking app lock, then the publishing
-    /// lock inside retirement. The create request has not taken the app lock.
+    /// One oldest removable build for this app. The caller already holds the
+    /// app mutation lock, so a second non-blocking lock would fail and skip
+    /// the retirement. Storage lock, then the publishing lock inside
+    /// `retire_build`. Do not call this while holding the publishing lock.
     fn retire_capped_build(&self, app: &str, excluded: &str) -> Result<()> {
         let prefix = format!("{app}/");
         let count = self
@@ -322,9 +322,6 @@ impl Platform {
             Err(error) => return Err(error.into()),
         }
         let Some(_storage_lock) = crate::rollback::storage_lock(state, false)? else {
-            return Ok(());
-        };
-        let Ok(_app) = self.app_lock(app).try_lock_owned() else {
             return Ok(());
         };
         let time = now();
@@ -596,6 +593,48 @@ pub(super) async fn create_build(
                 )
             );
         }
+    }
+    // Reject a duplicate or a build whose files are still being removed
+    // before dropping anything. The publishing lock is taken only for the
+    // recheck and insert; retire_build locks it itself.
+    let key = build_key(&app, &build);
+    let at_cap = {
+        let data = p.db.catalog()?;
+        let pending: bool =
+            p.db.connection
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM storage_pending_delete WHERE build_key=?1)",
+                    [&key],
+                    |r| r.get(0),
+                )
+                .map_err(anyhow::Error::from)?;
+        ensure!(
+            !pending,
+            fault(
+                503,
+                "previous build removal is still being cleaned up; retry shortly"
+            )
+        );
+        ensure!(
+            !data.builds.contains_key(&key) && !data.server_builds.contains_key(&key),
+            fault(
+                409,
+                "build already exists; inspect it or choose a new immutable build ID"
+            )
+        );
+        data.builds
+            .keys()
+            .filter(|k| k.starts_with(&format!("{app}/")))
+            .count()
+            >= 12
+    };
+    if at_cap
+        && p.storage_enabled()
+        && let Err(error) = p.retire_capped_build(&app, &key)
+    {
+        p.warn_storage_cleanup(&error);
     }
     let _guard = p.publishing.lock().unwrap();
     p.db.edit_transaction(|d, tx| {

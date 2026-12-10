@@ -2278,3 +2278,61 @@ async fn publisher_build_cap_keeps_protected_builds() -> Result<()> {
     assert!(!data.builds.contains_key("held/b12"));
     Ok(())
 }
+
+#[tokio::test]
+async fn publisher_build_cap_does_not_retire_when_create_fails() -> Result<()> {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\ncontent_budget_mb=1024",
+        temp.path().display().to_string()
+    ))?;
+    let p = portal::Platform::open(Arc::new(Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?))?;
+    let (_, token) =
+        p.db.edit(|d| platform::credential(d, "churn", "publish", "test"))?;
+    let router = portal::router(p.clone());
+    let manifest = json!({"manifest":{"schema_version":1,"app_id":"churn","title":"Churn","play_modes":["solo"],"solo_runtime":"client_only"}});
+    let put = |build: &str, body: String| {
+        router.clone().oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/publisher/apps/churn/builds/{build}"))
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+    };
+    for n in 0..12 {
+        assert_eq!(
+            put(&format!("draft-{n:02}"), manifest.to_string())
+                .await?
+                .status(),
+            200
+        );
+    }
+    // Report mode would retire the oldest draft for a valid create. A rejected
+    // request must leave that draft in place.
+    std::fs::write(temp.path().join("storage-cleanup.mode"), "report\n")?;
+    write_storage_rollback_pins(temp.path(), &[])?;
+
+    assert_eq!(put("draft-00", manifest.to_string()).await?.status(), 409);
+    let invalid = json!({"manifest":{"schema_version":2,"app_id":"churn","title":"Churn","play_modes":["solo"],"solo_runtime":"client_only"}});
+    assert_eq!(put("extra", invalid.to_string()).await?.status(), 400);
+    let data = p.db.catalog()?;
+    assert_eq!(data.builds.len(), 12);
+    for n in 0..12 {
+        assert!(data.builds.contains_key(&format!("churn/draft-{n:02}")));
+    }
+    assert!(!data.builds.contains_key("churn/extra"));
+    Ok(())
+}

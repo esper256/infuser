@@ -186,7 +186,7 @@ curl --silent --show-error --fail-with-body --proto '=https' \
   --output .local/build-response.json "$BUILD_URL"
 ```
 
-An app holds 12 builds. At that cap this create retires the oldest build storage
+An app holds 12 builds. A valid create at that cap retires the oldest build storage
 cleanup could already remove, ignoring only the 7-day draft age and the 24-hour
 grace, including in report mode. It leaves the live build, its predecessor (the
 two newest successful builds if the app is unpublished), a beta, a queued or

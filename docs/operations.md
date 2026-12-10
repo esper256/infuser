@@ -152,7 +152,7 @@ usage levels. Under pressure (projected logical utilization reaches 90%, an app
 is at its build cap, or staging headroom narrows), the publisher also attempts
 expired-artifact cleanup before creating a new build, at most once per ten
 seconds. Individual file PUTs do not rescan the complete installation catalog. None of these paths
-evicts a protected build. At the 12-build cap, creating a build can retire that app's
+evicts a protected build. At the 12-build cap, a valid create can retire that app's
 oldest already-removable build without waiting for the draft age or success grace,
 in report mode as well as delete mode. An installation can
 still return 507 when protected and in-grace builds fill the budget.
