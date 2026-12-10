@@ -93,6 +93,11 @@ unsupported: the second copy's exports are not a second session. The upload
 response is the path and size. It does not warn when the tag is absent, and
 publish does not require the tag.
 Files are limited to 128 MiB, builds to 512 MiB and 8,192 files, and each app to 12 builds.
+At that cap, create retires the app's oldest build that storage cleanup would already
+remove, ignoring only the draft-age and grace clocks, in report mode and delete mode.
+The live build and its predecessor stay, along with betas, queued or in-progress server
+builds, and builds that are in use or have a live launch. If nothing can be retired the
+response is 413; remove one with `DELETE /api/publisher/apps/APP/builds/BUILD`.
 An upload that sends no bytes for 240 seconds is closed. After those 240 seconds the
 server also closes it when the elapsed time is longer than the budget for the bytes
 received so far: the longer of 240 seconds and the time to send those bytes at 32,000

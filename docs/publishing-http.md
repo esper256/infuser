@@ -186,6 +186,14 @@ curl --silent --show-error --fail-with-body --proto '=https' \
   --output .local/build-response.json "$BUILD_URL"
 ```
 
+An app holds 12 builds. At that cap this create retires the oldest build storage
+cleanup could already remove, ignoring only the 7-day draft age and the 24-hour
+grace, including in report mode. It leaves the live build, its predecessor (the
+two newest successful builds if the app is unpublished), a beta, a queued or
+in-progress server build, and anything in use or with a live launch. If none can
+go, the response is 413. Delete an unused build with `DELETE` on `$BUILD_URL`
+(`DELETE /api/publisher/apps/APP/builds/BUILD`) and retry.
+
 Require success before proceeding. Enumerate **every** runtime file in the export.
 Reject symlinks and exclude credentials, `.local`, hidden files, source maps,
 `node_modules`, and art masters. Upload only the validated delivery artwork at

@@ -351,6 +351,14 @@ publish the build before using them.
 
 ## Later updates
 
+Each app keeps at most 12 builds. Creating another retires the oldest build
+storage cleanup would already remove, without waiting out the seven-day draft
+age or the 24-hour grace, including while cleanup is in report mode. The live
+build and its predecessor stay, as do a beta, a queued or in-progress server
+build, and any build with a live launch. If every build is still protected, the
+create returns 413. Delete one with
+`DELETE /api/publisher/apps/APP/builds/BUILD`, then create the build again.
+
 “Update it on Infuser” means build and publish with the same connection and app ID.
 For games that ship to Infuser Play, re-export every desktop platform listed in `infuser.game.json` before publishing an update.
 “Publish every update” is an instruction to the developing agent, not an Infuser
