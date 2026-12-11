@@ -11,6 +11,6 @@
   },
   "devDependencies": {
     "peerjs": "1.5.5",
-    "playwright": "1.65.1"
+    "playwright": "1.65.2"
   }
 }
