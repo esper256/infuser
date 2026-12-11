@@ -105,8 +105,10 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
         let platform = p.clone();
         let key = build_key(&app, build);
         let source_app = app.clone();
-        // Reclaim only expired, unprotected objects before staging a large body.
-        // The incoming build is excluded even if a publisher is resuming it.
+        // Reclaim only expired, unprotected objects before this request takes
+        // the app lock. The incoming build is excluded even if a publisher is
+        // resuming it. Cap retirement waits until create_build accepts the
+        // request, so a rejected create does not drop a build.
         match tokio::task::spawn_blocking(move || {
             platform.reclaim_under_pressure(&source_app, &key)
         })
@@ -295,6 +297,54 @@ impl Platform {
         // All age-eligible objects are reclaimed; falling below a pressure
         // threshold never extends their retention.
         self.cleanup_storage_excluding(time, Some(excluded))?;
+        Ok(())
+    }
+    /// One oldest removable build for this app. The caller already holds the
+    /// app mutation lock, so a second non-blocking lock would fail and skip
+    /// the retirement. Storage lock, then the publishing lock inside
+    /// `retire_build`. Do not call this while holding the publishing lock.
+    fn retire_capped_build(&self, app: &str, excluded: &str) -> Result<()> {
+        let prefix = format!("{app}/");
+        let count = self
+            .db
+            .catalog()?
+            .builds
+            .keys()
+            .filter(|key| key.starts_with(&prefix))
+            .count();
+        if count < 12 {
+            return Ok(());
+        }
+        let state = &self.config().controller.state_dir;
+        match std::fs::symlink_metadata(crate::probation::marker_path(state)) {
+            Ok(_) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        let Some(_storage_lock) = crate::rollback::storage_lock(state, false)? else {
+            return Ok(());
+        };
+        let time = now();
+        let candidates = self.db.edit_transaction(|d, tx| {
+            platform::storage_lifecycle::admission_candidates(tx, d, app, time)
+        })?;
+        for key in candidates {
+            if key == excluded {
+                continue;
+            }
+            let Some((owner, build)) = key.split_once('/') else {
+                continue;
+            };
+            if !slug(owner) || !slug(build) {
+                continue;
+            }
+            if self.retire_build(owner, build, time, BuildRemoval::Cap)? {
+                // Report mode still deletes unpinned files for this one build.
+                // Snapshot pins keep their bytes, as in automatic cleanup.
+                self.finish_retired_files(&key, false)?;
+                break;
+            }
+        }
         Ok(())
     }
 }
@@ -544,6 +594,48 @@ pub(super) async fn create_build(
             );
         }
     }
+    // Reject a duplicate or a build whose files are still being removed
+    // before dropping anything. The publishing lock is taken only for the
+    // recheck and insert; retire_build locks it itself.
+    let key = build_key(&app, &build);
+    let at_cap = {
+        let data = p.db.catalog()?;
+        let pending: bool =
+            p.db.connection
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM storage_pending_delete WHERE build_key=?1)",
+                    [&key],
+                    |r| r.get(0),
+                )
+                .map_err(anyhow::Error::from)?;
+        ensure!(
+            !pending,
+            fault(
+                503,
+                "previous build removal is still being cleaned up; retry shortly"
+            )
+        );
+        ensure!(
+            !data.builds.contains_key(&key) && !data.server_builds.contains_key(&key),
+            fault(
+                409,
+                "build already exists; inspect it or choose a new immutable build ID"
+            )
+        );
+        data.builds
+            .keys()
+            .filter(|k| k.starts_with(&format!("{app}/")))
+            .count()
+            >= 12
+    };
+    if at_cap
+        && p.storage_enabled()
+        && let Err(error) = p.retire_capped_build(&app, &key)
+    {
+        p.warn_storage_cleanup(&error);
+    }
     let _guard = p.publishing.lock().unwrap();
     p.db.edit_transaction(|d, tx| {
         let key = build_key(&app, &build);
@@ -569,7 +661,7 @@ pub(super) async fn create_build(
                 < 12,
             fault(
                 413,
-                "remove an unused build before uploading another (12 per app)"
+                "remove an unused build before uploading another (12 per app); DELETE /api/publisher/apps/APP/builds/BUILD"
             )
         );
         if let Some(server) = &body.server {
@@ -1324,7 +1416,7 @@ pub(super) async fn discard_beta(
             Ok(beta.build)
         })?
     };
-    if let Err(error) = p.retire_build(&app, &build, now(), false) {
+    if let Err(error) = p.retire_build(&app, &build, now(), BuildRemoval::Manual) {
         tracing::warn!(app, build, %error, "unpublished beta files stayed on disk");
     }
     Ok(reply(json!({"ok":true,"discarded":build})))
@@ -1338,30 +1430,61 @@ fn storage_pending(tx: &rusqlite::Transaction<'_>, key: &str) -> Result<bool> {
     )?)
 }
 
+enum BuildRemoval {
+    Manual,
+    /// Periodic cleaner. Delete mode only, and only age-eligible candidates.
+    Automatic,
+    /// Create-build at the 12-build cap. Same pins and pending-delete path
+    /// as automatic cleanup, without the age wait or the report-mode skip.
+    Cap,
+}
+
 impl Platform {
-    // All callers hold the app mutation lock. The publishing lock coordinates
-    // catalog retirement with launches and publication; physical IO follows it.
-    fn retire_build(&self, app: &str, build: &str, time: u64, automatic: bool) -> Result<bool> {
+    // Callers hold the app mutation lock, or try-lock it before calling.
+    // The publishing lock coordinates catalog retirement with launches and
+    // publication; physical IO follows it.
+    fn retire_build(
+        &self,
+        app: &str,
+        build: &str,
+        time: u64,
+        removal: BuildRemoval,
+    ) -> Result<bool> {
         let key = build_key(app, build);
         let _guard = self.publishing.lock().unwrap();
         let state = self.controller.snapshot();
         let retired = self.db.edit_transaction(|d, tx| {
-            if automatic {
-                // The caller holds the cross-process storage lock. Recheck mode
-                // and pins before committing, not just when taking a snapshot.
-                if self.storage_mode()? != "delete" {
-                    return Ok(false);
+            let queued = !matches!(removal, BuildRemoval::Manual);
+            match removal {
+                BuildRemoval::Automatic => {
+                    // The caller holds the cross-process storage lock. Recheck mode
+                    // and pins before committing, not just when taking a snapshot.
+                    if self.storage_mode()? != "delete" {
+                        return Ok(false);
+                    }
+                    // Valid snapshot pins gate retirement. Snapshot-pinned bytes
+                    // remain on disk after catalog retirement until a newer
+                    // snapshot no longer references them.
+                    let _pins = crate::rollback::storage_pins(
+                        &self.config().controller.state_dir,
+                        crate::BUILD_SHA,
+                    )?;
+                    if !platform::storage_lifecycle::record_candidates(tx, d, time)?.contains(&key)
+                    {
+                        return Ok(false);
+                    }
                 }
-                // Valid snapshot pins gate retirement. Snapshot-pinned bytes
-                // remain on disk after catalog retirement until a newer
-                // snapshot no longer references them.
-                let _pins = crate::rollback::storage_pins(
-                    &self.config().controller.state_dir,
-                    crate::BUILD_SHA,
-                )?;
-                if !platform::storage_lifecycle::record_candidates(tx, d, time)?.contains(&key) {
-                    return Ok(false);
+                BuildRemoval::Cap => {
+                    // Report mode included: this is admission for one app, not
+                    // the dry-run cleaner. Pins are enforced when bytes are removed.
+                    if !platform::storage_lifecycle::admission_candidates(tx, d, app, time)?
+                        .iter()
+                        .any(|candidate| candidate == &key)
+                    {
+                        return Ok(false);
+                    }
                 }
+                BuildRemoval::Manual => {}
             }
             let raw: String =
                 tx.query_row("SELECT data FROM native_v1 WHERE id=1", [], |r| r.get(0))?;
@@ -1401,7 +1524,7 @@ impl Platform {
                     .is_some_and(|r| r.job == key)
                 || image_in_use;
             if protected {
-                if automatic {
+                if queued {
                     return Ok(false);
                 }
                 return Err(fault(
@@ -1409,7 +1532,7 @@ impl Platform {
                     "build is published, queued, packaging or in use",
                 ));
             }
-            if automatic && !d.builds.contains_key(&key) {
+            if queued && !d.builds.contains_key(&key) {
                 return Ok(false);
             }
             for l in d
@@ -1421,7 +1544,7 @@ impl Platform {
             }
             tx.execute(
                 "INSERT OR IGNORE INTO storage_pending_delete(build_key,automatic) VALUES(?1,?2)",
-                rusqlite::params![&key, automatic],
+                rusqlite::params![&key, queued],
             )?;
             d.builds.remove(&key);
             platform::storage_lifecycle::forget(tx, &key)?;
@@ -1437,6 +1560,13 @@ impl Platform {
     }
 
     fn finish_retired_build(&self, key: &str) -> Result<()> {
+        self.finish_retired_files(key, true)
+    }
+
+    /// `respect_mode` keeps report and off mode from deleting automatic
+    /// tombstones. Cap admission passes false so one unpinned build can be
+    /// removed while cleanup is still in report mode. Pins still keep bytes.
+    fn finish_retired_files(&self, key: &str, respect_mode: bool) -> Result<()> {
         // Older compatible binaries do not know about the queue. If one recreated
         // this ID during rollback, never delete the new catalog's artifacts.
         if !self.db.catalog()?.builds.contains_key(key) {
@@ -1450,7 +1580,7 @@ impl Platform {
                 Err(error) => return Err(error.into()),
             };
             if automatic {
-                if self.storage_mode()? != "delete" {
+                if respect_mode && self.storage_mode()? != "delete" {
                     return Ok(());
                 }
                 if crate::rollback::storage_pins(
@@ -1572,7 +1702,7 @@ impl Platform {
             let Ok(_app) = self.app_lock(app).try_lock_owned() else {
                 continue;
             };
-            if self.retire_build(app, build, time, true)? {
+            if self.retire_build(app, build, time, BuildRemoval::Automatic)? {
                 removed += 1;
                 tracing::info!(build = %key, "expired unused build");
                 if let Err(error) = self.finish_retired_build(&key) {
@@ -1607,7 +1737,7 @@ pub(super) async fn remove_build(
         } else {
             None
         };
-        p.retire_build(&app, &build, now(), false)?;
+        p.retire_build(&app, &build, now(), BuildRemoval::Manual)?;
         p.finish_retired_build(&build_key(&app, &build))
     })
     .await

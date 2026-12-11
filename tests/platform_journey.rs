@@ -2025,12 +2025,314 @@ async fn publisher_build_limit_reclaims_expired_drafts_with_throttling() -> Resu
     assert!(!data.builds.contains_key("pressure/draft-0"));
     assert!(data.builds.contains_key("pressure/new"));
 
-    // A second immediate pressure request must not trigger another scan.
-    stale("pressure/draft-1")?;
-    assert_eq!(create("next").await?.status(), 413);
+    // Cap admission is not the throttled installation-wide scan. A second
+    // create still drops this app's oldest remaining draft. An expired draft
+    // on another app stays, because that scan does not run again yet.
+    let (_, other_token) =
+        p.db.edit(|d| platform::credential(d, "other", "publish", "test"))?;
+    let other = router.clone().oneshot(
+        Request::builder()
+            .method("PUT")
+            .uri("/api/publisher/apps/other/builds/old")
+            .header("host", HOST)
+            .header("authorization", format!("Bearer {other_token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"manifest":{"schema_version":1,"app_id":"other","title":"Other","play_modes":["solo"],"solo_runtime":"client_only"}}).to_string(),
+            ))
+            .unwrap(),
+    );
+    assert_eq!(other.await?.status(), 200);
+    stale("other/old")?;
+    assert_eq!(create("next").await?.status(), 200);
+    let data = p.db.catalog()?;
+    assert_eq!(
+        data.builds
+            .keys()
+            .filter(|key| key.starts_with("pressure/"))
+            .count(),
+        12
+    );
+    assert!(!data.builds.contains_key("pressure/draft-1"));
+    assert!(data.builds.contains_key("pressure/next"));
+    assert!(data.builds.contains_key("other/old"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn publisher_build_cap_retires_oldest_fresh_draft_not_live_or_predecessor() -> Result<()> {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\ncontent_budget_mb=1024",
+        temp.path().display().to_string()
+    ))?;
+    let p = portal::Platform::open(Arc::new(Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?))?;
+    let (_, token) =
+        p.db.edit(|d| platform::credential(d, "full", "publish", "test"))?;
+    let router = portal::router(p.clone());
+    let manifest = json!({"manifest":{"schema_version":1,"app_id":"full","title":"Full","play_modes":["solo"],"solo_runtime":"client_only"}});
+    let create = |build: &str| {
+        router.clone().oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/publisher/apps/full/builds/{build}"))
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(manifest.to_string()))
+                .unwrap(),
+        )
+    };
+    let upload = |build: &str| {
+        router.clone().oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!(
+                    "/api/publisher/apps/full/builds/{build}/files/index.html"
+                ))
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::from("play"))
+                .unwrap(),
+        )
+    };
+    let publish = |build: &str| {
+        router.clone().oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/publisher/apps/full/builds/{build}/publish"))
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"listed":false}"#))
+                .unwrap(),
+        )
+    };
+    // The predecessor is older than every draft. A plain oldest-row delete
+    // would take it. These drafts are fresh: nothing has reached the 7-day age.
+    for build in ["previous", "live"] {
+        assert_eq!(create(build).await?.status(), 200);
+        assert_eq!(upload(build).await?.status(), 200);
+        assert_eq!(publish(build).await?.status(), 200);
+    }
+    for n in 0..10 {
+        assert_eq!(create(&format!("draft-{n:02}")).await?.status(), 200);
+    }
+    assert_eq!(upload("draft-00").await?.status(), 200);
+    assert_eq!(p.db.catalog()?.builds.len(), 12);
+    // Report mode must still free the slot. Valid pins let unpinned bytes go.
+    std::fs::write(temp.path().join("storage-cleanup.mode"), "report\n")?;
+    write_storage_rollback_pins(temp.path(), &[])?;
+
+    assert_eq!(create("extra").await?.status(), 200);
     let data = p.db.catalog()?;
     assert_eq!(data.builds.len(), 12);
-    assert!(data.builds.contains_key("pressure/draft-1"));
-    assert!(!data.builds.contains_key("pressure/next"));
+    assert_eq!(data.apps["full"].build, "live");
+    assert!(data.builds.contains_key("full/live"));
+    assert!(data.builds.contains_key("full/previous"));
+    assert!(data.builds.contains_key("full/extra"));
+    assert!(data.builds.contains_key("full/draft-01"));
+    assert!(!data.builds.contains_key("full/draft-00"));
+    let content = temp.path().join("content/full");
+    assert!(!content.join("draft-00").exists());
+    assert!(content.join("live/index.html").is_file());
+    assert!(content.join("previous/index.html").is_file());
+    Ok(())
+}
+
+#[tokio::test]
+async fn publisher_build_cap_keeps_protected_builds() -> Result<()> {
+    use axum::body::{Body, to_bytes};
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\ncontent_budget_mb=1024",
+        temp.path().display().to_string()
+    ))?;
+    let p = portal::Platform::open(Arc::new(Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?))?;
+    let (_, token) =
+        p.db.edit(|d| platform::credential(d, "held", "publish", "test"))?;
+    let router = portal::router(p.clone());
+    let manifest = json!({"manifest":{"schema_version":1,"app_id":"held","title":"Held","play_modes":["solo"],"solo_runtime":"client_only"}});
+    let send = |method: &'static str, path: String, body: String| {
+        router.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+    };
+    for n in 0..12 {
+        let build = format!("b{n:02}");
+        assert_eq!(
+            send(
+                "PUT",
+                format!("/api/publisher/apps/held/builds/{build}"),
+                manifest.to_string()
+            )
+            .await?
+            .status(),
+            200
+        );
+    }
+    for build in ["b10", "b11"] {
+        assert_eq!(
+            send(
+                "PUT",
+                format!("/api/publisher/apps/held/builds/{build}/files/index.html"),
+                "play".into(),
+            )
+            .await?
+            .status(),
+            200
+        );
+        assert_eq!(
+            send(
+                "POST",
+                format!("/api/publisher/apps/held/builds/{build}/publish"),
+                r#"{"listed":false}"#.into(),
+            )
+            .await?
+            .status(),
+            200
+        );
+    }
+    let time = infuser::controller::now();
+    p.db.edit(|d| {
+        for n in 0..7 {
+            d.launches.insert(
+                format!("launch-{n}"),
+                serde_json::from_value(json!({
+                    "app":"held","build":format!("b{n:02}"),"email":"user@example.com",
+                    "guest":false,"host":"game.example.com","token_hash":"fixture",
+                    "exchanged":true,"expires":time+3*86400,"ended":false,
+                    "grant_expires":time+3*86400,"seen":time,"lease_id":null,"lease_token":null
+                }))?,
+            );
+        }
+        d.betas.insert(
+            "held".into(),
+            platform::Beta {
+                build: "b07".into(),
+                owner: "publisher@example.com".into(),
+                updated: time,
+            },
+        );
+        d.pending_promotions.insert(
+            "held".into(),
+            platform::PendingPromotion {
+                build: "b08".into(),
+                listed: false,
+                queued_at: time,
+            },
+        );
+        let mut job = infuser::server_package::Job::new(serde_json::from_value(json!({
+            "runtime":"node","node_major":22,"entry":"main.js"
+        }))?);
+        job.state = infuser::server_package::Phase::Queued;
+        d.server_builds.insert("held/b09".into(), job);
+        Ok(())
+    })?;
+    std::fs::write(temp.path().join("storage-cleanup.mode"), "report\n")?;
+    write_storage_rollback_pins(temp.path(), &[])?;
+
+    let response = send(
+        "PUT",
+        "/api/publisher/apps/held/builds/b12".into(),
+        manifest.to_string(),
+    )
+    .await?;
+    assert_eq!(response.status(), 413);
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("DELETE /api/publisher/apps/APP/builds/BUILD")
+    );
+    let data = p.db.catalog()?;
+    assert_eq!(data.apps["held"].build, "b11");
+    for n in 0..12 {
+        assert!(data.builds.contains_key(&format!("held/b{n:02}")));
+    }
+    assert!(!data.builds.contains_key("held/b12"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn publisher_build_cap_does_not_retire_when_create_fails() -> Result<()> {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\ncontent_budget_mb=1024",
+        temp.path().display().to_string()
+    ))?;
+    let p = portal::Platform::open(Arc::new(Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?))?;
+    let (_, token) =
+        p.db.edit(|d| platform::credential(d, "churn", "publish", "test"))?;
+    let router = portal::router(p.clone());
+    let manifest = json!({"manifest":{"schema_version":1,"app_id":"churn","title":"Churn","play_modes":["solo"],"solo_runtime":"client_only"}});
+    let put = |build: &str, body: String| {
+        router.clone().oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/publisher/apps/churn/builds/{build}"))
+                .header("host", HOST)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+    };
+    for n in 0..12 {
+        assert_eq!(
+            put(&format!("draft-{n:02}"), manifest.to_string())
+                .await?
+                .status(),
+            200
+        );
+    }
+    // Report mode would retire the oldest draft for a valid create. A rejected
+    // request must leave that draft in place.
+    std::fs::write(temp.path().join("storage-cleanup.mode"), "report\n")?;
+    write_storage_rollback_pins(temp.path(), &[])?;
+
+    assert_eq!(put("draft-00", manifest.to_string()).await?.status(), 409);
+    let invalid = json!({"manifest":{"schema_version":2,"app_id":"churn","title":"Churn","play_modes":["solo"],"solo_runtime":"client_only"}});
+    assert_eq!(put("extra", invalid.to_string()).await?.status(), 400);
+    let data = p.db.catalog()?;
+    assert_eq!(data.builds.len(), 12);
+    for n in 0..12 {
+        assert!(data.builds.contains_key(&format!("churn/draft-{n:02}")));
+    }
+    assert!(!data.builds.contains_key("churn/extra"));
     Ok(())
 }

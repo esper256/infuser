@@ -180,6 +180,7 @@ fn aged_candidates(
     current: &BTreeMap<String, String>,
     mut protected: BTreeSet<String>,
     time: u64,
+    ignore_age: bool,
 ) -> Result<Vec<String>> {
     let rows = {
         let mut stmt = tx.prepare(
@@ -226,7 +227,11 @@ fn aged_candidates(
                 )?;
             }
         } else if row.success_order.is_some() {
-            if let Some(since) = row.eligible_since {
+            // Cap admission reuses this rule and skips only the grace wait.
+            // It does not start a grace clock for builds it leaves in place.
+            if ignore_age {
+                result.push(row.key);
+            } else if let Some(since) = row.eligible_since {
                 if time.saturating_sub(since) >= SUCCESS_GRACE {
                     result.push(row.key);
                 }
@@ -236,7 +241,9 @@ fn aged_candidates(
                     params![row.key, time],
                 )?;
             }
-        } else if time.saturating_sub(row.first_seen.max(row.last_activity)) >= DRAFT_AGE {
+        } else if ignore_age
+            || time.saturating_sub(row.first_seen.max(row.last_activity)) >= DRAFT_AGE
+        {
             result.push(row.key);
         }
     }
@@ -251,6 +258,15 @@ pub(crate) fn record_candidates(
     tx: &Transaction<'_>,
     data: &Data,
     time: u64,
+) -> Result<Vec<String>> {
+    collect_candidates(tx, data, time, false)
+}
+
+fn collect_candidates(
+    tx: &Transaction<'_>,
+    data: &Data,
+    time: u64,
+    ignore_age: bool,
 ) -> Result<Vec<String>> {
     reconcile_build_clocks(tx, time)?;
     let current = data
@@ -276,10 +292,36 @@ pub(crate) fn record_candidates(
             protected.insert(key.clone());
         }
     }
-    Ok(aged_candidates(tx, &current, protected, time)?
+    Ok(aged_candidates(tx, &current, protected, time, ignore_age)?
         .into_iter()
         .filter(|key| data.builds.contains_key(key))
         .collect())
+}
+
+/// Oldest build for `app` that cleanup would already remove, ignoring only
+/// the draft-age and success-grace clocks. Live, predecessor, beta, queued
+/// work, and referenced builds stay out of this list.
+pub(crate) fn admission_candidates(
+    tx: &Transaction<'_>,
+    data: &Data,
+    app: &str,
+    time: u64,
+) -> Result<Vec<String>> {
+    let prefix = format!("{app}/");
+    let mut ranked = Vec::new();
+    for key in collect_candidates(tx, data, time, true)? {
+        if !key.starts_with(&prefix) {
+            continue;
+        }
+        let rank: (u64, i64) = tx.query_row(
+            "SELECT first_seen, rowid FROM build_storage_lifecycle WHERE build_key=?1",
+            [&key],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        ranked.push((rank.0, rank.1, key));
+    }
+    ranked.sort_by_key(|row| (row.0, row.1));
+    Ok(ranked.into_iter().map(|row| row.2).collect())
 }
 
 #[cfg(test)]
@@ -411,9 +453,9 @@ mod tests {
         let mut c = db.connection.lock().unwrap();
         let tx = c.transaction()?;
         let current = BTreeMap::from([("game".into(), "game/two".into())]);
-        assert!(aged_candidates(&tx, &current, BTreeSet::new(), time)?.is_empty());
+        assert!(aged_candidates(&tx, &current, BTreeSet::new(), time, false)?.is_empty());
         assert_eq!(
-            aged_candidates(&tx, &current, BTreeSet::new(), time + SUCCESS_GRACE)?,
+            aged_candidates(&tx, &current, BTreeSet::new(), time + SUCCESS_GRACE, false)?,
             vec!["game/one"]
         );
         // A live reference clears the grace; releasing it starts a new grace.
@@ -422,11 +464,15 @@ mod tests {
                 &tx,
                 &current,
                 BTreeSet::from(["game/one".into()]),
-                time + SUCCESS_GRACE
+                time + SUCCESS_GRACE,
+                false,
             )?
             .is_empty()
         );
-        assert!(aged_candidates(&tx, &current, BTreeSet::new(), time + SUCCESS_GRACE)?.is_empty());
+        assert!(
+            aged_candidates(&tx, &current, BTreeSet::new(), time + SUCCESS_GRACE, false)?
+                .is_empty()
+        );
         tx.commit()?;
         Ok(())
     }
