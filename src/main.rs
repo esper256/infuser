@@ -17,6 +17,9 @@ async fn main() -> Result<()> {
         )
         .init();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if infuser::publisher::show_help(&args) {
+        return Ok(());
+    }
     if args.first().is_some_and(|s| s == "logs") {
         return infuser::timeline_cli::run(&args[1..]);
     }
@@ -250,11 +253,7 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     if args.first().is_some_and(|s| s == "validate-game") {
-        let path = args.get(1).context("game manifest path required")?;
-        let manifest: infuser::manifest::Manifest = serde_json::from_slice(&std::fs::read(path)?)?;
-        manifest.validate()?;
-        println!("Game manifest valid. Check installation capabilities before publishing.");
-        return Ok(());
+        return infuser::publisher::validate_game(&args);
     }
     if args.first().is_some_and(|s| s == "build-info") {
         println!(
@@ -321,7 +320,7 @@ async fn main() -> Result<()> {
     ]
     .contains(&command)
     {
-        let usage = "usage: infuser logs [--help] | infuser capture-export CONFIG NEW_OUTPUT_DIRECTORY | infuser operator CONFIG EMAIL [--revoke] | infuser member-link CONFIG MEMBER [--revoke|--list] | infuser metadata-pass CONFIG OUTPUT [--group ID|--all-groups] | infuser publisher-pass CONFIG APP OUTPUT [--group ID] | infuser version | infuser token | infuser turn-fingerprint | infuser turn CONFIG | infuser validate-game MANIFEST | infuser update UPDATE_CONFIG [--force] | infuser snapshot UPDATE_CONFIG | infuser rollback UPDATE_CONFIG | infuser rollback-verify SNAPSHOT_DIR | infuser <serve|init|check|state-check|state-rehearse|render-caddy> CONFIG [--wildcard]";
+        let usage = "usage: infuser connect [--help] | infuser publish [--help] | infuser unpublish [--help] | infuser logs [--help] | infuser capture-export CONFIG NEW_OUTPUT_DIRECTORY | infuser operator CONFIG EMAIL [--revoke] | infuser member-link CONFIG MEMBER [--revoke|--list] | infuser metadata-pass CONFIG OUTPUT [--group ID|--all-groups] | infuser publisher-pass CONFIG APP OUTPUT [--group ID] | infuser version | infuser token | infuser turn-fingerprint | infuser turn CONFIG | infuser validate-game MANIFEST | infuser update UPDATE_CONFIG [--force] | infuser snapshot UPDATE_CONFIG | infuser rollback UPDATE_CONFIG | infuser rollback-verify SNAPSHOT_DIR | infuser <serve|init|check|state-check|state-rehearse|render-caddy> CONFIG [--wildcard]";
         if matches!(command, "help" | "--help" | "-h") {
             println!("{usage}");
             return Ok(());

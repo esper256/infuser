@@ -9,6 +9,7 @@ use std::{
 };
 
 const PACKAGING_WAIT_SECONDS: u64 = 1800;
+const AUTHORING_MANIFEST: &str = "infuser.game.json";
 
 #[derive(Deserialize)]
 struct Connection {
@@ -156,8 +157,137 @@ fn plain_web_export_keeps_art_sources_local() -> Result<()> {
     Ok(())
 }
 
+const CONNECT_HELP: &str =
+    "Usage: infuser connect --server HTTPS_ORIGIN --app APP_ID [--output FILE] [--ca-cert PEM_FILE]
+Reads the one-time setup code from stdin.";
+const PUBLISH_HELP: &str = "Usage: infuser publish CONNECTION.credentials.json PROJECT [--solo] [--web-dir EXPORT] [--native-linux EXPORT] [--native-windows EXPORT] [--native-only] [--godot EXECUTABLE] [--title TITLE] [--preview | --beta] [--allow-duplicate-title] [--ca-cert PEM_FILE]
+Reads infuser.game.json from PROJECT when present. Use --beta to keep a build private to its uploader.";
+const UNPUBLISH_HELP: &str =
+    "Usage: infuser unpublish CONNECTION.credentials.json [--ca-cert PEM_FILE]
+Removes the game from the library without deleting builds or saves.";
+const VALIDATE_HELP: &str = "Usage: infuser validate-game MANIFEST [--app APP_ID] [--solo] [--title TITLE]
+Use the name infuser.game.json for an authoring manifest; other names are treated as stored manifests. No build or upload. The optional flags apply to authoring only.";
+
+pub fn show_help(args: &[String]) -> bool {
+    if !args
+        .get(1)
+        .is_some_and(|arg| matches!(arg.as_str(), "--help" | "-h"))
+    {
+        return false;
+    }
+    let usage = match args[0].as_str() {
+        "connect" => CONNECT_HELP,
+        "publish" => PUBLISH_HELP,
+        "unpublish" => UNPUBLISH_HELP,
+        "validate-game" => VALIDATE_HELP,
+        _ => return false,
+    };
+    println!("{usage}");
+    true
+}
+
+pub fn publisher_usage() {
+    println!(
+        "Infuser publishing CLI
+
+{CONNECT_HELP}
+
+{PUBLISH_HELP}
+
+{UNPUBLISH_HELP}
+
+{VALIDATE_HELP}"
+    );
+}
+
+fn authoring_manifest(
+    settings: &Value,
+    app_id: &str,
+    args: &[String],
+) -> Result<(Value, crate::manifest::Manifest)> {
+    ensure!(
+        settings.is_object(),
+        "authoring manifest must be a JSON object"
+    );
+    let title = option(args, "--title")
+        .or_else(|| settings["title"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| {
+            app_id
+                .split('-')
+                .map(|s| {
+                    let mut c = s.chars();
+                    c.next()
+                        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+    let modes = if has(args, "--solo") {
+        json!(["solo"])
+    } else {
+        settings.get("play_modes").cloned().context("Declare --solo, or put play_modes and multiplayer settings in infuser.game.json. Infuser never guesses multiplayer topology.")?
+    };
+    let solo = modes.as_array().is_some_and(|a| a.contains(&json!("solo")));
+    let mut manifest = json!({"schema_version":1,"app_id":app_id,"title":title,"tags":settings.get("tags").cloned().unwrap_or(json!([])),"play_modes":modes,"solo_runtime":if solo{settings.get("solo_runtime").cloned().unwrap_or(json!("client_only"))}else{Value::Null},"multiplayer":settings.get("multiplayer").cloned().unwrap_or(Value::Null)});
+    if let Some(saves) = settings.get("cloud_saves") {
+        manifest["cloud_saves"] = saves.clone();
+    }
+    if let Some(start) = settings.get("server_start") {
+        manifest["server_start"] = start.clone();
+    }
+    if let Some(intents) = settings.get("launch_intents") {
+        manifest["launch_intents"] = intents.clone();
+    }
+    if let Some(sdk) = settings.get("sdk") {
+        manifest["sdk"] = sdk.clone();
+    }
+    for field in ["sessions", "server_connection", "orientation", "resolution"] {
+        if let Some(value) = settings.get(field) {
+            manifest[field] = value.clone();
+        }
+    }
+    let parsed: crate::manifest::Manifest = serde_json::from_value(manifest.clone())?;
+    parsed.validate()?;
+    Ok((manifest, parsed))
+}
+
+pub fn validate_game(args: &[String]) -> Result<()> {
+    let path = args.get(1).context(VALIDATE_HELP)?;
+    let value: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    // Publish always reads this filename. Its authoring file is allowed to
+    // contain server-assigned fields; publish supplies their real values.
+    if Path::new(path)
+        .file_name()
+        .is_none_or(|name| name != AUTHORING_MANIFEST)
+    {
+        ensure!(
+            args.len() == 2,
+            "authoring options do not apply to a stored manifest"
+        );
+        let manifest: crate::manifest::Manifest = serde_json::from_value(value)?;
+        manifest.validate()?;
+        println!("Game manifest valid. Check installation capabilities before publishing.");
+    } else {
+        let app = if has(args, "--app") {
+            option(args, "--app").context("--app requires an app ID")?
+        } else {
+            "validation-game".into()
+        };
+        authoring_manifest(&value, &app, args)?;
+        println!(
+            "Game authoring manifest valid. Export files and installation capabilities were not checked."
+        );
+    }
+    Ok(())
+}
+
 pub async fn run(args: &[String]) -> Result<()> {
-    let connection_path=args.get(1).context("usage: infuser publish CONNECTION.credentials.json PROJECT [--solo] [--preview] [--beta] [--allow-duplicate-title] [--title TITLE] [--web-dir EXPORT] [--native-linux EXPORT] [--native-windows EXPORT] [--native-only]")?;
+    let connection_path = args.get(1).context(if args[0] == "unpublish" {
+        UNPUBLISH_HELP
+    } else {
+        PUBLISH_HELP
+    })?;
     let connection: Connection = serde_json::from_slice(&std::fs::read(connection_path)?)?;
     let url = reqwest::Url::parse(&connection.api_url)?;
     ensure!(
@@ -192,7 +322,7 @@ pub async fn run(args: &[String]) -> Result<()> {
             .context("project or exported web folder required")?,
     )
     .canonicalize()?;
-    let config_path = project.join("infuser.game.json");
+    let config_path = project.join(AUTHORING_MANIFEST);
     let settings: Value = if config_path.exists() {
         serde_json::from_slice(&std::fs::read(config_path)?)?
     } else {
@@ -215,47 +345,8 @@ pub async fn run(args: &[String]) -> Result<()> {
     } else {
         "web"
     };
-    let title = option(args, "--title")
-        .or_else(|| settings["title"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| {
-            connection
-                .app_id
-                .split('-')
-                .map(|s| {
-                    let mut c = s.chars();
-                    c.next()
-                        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-                        .unwrap_or_default()
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
-    let modes = if has(args, "--solo") {
-        json!(["solo"])
-    } else {
-        settings.get("play_modes").cloned().context("Declare --solo, or put play_modes and multiplayer settings in infuser.game.json. Infuser never guesses multiplayer topology.")?
-    };
-    let solo = modes.as_array().is_some_and(|a| a.contains(&json!("solo")));
-    let mut manifest = json!({"schema_version":1,"app_id":connection.app_id,"title":title,"tags":settings.get("tags").cloned().unwrap_or(json!([])),"play_modes":modes,"solo_runtime":if solo{settings.get("solo_runtime").cloned().unwrap_or(json!("client_only"))}else{Value::Null},"multiplayer":settings.get("multiplayer").cloned().unwrap_or(Value::Null)});
-    if let Some(saves) = settings.get("cloud_saves") {
-        manifest["cloud_saves"] = saves.clone();
-    }
-    if let Some(start) = settings.get("server_start") {
-        manifest["server_start"] = start.clone();
-    }
-    if let Some(intents) = settings.get("launch_intents") {
-        manifest["launch_intents"] = intents.clone();
-    }
-    if let Some(sdk) = settings.get("sdk") {
-        manifest["sdk"] = sdk.clone();
-    }
-    for field in ["sessions", "server_connection", "orientation", "resolution"] {
-        if let Some(value) = settings.get(field) {
-            manifest[field] = value.clone();
-        }
-    }
-    let parsed: crate::manifest::Manifest = serde_json::from_value(manifest.clone())?;
-    parsed.validate()?;
+    let (mut manifest, parsed) = authoring_manifest(&settings, &connection.app_id, args)?;
+    let title = &parsed.title;
     let mut server = settings.get("server").cloned().unwrap_or(Value::Null);
     let mut server_source = None;
     let mut recipe = None;
