@@ -187,11 +187,21 @@ Design controls around actions, test each complete input method, and declare the
 For every web game, set `orientation` in `infuser.game.json` to `landscape` or
 `portrait` according to its intended phone layout. The publisher sends it with each build.
 For new or updated web games, make the game manage its render resolution.
+
+**Default graphics target:** Aim for a sustained **30 FPS or better** during
+representative gameplay on integrated graphics in the AMD Radeon 880M or Intel
+Arc 140V class. Prefer **60 FPS** where practical. Test with the settings players
+get on first launch, in a browser and in a busy but typical scene, not just the
+title screen. Choose the internal render resolution and effects to meet that
+target without requiring players to lower quality themselves. If you can't test
+on comparable hardware, report the target as unverified.
+
 Keep layout and input at the browser's real size and scale only the drawing
 buffer or 3D scene target. Start with at most about 2.1 million pixels
 (1920 × 1080) for 3D, preserve aspect ratio, and never upscale a smaller target.
 A 1280 × 720 starting target is reasonable for heavier games on weak GPUs.
-Prefer the engine's own resolution or render-scale controls.
+Prefer the engine's own resolution or render-scale controls. Treat these pixel
+budgets as starting points, not as proof that the game meets the FPS target.
 
 After testing, set `"resolution": "game_managed"` in `infuser.game.json`. The
 player leaves the iframe, browser pixel ratio and WebGL context options alone,
