@@ -399,6 +399,10 @@ pub async fn run(args: &[String]) -> Result<()> {
         {
             manifest["resolution"] = json!(parsed.resolution);
         } else {
+            ensure!(
+                parsed.resolution != crate::manifest::Resolution::GameManaged,
+                "This Infuser server does not advertise game-managed rendering. Update Infuser before publishing this build."
+            );
             manifest.as_object_mut().unwrap().remove("resolution");
         }
     } else {

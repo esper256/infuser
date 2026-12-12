@@ -1,6 +1,12 @@
 // Pre-1.0 Infuser browser SDK; see docs/sdk-contract.md before extending this contract.
 // Import it, or include it as a module script for automatic heartbeats.
-if (typeof window !== 'undefined' && typeof HTMLCanvasElement !== 'undefined' && !window.infuserGraphicsTuned) {
+// The player sets the build policy before even the first game script runs.
+function gameManagesRendering() {
+  try {
+    return window.parent !== window && window.parent.infuserGameManagedRendering?.() === true;
+  } catch { return false; }
+}
+if (typeof window !== 'undefined' && typeof HTMLCanvasElement !== 'undefined' && !window.infuserGraphicsTuned && !gameManagesRendering()) {
   window.infuserGraphicsTuned = true;
   const dpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio') || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window), 'devicePixelRatio');
   const getDpr = dpr?.get ? () => dpr.get.call(window) : () => window.devicePixelRatio || 1;

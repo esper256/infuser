@@ -480,7 +480,7 @@ last-writer-wins.
 
 Apply defaults first. Do not block game startup on `Infuser.device` for more
 than about a second. The player shows the game after at most 800 ms even when
-the Library page is still loading, then applies a saved HD/MAX choice when
+the Library page is still loading, then on legacy builds applies a saved HD/MAX choice when
 that page answers. A relay that never answers leaves the calls on page memory
 (`persisted: false`) instead of hanging. A relay that answers after that
 takes over, and keys written in the meantime are copied onto it.
@@ -505,9 +505,10 @@ the Library sign-in gate (`session_auth` only gates `/api/*`), so a guest
 iframe can load them without a Library session. The chat preview is separate:
 guests do not get that frame because its API requires a signed-in profile.
 
-These are preferences, not secrets and not saves. Infuser's HD/MAX button uses
-the same Library page. That choice does not count against the 8192 bytes. A
-choice the previous player bar saved on this build is copied across once.
+These are preferences, not secrets and not saves. On legacy builds the HD/MAX
+button uses the same Library page. That choice does not count against the 8192
+bytes. A choice the previous player bar saved on this build is copied across
+once. Game-managed builds ignore it without disabling the game's device settings.
 
 ## Current boundaries
 

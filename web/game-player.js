@@ -10,12 +10,14 @@ voiceTokenMeta?.remove();
 const title=document.getElementById('title'),game=document.getElementById('game'),status=document.getElementById('status'),button=document.getElementById('fullscreen');
 const viewport=document.getElementById('viewport'),resolutionButton=document.getElementById('resolution');
 const MAX_RENDER_PIXELS=1920*1080;
-let hdCap=true,currentAppId=null,diagnostics,resolutionTouched=false;
-window.infuserHdCap=()=>hdCap;
+let hdCap=true,gameManaged=null,currentAppId=null,diagnostics,resolutionTouched=false;
+window.infuserHdCap=()=>!gameManaged&&hdCap;
+window.infuserGameManagedRendering=()=>gameManaged;
 window.infuserHosted=true;
 try{const {recorder}=await import('/_infuser/telemetry.js');diagnostics=recorder({source:'player',endpoint:'/_infuser/telemetry',scope:document.documentElement.dataset.diagnosticLaunch});}catch{}
 const playerFetch=window.fetch.bind(window);
 function resolutionChoiceMatters(){
+  if(gameManaged!==false)return false;
   const rect=viewport.getBoundingClientRect(),area=rect.width*rect.height;
   if(!(area>0))return true;
   const factor=Math.max(1,window.devicePixelRatio||1);
@@ -32,7 +34,7 @@ function syncResolutionButton(){
   resolutionButton.title=label;
 }
 function tuneGraphics(win){
-  if(!win||win.infuserGraphicsTuned)return;
+  if(gameManaged||!win||win.infuserGraphicsTuned)return;
   try{
     win.infuserGraphicsTuned=true;
     const dpr=Object.getOwnPropertyDescriptor(win,'devicePixelRatio')||Object.getOwnPropertyDescriptor(Object.getPrototypeOf(win),'devicePixelRatio');
@@ -62,7 +64,7 @@ function tuneGraphics(win){
 let lastScaled=false;
 function fitViewport(){
   const rect=viewport.getBoundingClientRect(),vw=rect.width,vh=rect.height;
-  if(hdCap&&vw>0&&vh>0&&vw*vh>MAX_RENDER_PIXELS){
+  if(!gameManaged&&hdCap&&vw>0&&vh>0&&vw*vh>MAX_RENDER_PIXELS){
     const scale=Math.sqrt(MAX_RENDER_PIXELS/(vw*vh));
     const w=Math.max(1,Math.round(vw*scale)),h=Math.max(1,Math.round(vh*scale));
     game.style.width=`${w}px`;game.style.height=`${h}px`;
@@ -198,7 +200,7 @@ function deviceRelayUrl(session){
   return url;
 }
 function applyStoredResolution(resolution){
-  if(sessionEnded||resolutionTouched||(resolution!=='hd'&&resolution!=='max'))return;
+  if(gameManaged||sessionEnded||resolutionTouched||(resolution!=='hd'&&resolution!=='max'))return;
   hdCap=resolution!=='max';
   syncResolutionButton();
   fitViewport();
@@ -248,7 +250,7 @@ addEventListener('message',event=>{
     const resolution=data.resolution==='hd'||data.resolution==='max'?data.resolution:null;
     applyStoredResolution(resolution);
     relayLive=true;
-    if(!resolution&&!resolutionTouched){
+    if(!gameManaged&&!resolution&&!resolutionTouched){
       const legacy=legacyResolution();
       if(legacy){
         applyStoredResolution(legacy);
@@ -431,6 +433,10 @@ try{
   if(!response.ok)throw Error(session.error?.message||session.error||'Open this game again from your Library.');
   diagnostics?.link('launch').set('up');
   currentAppId=session.app_id||null;
+  // Set the build policy before starting the device relay or navigating the iframe.
+  const graphicsResolution=session.graphics_resolution??session.manifest?.resolution;
+  gameManaged=graphicsResolution==='game_managed';
+  syncResolutionButton();
   const deviceUrl=deviceRelayUrl(session);
   const deviceSettled=deviceUrl?openDeviceRelay(deviceUrl):Promise.resolve(null);
 
@@ -612,8 +618,8 @@ try{
   },{once:true});
   function openGame(stored){
     if(sessionEnded)return;
-    if(!resolutionTouched){
-      const mode=stored?.resolution||legacyResolution()||(session.manifest?.resolution==='native'?'max':'hd');
+    if(!gameManaged&&!resolutionTouched){
+      const mode=stored?.resolution||legacyResolution()||(graphicsResolution==='native'?'max':'hd');
       hdCap=mode!=='max';
     }
     syncResolutionButton();

@@ -28,6 +28,8 @@ pub struct GameMetadata {
     pub estimated_prompts: Option<u32>,
     #[serde(default)]
     pub input_methods: Vec<String>,
+    #[serde(default)]
+    pub graphics_compatibility: Option<bool>,
 }
 
 pub(super) fn initialize(c: &Connection) -> Result<()> {
@@ -70,6 +72,15 @@ pub(super) fn initialize(c: &Connection) -> Result<()> {
             [],
         )?;
     }
+    if !columns
+        .iter()
+        .any(|column| column == "graphics_compatibility")
+    {
+        c.execute(
+            "ALTER TABLE game_metadata ADD COLUMN graphics_compatibility INTEGER",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -97,7 +108,7 @@ fn reconcile_models(
 }
 
 pub(super) fn read(c: &Connection) -> Result<BTreeMap<String, GameMetadata>> {
-    let mut statement = c.prepare("SELECT app,title,card_art_revision,COALESCE(length(card_art),0),updated,description,art_prompt,art_prompt_completed_revision,title_locked,author_model,effort_level,estimated_prompts,input_methods,author_models,engine FROM game_metadata")?;
+    let mut statement = c.prepare("SELECT app,title,card_art_revision,COALESCE(length(card_art),0),updated,description,art_prompt,art_prompt_completed_revision,title_locked,author_model,effort_level,estimated_prompts,input_methods,author_models,engine,graphics_compatibility FROM game_metadata")?;
     let rows = statement.query_map([], |r| {
         let (author_models, author_model) = reconcile_models(r.get(13)?, r.get(9)?);
         Ok((
@@ -118,6 +129,7 @@ pub(super) fn read(c: &Connection) -> Result<BTreeMap<String, GameMetadata>> {
                 author_model,
                 author_models,
                 engine: r.get(14)?,
+                graphics_compatibility: r.get(15)?,
                 effort_level: r.get(10)?,
                 estimated_prompts: r
                     .get::<_, Option<i64>>(11)?

@@ -147,6 +147,23 @@ async fn hidden_delete_locked_rename_and_duplicate_title_warning() -> Result<()>
     let (status, body) = publish(&pond, "pond", "two", "Kept", true, false).await?;
     ensure!(status == 200, "pond update {status}: {body}");
     assert!(body.get("warnings").is_none());
+    let graphics = "/api/admin/apps/pond/graphics";
+    assert_eq!(
+        send(user(Method::PUT, graphics).json(&json!({"mode":"game_managed"})))
+            .await?
+            .0,
+        403
+    );
+    let (status, result) =
+        send(admin(Method::PUT, graphics).json(&json!({"mode":"game_managed"}))).await?;
+    assert_eq!(status, 200);
+    assert_eq!(result["graphics_compatibility_override"], false);
+    let reopened = platform::Database::open(temp.path())?;
+    assert_eq!(
+        reopened.catalog()?.metadata["pond"].graphics_compatibility,
+        Some(false)
+    );
+
     let renamed_by_manifest = send(metadata(&pond, "pond")).await?.1;
     assert_eq!(renamed_by_manifest["title"], "Kept");
     assert_eq!(renamed_by_manifest["title_locked"], false);
@@ -169,6 +186,38 @@ async fn hidden_delete_locked_rename_and_duplicate_title_warning() -> Result<()>
     assert_eq!(after["title_locked"], true);
     assert_eq!(after["slug"], locked["slug"]);
     assert_eq!(after["build"], "three");
+    assert_eq!(
+        p.db.catalog()?.metadata["pond"].graphics_compatibility,
+        Some(false)
+    );
+    let (_, library) = send(admin(Method::GET, "/api/library")).await?;
+    let app = library["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|app| app["id"] == "pond")
+        .unwrap();
+    assert_eq!(
+        app["graphics_compatibility"],
+        json!({"enabled":false,"overridden":true})
+    );
+    let (_, ordinary_library) = send(user(Method::GET, "/api/library")).await?;
+    let app = ordinary_library["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|app| app["id"] == "pond")
+        .unwrap();
+    assert!(app["graphics_compatibility"].is_null());
+    let (status, reset) =
+        send(admin(Method::PUT, graphics).json(&json!({"mode":"build_default"}))).await?;
+    assert_eq!(status, 200);
+    assert!(reset["graphics_compatibility_override"].is_null());
+    assert_eq!(
+        p.db.catalog()?.metadata["pond"].graphics_compatibility,
+        None
+    );
+
     let patch = |body: Value| {
         http.patch(format!("{url}/api/publisher/apps/pond/metadata"))
             .header("host", "games.example.com")

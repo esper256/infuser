@@ -446,7 +446,27 @@ function gameAdminActions(game){
     }catch(failure){error.textContent=failure.message;error.hidden=false;}
     finally{visibility.disabled=false;}
   };
-  items.append(visibility,error);menu.append(trigger,items);return menu;
+  items.append(visibility);
+  if(game.graphics_compatibility){
+    const graphics=el('button',game.graphics_compatibility.enabled?'Disable graphics compatibility':'Enable graphics compatibility');
+    const reset=el('button','Use build’s graphics setting');
+    graphics.title='Show or hide HD/MAX on future launches of this game';
+    async function setGraphics(mode){
+      if(graphics.disabled)return;
+      graphics.disabled=reset.disabled=visibility.disabled=true;error.hidden=true;
+      try{
+        await api(`/api/admin/apps/${encodeURIComponent(game.id)}/graphics`,{method:'PUT',body:JSON.stringify({mode}),signal:AbortSignal.timeout(12000)});
+        menu.open=false;notice('Graphics setting saved. It applies the next time this game opens.');await refresh();
+      }catch(failure){error.textContent=failure.message;error.hidden=false;}
+      finally{graphics.disabled=reset.disabled=visibility.disabled=false;}
+    }
+    graphics.type=reset.type='button';
+    graphics.onclick=()=>setGraphics(game.graphics_compatibility.enabled?'game_managed':'compatibility');
+    reset.onclick=()=>setGraphics('build_default');
+    items.append(graphics);
+    if(game.graphics_compatibility.overridden)items.append(reset);
+  }
+  items.append(error);menu.append(trigger,items);return menu;
 }
 function gameAuthors(game){return game.authors??(game.author?[game.author]:[]);}
 function authorNames(game){return gameAuthors(game).map(author=>author.name).join(', ');}
@@ -2055,9 +2075,9 @@ ${newGameConnection.setup_code}
 
 First look for this game's existing connection to this server. Reuse it and its original app ID, ignoring this code if already connected. Credentials found for this same app ID in another project directory must not be reused unless the user says it is the same game. Otherwise exchange the code before lengthy editing, using the guide's CLI or HTTP recipe. Save the permanent connection privately under .local/; exclude credentials from Git, exports, and logs. Reuse it for every update.
 
-Declare the actual play modes. For co-op with independent runs, follow the guide’s Play and Join Friend instructions even if this game already uses Infuser matchmaking. Integrate cloud saves and isolated guest play; preserve standalone play if the game supports it. Keep save and presence API calls at deliberate checkpoints or menus, never inside per-frame render or physics loops, and cap 3D WebGL render resolution to a 1080p pixel budget so 4K/HiDPI screens stay at 60 fps. Explain unsupported features rather than silently removing them.
+Declare the actual play modes. For co-op with independent runs, follow the guide’s Play and Join Friend instructions even if this game already uses Infuser matchmaking. Integrate cloud saves and isolated guest play; preserve standalone play if the game supports it. Keep save and presence API calls at deliberate checkpoints or menus, never inside per-frame render or physics loops, and let the game manage its render resolution. Choose default resolution and effects for sustained 30 FPS or better during representative browser gameplay on Radeon 880M- or Intel Arc 140V-class graphics; prefer 60 FPS where practical and report if unverified. Keep layout and input at the browser’s real size. Explain unsupported features rather than silently removing them.
 
-Available tag IDs: ${(newGameConnection.tag_catalog||[]).map(t=>t.id).join(', ')}. Choose a few fitting defaults. Test the game's complete control schemes and declare input_methods through the metadata API as described in docs/game-metadata.md. Set orientation in infuser.game.json to landscape or portrait for the game’s intended mobile layout, and set resolution to "native" once the game caps its own 3D render buffer (or is a lightweight 2D game) or leave the default "hd" 1080p player cap. Save a short factual game description through the metadata API. For every game type and engine: if high-quality image generation is not your strength, prefer a detailed art_prompt in game metadata for an Infuser art agent to fulfill later. Describe the real game's subjects, composition, style, palette, and mood. Otherwise upload high-quality art meeting the art spec. Do not spend time staging screenshots: use one only if it makes exceptional cover art with no UI, HUD, or browser chrome. An art prompt is a complete handoff; keep publishing.
+Available tag IDs: ${(newGameConnection.tag_catalog||[]).map(t=>t.id).join(', ')}. Choose a few fitting defaults. Test the game's complete control schemes and declare input_methods through the metadata API as described in docs/game-metadata.md. Set orientation in infuser.game.json to landscape or portrait for the game’s intended mobile layout, then set "resolution": "game_managed" once the game has its own tested render budget (or performs well at native resolution as a lightweight 2D game). Follow the engine recipe in docs/agents.md; the HD/MAX compatibility mode is a fallback for unmigrated games. Save a short factual game description through the metadata API. For every game type and engine: if high-quality image generation is not your strength, prefer a detailed art_prompt in game metadata for an Infuser art agent to fulfill later. Describe the real game's subjects, composition, style, palette, and mood. Otherwise upload high-quality art meeting the art spec. Do not spend time staging screenshots: use one only if it makes exceptional cover art with no UI, HUD, or browser chrome. An art prompt is a complete handoff; keep publishing.
 
 Build with this project's tools, publish, and verify publication_state and metadata with the publisher API. Run available local checks; test live launch, saves, guest play, and multiplayer only if an authorized game test session is already available. A missing Google login is not a blocker: do not ask me to log in for your automation or share Google credentials, cookies, or account access. Finish publication and mark unavailable live checks as untested. Use the publishing recipe; report missing server capabilities instead of trying to administer the Infuser host. Tell me what is active, queued, or untested, whether artwork is requested, and any reported platform issue links. Invite me to open ${newGameConnection.api_url} and press Play myself.`;
   $('add-game-title').textContent='Bring your game';

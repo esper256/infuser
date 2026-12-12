@@ -122,7 +122,7 @@ Single-player Godot web game with two JSON checkpoints:
     "app_id": "APP",
     "title": "The Game's Existing Name",
     "orientation": "landscape",
-    "resolution": "hd",
+    "resolution": "game_managed",
     "tags": ["adventure", "3d"],
     "play_modes": ["solo"],
     "solo_runtime": "client_only",
@@ -149,8 +149,10 @@ Single-player Godot web game with two JSON checkpoints:
 ```
 
 Replace APP, the title, tags, and save paths. A threaded Godot export sets
-`cross_origin_isolation` to true. `resolution` is `hd` or `native`; see the
-[Godot recipe](engines/godot-web.md).
+`cross_origin_isolation` to true. For a tested game-owned render budget, use
+`"resolution": "game_managed"` only when `game_metadata.resolutions` advertises
+it. `hd` (the omission default) and `native` keep the legacy player modes. See
+the [engine guidance](agents.md#saves-and-presentation).
 
 Upload the engine's UTF-8 `index.html` as the exporter wrote it. Infuser adds
 `<script type="module" src="/_infuser/sdk/v1.js"></script>` when it serves a

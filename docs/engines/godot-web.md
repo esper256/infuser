@@ -79,12 +79,10 @@ base viewport so full-window browsers do not shade 8.3 million 3D pixels per fra
 To keep desktop builds unchanged, set the feature override
 `window/stretch/mode.web="viewport"` in `project.godot` instead of changing
 `window/stretch/mode`. Godot applies a `.web` override on web exports only.
-Infuser does not read `project.godot`. Manifest `resolution` is separate:
-`"hd"` (the default) makes the player cap the game iframe to a 1080p budget, and
-`"native"` opens that iframe at the display's full resolution, unless the player
-has already chosen the other mode for that game. Viewport stretch still draws
-into the project's base viewport inside that iframe. It does not switch the
-player between HD and MAX.
+Infuser does not read `project.godot`. After verifying the Web export's actual
+render target and input on a large/HiDPI screen, set `"resolution": "game_managed"`
+in `infuser.game.json`. Godot controls the render size; the Infuser player does
+not change the iframe, DPR, or WebGL context options and does not offer HD/MAX.
 
 Use `call_api("load", {"group": ...})` and `call_api("commit", {"group": ...,
 "checkpoint": ...})`; see the example for these preview shapes. Checkpoints

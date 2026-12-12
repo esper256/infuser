@@ -109,15 +109,24 @@ pub enum Orientation {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Resolution {
     #[default]
     Hd,
     Native,
+    GameManaged,
 }
 impl Resolution {
     pub fn is_default(&self) -> bool {
         matches!(self, Self::Hd)
+    }
+
+    pub fn with_compatibility(self, enabled: Option<bool>) -> Self {
+        match enabled {
+            Some(true) => Self::Hd,
+            Some(false) => Self::GameManaged,
+            None => self,
+        }
     }
 }
 

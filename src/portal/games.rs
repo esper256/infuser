@@ -161,6 +161,52 @@ pub(super) async fn preview(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum GraphicsMode {
+    BuildDefault,
+    Compatibility,
+    GameManaged,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GraphicsBody {
+    mode: GraphicsMode,
+}
+
+pub(super) async fn set_graphics(
+    State(p): State<Platform>,
+    Path(app): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<GraphicsBody>,
+) -> Answer {
+    let email = p.admin(&h, true).await?;
+    let enabled = match body.mode {
+        GraphicsMode::BuildDefault => None,
+        GraphicsMode::Compatibility => Some(true),
+        GraphicsMode::GameManaged => Some(false),
+    };
+    p.db.edit_transaction(|d, tx| {
+        d.require_app_group(&email, &app)?;
+        ensure!(
+            d.apps.contains_key(&app) && d.beta_kind(&app) != platform::BetaKind::New,
+            fault(404, "Game not found.")
+        );
+        tx.execute(
+            "INSERT INTO game_metadata(app,graphics_compatibility) VALUES(?1,?2)
+             ON CONFLICT(app) DO UPDATE SET graphics_compatibility=excluded.graphics_compatibility",
+            rusqlite::params![app, enabled],
+        )?;
+        d.metadata
+            .entry(app.clone())
+            .or_default()
+            .graphics_compatibility = enabled;
+        Ok(())
+    })?;
+    Ok(reply(json!({"graphics_compatibility_override":enabled})))
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RenameBody {
     title: String,

@@ -127,7 +127,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("https://localhost:{}", listener.local_addr()?.port());
     let public_url = url.clone();
-    // 0 keeps advertised limits. 1 forces a tiny per-file cap. 2 forces a tiny build cap.
+    // 0 keeps capabilities, 1 and 2 exercise file/build caps, 3 models an old host.
     let advertised_limits = Arc::new(std::sync::atomic::AtomicU8::new(0));
     let limits = advertised_limits.clone();
     // Model the HTTPS ingress, with an ephemeral port instead of privileged 443.
@@ -161,9 +161,11 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
                     let mut caps: Value = serde_json::from_slice(&bytes).unwrap();
                     if mode == 1 {
                         caps["max_file_bytes"] = json!(4);
-                    } else {
+                    } else if mode == 2 {
                         caps["max_file_bytes"] = json!(1000);
                         caps["max_build_bytes"] = json!(10);
+                    } else {
+                        caps["game_metadata"]["resolutions"] = json!(["hd", "native"]);
                     }
                     parts.headers.remove("content-length");
                     Response::from_parts(parts, Body::from(serde_json::to_vec(&caps).unwrap()))
@@ -354,8 +356,17 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     std::fs::write(&settings_path, serde_json::to_vec(&settings)?)?;
     assert!(!cli(root, &publish, None).await?.status.success());
     settings["orientation"] = json!("portrait");
-    settings["resolution"] = json!("native");
+    settings["resolution"] = json!("game_managed");
     std::fs::write(&settings_path, serde_json::to_vec(&settings)?)?;
+    advertised_limits.store(3, std::sync::atomic::Ordering::Release);
+    let unsupported = cli(root, &publish, None).await?;
+    assert!(!unsupported.status.success());
+    assert!(
+        String::from_utf8_lossy(&unsupported.stderr)
+            .contains("does not advertise game-managed rendering")
+    );
+    assert_eq!(db.read()?.builds.len(), 1, "must not upload an HD fallback");
+    advertised_limits.store(0, std::sync::atomic::Ordering::Release);
     succeeded(cli(root, &publish, None).await?)?;
     let data = db.read()?;
     let second = data.apps["existing-game"].build.clone();
@@ -383,7 +394,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
         data.builds[&format!("existing-game/{second}")]
             .manifest
             .resolution,
-        Resolution::Native
+        Resolution::GameManaged
     );
     assert_eq!(data.apps.len(), 1);
     assert_eq!(data.credentials.len(), 1);

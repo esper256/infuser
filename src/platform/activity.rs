@@ -124,6 +124,7 @@ pub(super) fn initialize(c: &mut Connection) -> Result<()> {
         "game_metadata",
         "portrait_builds",
         "native_resolution_builds",
+        "game_managed_resolution_builds",
     ] {
         for operation in ["INSERT", "UPDATE", "DELETE"] {
             tx.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS revision_{table}_{operation} AFTER {operation} ON {table} BEGIN UPDATE catalog_revision SET revision=revision+1; END;"))?;

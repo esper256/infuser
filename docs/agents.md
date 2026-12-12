@@ -186,14 +186,38 @@ Design controls around actions, test each complete input method, and declare the
 
 For every web game, set `orientation` in `infuser.game.json` to `landscape` or
 `portrait` according to its intended phone layout. The publisher sends it with each build.
-Older and default builds (`"resolution": "hd"`) are automatically protected by
-Infuser's 1080p player cap on 4K/HiDPI screens. The player bar shows the current
-render mode as **HD** or **MAX** (native) and is hidden when that screen is
-already within the 1080p budget. When a new game already caps its own 3D render
-buffer or is a lightweight 2D game that should run at uncapped native display
-resolution by default, set `"resolution": "native"` in `infuser.game.json`. This
-changes the default, not whether the player offers HD/MAX. An omitted
-`resolution` in the stored manifest means `"hd"`.
+For new or updated web games, make the game manage its render resolution.
+
+**Default graphics target:** Aim for a sustained **30 FPS or better** during
+representative gameplay on integrated graphics in the AMD Radeon 880M or Intel
+Arc 140V class. Prefer **60 FPS** where practical. Test with the settings players
+get on first launch, in a browser and in a busy but typical scene, not just the
+title screen. Choose the internal render resolution and effects to meet that
+target without requiring players to lower quality themselves. If you can't test
+on comparable hardware, report the target as unverified.
+
+Keep layout and input at the browser's real size and scale only the drawing
+buffer or 3D scene target. Start with at most about 2.1 million pixels
+(1920 × 1080) for 3D, preserve aspect ratio, and never upscale a smaller target.
+A 1280 × 720 starting target is reasonable for heavier games on weak GPUs.
+Prefer the engine's own resolution or render-scale controls. Treat these pixel
+budgets as starting points, not as proof that the game meets the FPS target.
+
+After testing, set `"resolution": "game_managed"` in `infuser.game.json`. The
+player leaves the iframe, browser pixel ratio and WebGL context options alone,
+and does not show or apply HD/MAX. The server must advertise `game_managed` in
+`game_metadata.resolutions`; older servers need an update rather than a silent
+fallback. Check pixel counts and clicks on a big or fractional-DPR screen before
+and after resize/fullscreen. See the [Bevy](engines/bevy.md#manifest),
+[Three.js](engines/threejs-vite.md#keep-3d-rendering-fast-on-4k-and-hidpi-displays),
+and [Godot](engines/godot-web.md) examples.
+
+Unmigrated builds retain the legacy behavior. Omitted resolution means `hd`;
+`native` is the other legacy starting mode, not an opt-out of the toggle.
+For games without a source rebuild, a group admin can turn graphics compatibility
+on or off in the game's existing **Admin actions** menu. It applies on the next
+open and persists across builds; use **Use build’s graphics setting** to restore
+the manifest default.
 
 Choose up to eight initial tags from the prompt or `GET /api/publisher/tags` and
 put them in `infuser.game.json`. Later publications preserve author tag edits.

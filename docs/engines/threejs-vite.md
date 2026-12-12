@@ -81,35 +81,33 @@ hosted cloud write must never silently switch to local saves.
 Infuser opens web games in a full-viewport player (`100dvh`). On 4K and Retina
 displays, an uncapped `renderer.setPixelRatio(window.devicePixelRatio)` with
 `renderer.setSize(window.innerWidth, window.innerHeight)` allocates an
-`8.3`-megapixel (`3840 × 2160`) WebGL framebuffer, cutting fragment-bound 3D
-performance to ~15 fps.
+`8.3`-megapixel (`3840 × 2160`) WebGL framebuffer, four times as many pixels
+as 1080p. The actual frame-rate cost depends on the scene and GPU.
 
-1. Request the discrete GPU with `new THREE.WebGLRenderer({ powerPreference: 'high-performance', ... })`.
-2. Cap the effective pixel ratio against a 1080p (`1920 × 1080` = `2,073,600` pixel)
-   budget whenever sizing the renderer, while keeping CSS at `100%`:
+1. Choose GPU preference in the game; request `high-performance` only if appropriate.
+2. Size the drawing buffer within a starting 1080p pixel budget while keeping
+   CSS at `100%`. Run this at startup and when the canvas container or display
+   scale changes:
 
 ```js
 const maxPixels = 1920 * 1080;
 function resizeRenderer(renderer, camera) {
-  const width = Math.max(1, window.innerWidth);
-  const height = Math.max(1, window.innerHeight);
+  const { width, height } = renderer.domElement.getBoundingClientRect();
+  if (width <= 0 || height <= 0) return;
   const ratio = Math.min(window.devicePixelRatio || 1, Math.sqrt(maxPixels / (width * height)));
   renderer.setPixelRatio(ratio);
-  renderer.setSize(width, height, true);
+  renderer.setSize(width, height, false);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
 }
 ```
 
-3. Style the `<canvas>` with `display: block` and `html, body { margin: 0; overflow: hidden }`
-   so inline baseline gaps cannot trigger a per-frame `ResizeObserver` / `setSize()` feedback loop.
+3. Style the canvas with `display: block; width: 100%; height: 100%` in a sized
+   container. Use its CSS rectangle, not framebuffer dimensions, for input.
 4. Never call `infuser.saves.save`, `infuser.cloud.commit`, or `infuser.presence.get`
    inside `requestAnimationFrame` or unthrottled tick handlers.
-5. Once your game manages its own 3D pixel budget (or is a lightweight 2D game that
-   benefits from crisp 4K HTML/canvas rendering), set `"resolution": "native"` in
-   `infuser.game.json` so the player opens at native display resolution by default
-   (the player bar shows **MAX**; players can switch it to **HD** when the display
-   is above the 1080p budget).
+5. Once verified on large/HiDPI displays, declare `"resolution": "game_managed"`
+   in `infuser.game.json`. Infuser won't cap the iframe or offer HD/MAX.
 
 ## Verify the experience
 

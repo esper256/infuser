@@ -94,6 +94,7 @@ async fn hosted_index_is_injected_without_a_stale_validator() -> Result<()> {
     };
     let versioned = json!({
         "schema_version": 1, "app_id": "lantern", "title": "Lantern",
+        "resolution": "game_managed",
         "play_modes": ["solo"], "solo_runtime": "client_only",
         "sdk": {"major": 1, "api_major": 1, "required_capabilities": ["identity.v1"]}
     });
@@ -176,6 +177,25 @@ async fn hosted_index_is_injected_without_a_stale_validator() -> Result<()> {
             .bearer_auth(&ticket)
             .header("origin", format!("https://{host}"))
     };
+    for (mode, expected) in [
+        ("compatibility", "hd"),
+        ("game_managed", "game_managed"),
+        ("build_default", "game_managed"),
+    ] {
+        admin(reqwest::Method::PUT, "/api/admin/apps/lantern/graphics")
+            .json(&json!({"mode":mode}))
+            .send()
+            .await?
+            .error_for_status()?;
+        let context: Value = game(reqwest::Method::GET, "/_infuser/context")
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        assert_eq!(context["graphics_resolution"], expected);
+        assert_eq!(context["manifest"]["resolution"], "game_managed");
+    }
     let played = game(reqwest::Method::GET, "/")
         .header("accept-encoding", "br, gzip")
         .send()
