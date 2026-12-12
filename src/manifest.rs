@@ -120,6 +120,14 @@ impl Resolution {
     pub fn is_default(&self) -> bool {
         matches!(self, Self::Hd)
     }
+
+    pub fn with_compatibility(self, enabled: Option<bool>) -> Self {
+        match enabled {
+            Some(true) => Self::Hd,
+            Some(false) => Self::GameManaged,
+            None => self,
+        }
+    }
 }
 
 impl Manifest {

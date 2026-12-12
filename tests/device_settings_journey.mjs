@@ -75,7 +75,8 @@ try {
     }
     if (url.pathname === '/_infuser/context') {
       return route.fulfill({json: {
-        manifest: {title: 'Pond', orientation: 'landscape', resolution: managed ? 'game_managed' : 'hd'},
+        manifest: {title: 'Pond', orientation: 'landscape', resolution: 'hd'},
+        ...(managed ? {graphics_resolution:'game_managed'} : {}),
         library_url: libraryOrigin + '/library',
         app_id: 'pond',
         player_id: guest ? 'guest-launch-id' : playerId,

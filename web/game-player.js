@@ -434,7 +434,8 @@ try{
   diagnostics?.link('launch').set('up');
   currentAppId=session.app_id||null;
   // Set the build policy before starting the device relay or navigating the iframe.
-  gameManaged=session.manifest?.resolution==='game_managed';
+  const graphicsResolution=session.graphics_resolution??session.manifest?.resolution;
+  gameManaged=graphicsResolution==='game_managed';
   syncResolutionButton();
   const deviceUrl=deviceRelayUrl(session);
   const deviceSettled=deviceUrl?openDeviceRelay(deviceUrl):Promise.resolve(null);
@@ -618,7 +619,7 @@ try{
   function openGame(stored){
     if(sessionEnded)return;
     if(!gameManaged&&!resolutionTouched){
-      const mode=stored?.resolution||legacyResolution()||(session.manifest?.resolution==='native'?'max':'hd');
+      const mode=stored?.resolution||legacyResolution()||(graphicsResolution==='native'?'max':'hd');
       hdCap=mode!=='max';
     }
     syncResolutionButton();

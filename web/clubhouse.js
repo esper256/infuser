@@ -446,7 +446,27 @@ function gameAdminActions(game){
     }catch(failure){error.textContent=failure.message;error.hidden=false;}
     finally{visibility.disabled=false;}
   };
-  items.append(visibility,error);menu.append(trigger,items);return menu;
+  items.append(visibility);
+  if(game.graphics_compatibility){
+    const graphics=el('button',game.graphics_compatibility.enabled?'Disable graphics compatibility':'Enable graphics compatibility');
+    const reset=el('button','Use build’s graphics setting');
+    graphics.title='Show or hide HD/MAX on future launches of this game';
+    async function setGraphics(mode){
+      if(graphics.disabled)return;
+      graphics.disabled=reset.disabled=visibility.disabled=true;error.hidden=true;
+      try{
+        await api(`/api/admin/apps/${encodeURIComponent(game.id)}/graphics`,{method:'PUT',body:JSON.stringify({mode}),signal:AbortSignal.timeout(12000)});
+        menu.open=false;notice('Graphics setting saved. It applies the next time this game opens.');await refresh();
+      }catch(failure){error.textContent=failure.message;error.hidden=false;}
+      finally{graphics.disabled=reset.disabled=visibility.disabled=false;}
+    }
+    graphics.type=reset.type='button';
+    graphics.onclick=()=>setGraphics(game.graphics_compatibility.enabled?'game_managed':'compatibility');
+    reset.onclick=()=>setGraphics('build_default');
+    items.append(graphics);
+    if(game.graphics_compatibility.overridden)items.append(reset);
+  }
+  items.append(error);menu.append(trigger,items);return menu;
 }
 function gameAuthors(game){return game.authors??(game.author?[game.author]:[]);}
 function authorNames(game){return gameAuthors(game).map(author=>author.name).join(', ');}

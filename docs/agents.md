@@ -214,6 +214,10 @@ and [Godot](engines/godot-web.md) examples.
 
 Unmigrated builds retain the legacy behavior. Omitted resolution means `hd`;
 `native` is the other legacy starting mode, not an opt-out of the toggle.
+For games without a source rebuild, a group admin can turn graphics compatibility
+on or off in the game's existing **Admin actions** menu. It applies on the next
+open and persists across builds; use **Use build’s graphics setting** to restore
+the manifest default.
 
 Choose up to eight initial tags from the prompt or `GET /api/publisher/tags` and
 put them in `infuser.game.json`. Later publications preserve author tag edits.

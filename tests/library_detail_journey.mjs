@@ -46,6 +46,7 @@ try {
   else if(path==='/api/profile'){me.avatar=request.postDataJSON().avatar;author.avatar=me.avatar;data={avatar:me.avatar};}
   else if(path==='/api/native/v1/play/firefly-drift')data={url:'infuser://play?request=fixture'};
   else if(path.endsWith('/launch')){launches.push(request.postDataJSON());data={state:'ready',url:'https://library.test/game-fixture'};}
+  else if(path.endsWith('/graphics')){const app=apps.find(g=>g.id===path.split('/')[4]);const {mode}=request.postDataJSON();app.graphics_compatibility={enabled:mode==='compatibility',overridden:mode!=='build_default'};data={ok:true};}
   else if(path.endsWith('/visibility')){if(failVisibility){await new Promise(resolve=>{releaseVisibility=resolve;});return route.fulfill({status:504,body:'Gateway Timeout'});}const app=apps.find(g=>g.id===path.split('/')[4]);app.preview=!request.postDataJSON().listed;data={listed:!app.preview};}
   else if(/^\/api\/admin\/apps\/[^/]+\/reactions\//.test(path)){
    if(failModeration)return route.fulfill({status:400,json:{error:'Please retry deletion.'}});
@@ -692,6 +693,24 @@ try {
  await open();await dialog.getByLabel('Admin actions',{exact:true}).click();
  await page.evaluate(()=>refreshTestLibrary());assert(await dialog.locator('.game-admin-menu').evaluate(e=>e.open),'polling preserves the open admin menu');
  await page.keyboard.press('Escape');assert(await dialog.isVisible());assert.equal(await dialog.locator('.game-admin-menu').evaluate(e=>e.open),false);
+ await close();
+ // The existing per-game Admin actions menu owns graphics compatibility.
+ game.graphics_compatibility={enabled:false,overridden:false};
+ await page.evaluate(()=>refreshTestLibrary());
+ await open();
+ const adminActions=dialog.locator('.game-admin-menu');
+ await dialog.getByLabel('Admin actions',{exact:true}).click();
+ assert.equal(await adminActions.getByRole('button',{name:'Hide game',exact:true}).count(),1);
+ const setGraphics=page.waitForRequest(r=>r.url().endsWith('/graphics'));
+ await adminActions.getByRole('button',{name:'Enable graphics compatibility',exact:true}).click();
+ assert.deepEqual((await setGraphics).postDataJSON(),{mode:'compatibility'});
+ await page.waitForFunction(()=>!document.querySelector('.game-admin-menu').open);
+ await dialog.getByLabel('Admin actions',{exact:true}).click();
+ await adminActions.getByRole('button',{name:'Disable graphics compatibility',exact:true}).waitFor();
+ const resetGraphics=page.waitForRequest(r=>r.url().endsWith('/graphics'));
+ await adminActions.getByRole('button',{name:'Use build’s graphics setting',exact:true}).click();
+ assert.deepEqual((await resetGraphics).postDataJSON(),{mode:'build_default'});
+ await page.waitForFunction(()=>!document.querySelector('.game-admin-menu').open);
  await close();
  // Exercise failure, pending requests, dismissal and retry independently in each layout.
  for(const theme of ['nightglass','cartridge-club']){

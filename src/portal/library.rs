@@ -214,8 +214,16 @@ impl View<'_> {
                     url
                 }
             });
+        let graphics = (self.moderates_reactions && runtime == id && data.groups.allows(self.email, id)
+            && kind != platform::BetaKind::New && !desktop.as_ref().is_some_and(|m| m.native_only))
+            .then(|| {
+                let override_enabled = data.metadata.get(id).and_then(|meta| meta.graphics_compatibility);
+                json!({"enabled":build.manifest.resolution.with_compatibility(override_enabled) != crate::manifest::Resolution::GameManaged,
+                       "overridden":override_enabled.is_some()})
+            });
         json!({
             "id":id,
+            "graphics_compatibility":graphics,
             "deployment_id":runtime,
             "update_id":app.update_id(runtime),
             "borrowed":runtime!=id,
