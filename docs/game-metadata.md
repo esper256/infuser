@@ -33,8 +33,11 @@ Authenticate with the connection's bearer token, scoped to its `app_id`.
 | PUT | `/api/publisher/apps/APP/tags` | Set `{"tags":["chill","arcade"]}` |
 | PUT | `/api/publisher/apps/APP/slug` | Rename the readable URL; old aliases remain valid |
 
-The game must have a published build, which may be hidden. Read metadata before
-editing it. `title` accepts 1–80 characters, `description` 1–2000; both trim outer
+A public, hidden, or first unpublished beta publication creates a listing that
+accepts metadata, tags, and a cover override. For a beta-only game, those edits
+are visible in the Library only to its uploader until promotion. For a game with
+a live build, these listing-level edits also affect the live listing. Read
+metadata before editing it. `title` accepts 1–80 characters, `description` 1–2000; both trim outer
 whitespace and reject control characters. Use a single plain-text paragraph.
 An omitted field is unchanged. `title:null` restores the build title;
 `description:null` clears the description. Empty patches and unknown fields fail.
@@ -207,6 +210,9 @@ require player membership; a publisher token is not a browser login.
 
 Descriptions, model authorship fields, the engine family, art prompts and their completion state, and title/cover overrides survive publications, restarts, and
 unpublishing. An explicit cover overrides build art until DELETE clears it.
+Use a cover override when source art lives outside the export or should persist
+unchanged across builds. A cover bundled as `infuser-art/card-hero.webp` belongs
+to that build and must be bundled again on the next build to keep using it.
 Ordinary cover uploads do not complete a pending request. The [art-agent completion
 request](art-agent.md#fulfill-a-request) uploads and marks its matching prompt fulfilled
 atomically, retaining the brief for future reference.

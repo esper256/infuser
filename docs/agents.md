@@ -191,7 +191,9 @@ Infuser's 1080p player cap on 4K/HiDPI screens. The player bar shows the current
 render mode as **HD** or **MAX** (native) and is hidden when that screen is
 already within the 1080p budget. When a new game already caps its own 3D render
 buffer or is a lightweight 2D game that should run at uncapped native display
-resolution by default, set `"resolution": "native"` in `infuser.game.json`.
+resolution by default, set `"resolution": "native"` in `infuser.game.json`. This
+changes the default, not whether the player offers HD/MAX. An omitted
+`resolution` in the stored manifest means `"hd"`.
 
 Choose up to eight initial tags from the prompt or `GET /api/publisher/tags` and
 put them in `infuser.game.json`. Later publications preserve author tag edits.
@@ -248,6 +250,10 @@ built output path. For example, after building a Vite game:
 ```sh
 infuser publish .local/APP.credentials.json . --web-dir dist
 ```
+
+Use `infuser publish --help` to see the available flags. Run
+`infuser validate-game infuser.game.json` to check the authoring manifest offline;
+this does not check the export files, server limits, or credentials.
 
 This reads `infuser.game.json` and project artwork. `--web-dir` skips building;
 it must point to an existing export. Follow the engine recipe for other formats.
@@ -330,8 +336,10 @@ build everyone else plays; the uploader gets **Play unpublished beta** on that
 game's card. If an admin has hidden that live game, the uploader cannot open it
 by holding a beta.
 
-Metadata, tags, and cover art belong to the game, not to one build. Saving them
-during an update beta changes the live game immediately. Publish the build when
+Metadata, tags, and cover overrides belong to the game, not to one build. Save
+them after the first beta publication if there is no live game yet; that listing
+is visible only to the uploader until promotion. Saving them during an update
+beta changes the live game immediately. Publish the build when
 the new version itself should go live.
 
 Publish that same build again without `--beta` to make it a normal public
