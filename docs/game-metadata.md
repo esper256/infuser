@@ -37,7 +37,9 @@ A public, hidden, or first unpublished beta publication creates a listing that
 accepts metadata, tags, and a cover override. For a beta-only game, those edits
 are visible in the Library only to its uploader until promotion. For a game with
 a live build, these listing-level edits also affect the live listing. Read
-metadata before editing it. `title` accepts 1–80 characters, `description` 1–2000; both trim outer
+metadata before editing it.
+
+`title` accepts 1–80 characters and `description` accepts 1–2000. Both trim outer
 whitespace and reject control characters. Use a single plain-text paragraph.
 An omitted field is unchanged. `title:null` restores the build title;
 `description:null` clears the description. Empty patches and unknown fields fail.

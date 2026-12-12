@@ -9,6 +9,7 @@ use std::{
 };
 
 const PACKAGING_WAIT_SECONDS: u64 = 1800;
+const AUTHORING_MANIFEST: &str = "infuser.game.json";
 
 #[derive(Deserialize)]
 struct Connection {
@@ -165,7 +166,7 @@ const UNPUBLISH_HELP: &str =
     "Usage: infuser unpublish CONNECTION.credentials.json [--ca-cert PEM_FILE]
 Removes the game from the library without deleting builds or saves.";
 const VALIDATE_HELP: &str = "Usage: infuser validate-game MANIFEST [--app APP_ID] [--solo] [--title TITLE]
-Checks a stored manifest or infuser.game.json without connecting, building, or uploading. The optional flags apply to authoring manifests.";
+Use the name infuser.game.json for an authoring manifest; other names are treated as stored manifests. No build or upload. The optional flags apply to authoring only.";
 
 pub fn show_help(args: &[String]) -> bool {
     if !args
@@ -254,7 +255,12 @@ fn authoring_manifest(
 pub fn validate_game(args: &[String]) -> Result<()> {
     let path = args.get(1).context(VALIDATE_HELP)?;
     let value: Value = serde_json::from_slice(&std::fs::read(path)?)?;
-    if value.get("schema_version").is_some() || value.get("app_id").is_some() {
+    // Publish always reads this filename. Its authoring file is allowed to
+    // contain server-assigned fields; publish supplies their real values.
+    if Path::new(path)
+        .file_name()
+        .is_none_or(|name| name != AUTHORING_MANIFEST)
+    {
         ensure!(
             args.len() == 2,
             "authoring options do not apply to a stored manifest"
@@ -316,7 +322,7 @@ pub async fn run(args: &[String]) -> Result<()> {
             .context("project or exported web folder required")?,
     )
     .canonicalize()?;
-    let config_path = project.join("infuser.game.json");
+    let config_path = project.join(AUTHORING_MANIFEST);
     let settings: Value = if config_path.exists() {
         serde_json::from_slice(&std::fs::read(config_path)?)?
     } else {
