@@ -50,7 +50,7 @@ Put `infuser.game.json` at the project root. For a single-player game:
 {
   "title": "The game's name",
   "orientation": "landscape",
-  "resolution": "hd",
+  "resolution": "game_managed",
   "web_dir": "dist",
   "sdk": {"major": 1, "api_major": 1, "required_capabilities": ["identity.v1", "saves.v1"]},
   "play_modes": ["solo"],
@@ -71,18 +71,21 @@ the matching headers fail. Leave `spa` unset. Plain web defaults it to false.
 When `spa` is true, only a dotless path whose request accepts HTML falls back
 to `index.html`. A missing `assets/` file or `.wasm` is still 404.
 
-`"resolution": "hd"` is the default. The player then keeps the iframe inside a
-1080p budget and the SDK caps `window.devicePixelRatio`. When Infuser serves
-the page inside the player, it inserts the module before the first element.
-The browser places that script in the head, so it runs before trunk's wasm
-module. A page that already has that exact module `src` is left as it is. The module is
-deferred, like trunk's wasm module. When that module runs first, Bevy's read of
-`devicePixelRatio` sees the cap. A classic script can run before deferred
-modules and cache the uncapped ratio; keep the wasm startup as a module.
-Set `"resolution": "native"` when the game already limits its own
-render buffer, or when it should open at the display's full resolution. Players
-can switch **HD** and **MAX**. See the
-[Three.js pixel budget](threejs-vite.md#keep-3d-rendering-fast-on-4k-and-hidpi-displays).
+Use `"resolution": "game_managed"` only after verifying the game's own pixel
+budget. Keep the canvas, winit window scale, UI, and pointer coordinates at the
+browser's real viewport/DPR. For a 3D game, cap the scene render target at the
+lesser of its native physical size and your pixel budget. In Bevy 0.20, try the
+[3D main-pass resolution override](https://docs.rs/bevy/0.20.0/bevy/camera/struct.MainPassResolutionOverride.html)
+or a bounded scene render texture composited under native-size UI. Measure the
+actual target dimensions and frame times; the manifest setting itself does not
+limit GPU work. For a 2D game, keep native rendering only if measured performance
+is good, or use the game's own bounded render target.
+
+Do not spoof `devicePixelRatio` or remove the browser's resize measurements.
+Remove any page script added just to work around Infuser's legacy HD shim after
+migrating. Check real buttons near the corners on Chromium at fractional DPR
+(e.g. 1.5) and on a large display, including after resize and fullscreen. Test
+both WebGPU and WebGL2 if your export offers both.
 
 ## Publish
 

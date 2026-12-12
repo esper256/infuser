@@ -98,8 +98,7 @@ fn activity_is_small_and_genesis_writers_remain_authoritative() -> Result<()> {
     db.cleanup()?;
     assert!(db.read()?.launches.contains_key("test-launch"));
 
-    // A build with native resolution strips the new manifest field from platform_catalog
-    // so previous genesis binaries with deny_unknown_fields on Manifest can read and write it.
+    // Non-default resolution settings stay out of the strict rollback view.
     db.edit(|d| {
         d.builds.insert(
             "pond/one".into(),
@@ -111,6 +110,9 @@ fn activity_is_small_and_genesis_writers_remain_authoritative() -> Result<()> {
                 "server":null,"spa":false,"cross_origin_isolation":false,"ready":true,"created":time,"files":{}
             }))?,
         );
+        let mut managed = d.builds["pond/one"].clone();
+        managed.manifest.resolution = infuser::manifest::Resolution::GameManaged;
+        d.builds.insert("pond/two".into(), managed);
         Ok(())
     })?;
     let raw_view: String =
@@ -122,7 +124,17 @@ fn activity_is_small_and_genesis_writers_remain_authoritative() -> Result<()> {
             .is_none(),
         "rollback compatibility view must not expose unknown manifest fields to older binaries"
     );
+    assert!(
+        view_json["builds"]["pond/two"]["manifest"]
+            .get("resolution")
+            .is_none()
+    );
     other.execute("UPDATE platform SET data=?1 WHERE id=1", [&raw_view])?;
+    let reopened = Database::open(dir.path())?;
+    assert_eq!(
+        reopened.catalog()?.builds["pond/two"].manifest.resolution,
+        infuser::manifest::Resolution::GameManaged,
+    );
     assert_eq!(
         db.catalog()?.builds["pond/one"].manifest.resolution,
         infuser::manifest::Resolution::Native,

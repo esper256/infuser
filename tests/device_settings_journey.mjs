@@ -18,7 +18,11 @@ const playerFiles = {
   '/_infuser/sdk/v1/gamepads.js': 'web/gamepad-layout.js',
   '/_infuser/client-updates.js': 'web/client-updates.js',
   '/_infuser/activity-input.js': 'web/activity-input.js',
+  '/_infuser/sdk.js': 'sdk/infuser.js',
+  '/_infuser/sdk/v1.js': 'sdk/v1/infuser.js',
   '/_infuser/sdk/v1/device.js': 'sdk/v1/device.js',
+  '/_infuser/sdk/v1/session-fetch.js': 'sdk/v1/session-fetch.js',
+  '/_infuser/sdk/v1/cloud.js': 'sdk/v1/cloud.js',
   '/_infuser/sdk/v1/device-store.js': 'sdk/v1/device-store.js',
 };
 const gameHtml = `<!doctype html><meta charset="utf-8"><script type="module">
@@ -35,7 +39,7 @@ async function text(file) {
 
 try {
   const seen = [];
-  const context = await browser.newContext();
+  const context = await browser.newContext({deviceScaleFactor:1.5});
   context.setDefaultTimeout(15000);
   context.on('request', request => {
     const body = request.postData() || '';
@@ -45,12 +49,21 @@ try {
     if (location.hostname === 'build-a.library.test' && location.pathname === '/_infuser/play') {
       localStorage.setItem('infuser.hd.pond', '0');
     }
+    if (location.hostname === 'managed.library.test' && location.pathname === '/_infuser/play') {
+      window.arrivedDevicePreference = null;
+      addEventListener('message', event => {
+        if (event.origin === 'https://library.test' && event.data?.type === 'infuser-device-ready') {
+          window.arrivedDevicePreference = event.data.resolution;
+        }
+      });
+    }
   });
   let delayRelayScript = false;
   await context.route(/https:\/\/[^/]+\.library\.test\//, async route => {
     const url = new URL(route.request().url());
     const guest = url.hostname.startsWith('guest-');
-    if (url.hostname === 'late.library.test' || url.hostname === 'bulk.library.test') delayRelayScript = true;
+    const managed = url.hostname === 'managed.library.test';
+    if (url.pathname === '/_infuser/play' && (managed || url.hostname === 'late.library.test' || url.hostname === 'bulk.library.test')) delayRelayScript = true;
     if (url.pathname === '/_infuser/play') {
       return route.fulfill({
         body: await text('web/game-player.html'),
@@ -62,13 +75,23 @@ try {
     }
     if (url.pathname === '/_infuser/context') {
       return route.fulfill({json: {
-        manifest: {title: 'Pond', orientation: 'landscape', resolution: 'hd'},
+        manifest: {title: 'Pond', orientation: 'landscape', resolution: managed ? 'game_managed' : 'hd'},
         library_url: libraryOrigin + '/library',
         app_id: 'pond',
         player_id: guest ? 'guest-launch-id' : playerId,
         guest,
       }});
     }
+    if (managed && url.pathname === '/_infuser/api/v1/context') return route.fulfill({json:{}});
+    if (managed && url.pathname === '/') return route.fulfill({headers:headers('text/html'),body:`<!doctype html>
+      <button id="target" style="position:fixed;right:20px;bottom:20px" onclick="window.hits++">Hit target</button>
+      <script>window.hits=0;window.initialGetContext=HTMLCanvasElement.prototype.getContext;</script>
+      <script type="module">
+        import {device} from '/_infuser/sdk/v1/device.js';
+        import '/_infuser/sdk.js';
+        import '/_infuser/sdk/v1.js';
+        window.device=device;
+      </script>`});
     if (url.pathname === '/') return route.fulfill({body: gameHtml, headers: headers('text/html')});
     const file = playerFiles[url.pathname];
     if (!file) return route.fulfill({status: 404, body: ''});
@@ -104,8 +127,9 @@ try {
   async function stored(key) {
     return library.evaluate(name => localStorage.getItem(name), key);
   }
-  async function launch(host) {
+  async function launch(host, viewport) {
     const page = await context.newPage();
+    if (viewport) await page.setViewportSize(viewport);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`https://${host}/_infuser/play`);
@@ -190,6 +214,36 @@ try {
   await second.locator('#resolution').click();
   await library.waitForFunction(key => (localStorage.getItem(key) || '').includes('"resolution":"hd"'), storageKey);
   assert.equal(await second.locator('#resolution').textContent(), 'HD');
+
+  const managed = await launch('managed.library.test', {width:3840,height:2160});
+  const assertUntouched = () => managed.evaluate(() => {
+    const frame = document.getElementById('game');
+    const win = frame.contentWindow;
+    const viewport = document.getElementById('viewport').getBoundingClientRect();
+    return {
+      hidden: document.getElementById('resolution').hidden,
+      dpr: win.devicePixelRatio,
+      size: win.innerWidth === Math.round(viewport.width) && win.innerHeight === Math.round(viewport.height),
+      unwrapped: win.HTMLCanvasElement.prototype.getContext === win.initialGetContext && !win.infuserGraphicsTuned,
+      transform: frame.style.transform,
+    };
+  });
+  const expected = {hidden:true,dpr:1.5,size:true,unwrapped:true,transform:''};
+  assert.deepEqual(await assertUntouched(), expected, 'normal viewport and browser APIs even before the delayed relay replies');
+  await managed.locator('#resolution').evaluate(button => button.click());
+  assert.deepEqual(await assertUntouched(), expected, 'an old control cannot change this mode');
+  const target = managed.frameLocator('#game').locator('#target');
+  await target.click();
+  await managed.setViewportSize({width:1600,height:1000});
+  await managed.locator('#fullscreen').click();
+  await managed.waitForFunction(() => document.fullscreenElement);
+  await target.click();
+  assert.equal(await target.evaluate(button => button.ownerDocument.defaultView.hits), 2);
+  await managed.waitForFunction(() => window.arrivedDevicePreference === 'hd');
+  assert.deepEqual(await assertUntouched(), expected, 'a late saved HD preference does not change rendering');
+  assert.equal(await call(managed, 'get', 'graphics'), 'amber-glow', 'device settings still work');
+  assert.match(await stored(storageKey), /"resolution":"hd"/, 'leave the legacy preference alone');
+  await managed.close();
 
   const guest = await launch('guest-1.library.test');
   assert.equal(await call(guest, 'get', 'graphics'), null);
@@ -294,7 +348,7 @@ try {
     assert.equal(await page.evaluate(async () => document.getElementById('game').contentWindow.device.get('graphics')), null, label);
     await blocked.close();
   }
-  console.log('PASS: device settings survive a new build host, stay on the Library origin, isolate guests, and fall back when storage is blocked.');
+  console.log('PASS: game-managed rendering ignores legacy HD; device settings survive a new build host, stay on the Library origin, isolate guests, and fall back when storage is blocked.');
 } finally {
   await browser.close();
 }

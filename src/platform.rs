@@ -443,6 +443,12 @@ pub(crate) fn decode_catalog(c: &Connection, raw: &str) -> Result<Data> {
             build.manifest.resolution = crate::manifest::Resolution::Native;
         }
     }
+    let mut managed_res = c.prepare("SELECT build_key FROM game_managed_resolution_builds")?;
+    for key in managed_res.query_map([], |row| row.get::<_, String>(0))? {
+        if let Some(build) = data.builds.get_mut(&key?) {
+            build.manifest.resolution = crate::manifest::Resolution::GameManaged;
+        }
+    }
     let mut statement = c.prepare("SELECT build_key,declaration FROM sdk_manifests")?;
     for row in statement.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (key, declaration) = row?;
@@ -524,12 +530,15 @@ fn encode_catalog(tx: &Transaction<'_>, data: &mut Data) -> Result<String> {
     // portrait builds need a record because landscape is the original layout.
     let mut portraits = Vec::new();
     let mut native_resolutions = Vec::new();
+    let mut game_managed_resolutions = Vec::new();
     for (key, build) in &data.builds {
         if build.manifest.orientation == crate::manifest::Orientation::Portrait {
             portraits.push(key);
         }
-        if build.manifest.resolution == crate::manifest::Resolution::Native {
-            native_resolutions.push(key);
+        match build.manifest.resolution {
+            crate::manifest::Resolution::Native => native_resolutions.push(key),
+            crate::manifest::Resolution::GameManaged => game_managed_resolutions.push(key),
+            crate::manifest::Resolution::Hd => {}
         }
         if build.manifest.sessions.is_some() || build.manifest.server_connection.is_some() {
             let declaration = serde_json::json!({"sessions":build.manifest.sessions,"server_connection":build.manifest.server_connection});
@@ -587,6 +596,15 @@ fn encode_catalog(tx: &Transaction<'_>, data: &mut Data) -> Result<String> {
     tx.execute(
         "INSERT OR IGNORE INTO native_resolution_builds SELECT value FROM json_each(?1)",
         [&native_resolutions],
+    )?;
+    let game_managed_resolutions = serde_json::to_string(&game_managed_resolutions)?;
+    tx.execute(
+        "DELETE FROM game_managed_resolution_builds WHERE build_key NOT IN (SELECT value FROM json_each(?1))",
+        [&game_managed_resolutions],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO game_managed_resolution_builds SELECT value FROM json_each(?1)",
+        [&game_managed_resolutions],
     )?;
     let keys = {
         let mut stmt = tx.prepare("SELECT build_key FROM runtime_manifests")?;
@@ -695,6 +713,7 @@ impl Database {
         crate::notifications::initialize(&c)?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS portrait_builds(build_key TEXT PRIMARY KEY);
           CREATE TABLE IF NOT EXISTS native_resolution_builds(build_key TEXT PRIMARY KEY);
+          CREATE TABLE IF NOT EXISTS game_managed_resolution_builds(build_key TEXT PRIMARY KEY);
           CREATE TABLE IF NOT EXISTS sdk_manifests(build_key TEXT PRIMARY KEY, declaration TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS game_urls(app TEXT PRIMARY KEY, declaration TEXT NOT NULL);")?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS server_builds(build_key TEXT PRIMARY KEY, declaration TEXT NOT NULL);")?;
