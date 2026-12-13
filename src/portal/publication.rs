@@ -1139,6 +1139,7 @@ impl Platform {
                 .get(&key)
                 .ok_or_else(|| fault(404, "unknown build"))?
                 .clone();
+            let promoted_at = b.created;
             anyhow::ensure!(
                 d.server_builds.get(&key).is_none_or(|j| j.state
                     == crate::server_package::Phase::Ready
@@ -1238,13 +1239,21 @@ impl Platform {
                 },
             );
             d.pending_promotions.remove(app);
-            if d.held_build(app) == Some(build) {
+            // A live build replaces an older or missing held beta. A newer beta
+            // stays, so rolling back to an older build can leave that test in place.
+            let held = d.held_build(app).map(str::to_owned);
+            if let Some(held_id) = held.filter(|held_id| {
+                held_id == build
+                    || d.builds
+                        .get(&build_key(app, held_id))
+                        .is_none_or(|held_build| held_build.created < promoted_at)
+            }) {
                 d.betas.remove(app);
                 platform::delete_beta_saves(tx, app)?;
                 for launch in d
                     .launches
                     .values_mut()
-                    .filter(|launch| launch.app == app && launch.build == build && launch.beta)
+                    .filter(|launch| launch.app == app && launch.build == held_id && launch.beta)
                 {
                     launch.end(now(), platform::LaunchEnd::Ended);
                 }

@@ -1630,3 +1630,246 @@ async fn startup_drops_beta_saves_whose_record_is_gone() -> Result<()> {
     ensure!(count(&kept)? == 0, "startup left a beta save behind");
     Ok(())
 }
+
+async fn stage_build(
+    fx: &Fixture,
+    key: &str,
+    app: &str,
+    build: &str,
+    title: &str,
+    marker: &str,
+) -> Result<()> {
+    let (status, created) = fx
+        .send(
+            fx.key(
+                key,
+                Method::PUT,
+                &format!("/api/publisher/apps/{app}/builds/{build}"),
+            )
+            .json(&json!({"manifest":{
+                "schema_version":1,"app_id":app,"title":title,"play_modes":["solo"],"solo_runtime":"client_only"
+            }})),
+        )
+        .await?;
+    ensure!(status == 200, "build {build}: {status} {created}");
+    let (status, uploaded) = fx
+        .send(
+            fx.key(
+                key,
+                Method::PUT,
+                &format!("/api/publisher/apps/{app}/builds/{build}/files/index.html"),
+            )
+            .body(format!(
+                "<script type=module src=\"/_infuser/sdk.js\"></script>{marker}"
+            )),
+        )
+        .await?;
+    ensure!(status == 200, "upload {build}: {status} {uploaded}");
+    Ok(())
+}
+
+async fn publish_build(
+    fx: &Fixture,
+    key: &str,
+    app: &str,
+    build: &str,
+    beta: bool,
+) -> Result<Value> {
+    let mut body = json!({"listed": true});
+    if beta {
+        body["beta"] = json!(true);
+    }
+    let (status, published) = fx
+        .send(
+            fx.key(
+                key,
+                Method::POST,
+                &format!("/api/publisher/apps/{app}/builds/{build}/publish"),
+            )
+            .json(&body),
+        )
+        .await?;
+    ensure!(
+        status == 200,
+        "publish {build} beta={beta}: {status} {published}"
+    );
+    Ok(published)
+}
+
+fn stamp_builds(platform: &portal::Platform, app: &str, times: &[(&str, u64)]) -> Result<()> {
+    platform.db.edit(|d| {
+        for (build, created) in times {
+            let record = d
+                .builds
+                .get_mut(&format!("{app}/{build}"))
+                .ok_or_else(|| anyhow::anyhow!("missing build {app}/{build}"))?;
+            record.created = *created;
+        }
+        Ok(())
+    })
+}
+
+fn beta_save_count(platform: &portal::Platform, app: &str) -> Result<i64> {
+    let key = format!("{app}#beta");
+    Ok(platform.db.connection.lock().unwrap().query_row(
+        "SELECT COUNT(*) FROM saves WHERE app=?1",
+        [key],
+        |row| row.get(0),
+    )?)
+}
+
+async fn write_beta_save(fx: &Fixture, app: &str, mark: &str) -> Result<()> {
+    let (host, cookie) = fx.session("uploader", app, true).await?;
+    let (status, saved) = fx
+        .send(
+            fx.http
+                .put(format!("{}/_infuser/saves/progress", fx.url))
+                .header("host", &host)
+                .header("origin", format!("https://{host}"))
+                .header("cookie", &cookie)
+                .json(&json!({"version": 0, "data": {"mark": mark}})),
+        )
+        .await?;
+    ensure!(status == 200, "beta save {status} {saved}");
+    Ok(())
+}
+
+fn beta_launches_ended(platform: &portal::Platform, app: &str, build: &str) -> Result<bool> {
+    let data = platform.db.read()?;
+    let mut found = false;
+    let mut ended = true;
+    for launch in data.launches.values() {
+        if launch.app == app && launch.build == build && launch.beta {
+            found = true;
+            ended &= launch.ended && matches!(launch.end_reason, Some(platform::LaunchEnd::Ended));
+        }
+    }
+    ensure!(found, "missing beta launch for {app}/{build}");
+    Ok(ended)
+}
+
+#[tokio::test]
+async fn publishing_a_newer_build_clears_an_older_held_beta() -> Result<()> {
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let platform = &lab.platform;
+
+    let (shipped, key, _) = fx
+        .publish("uploader", "Clear Pond", "live", "LIVE", false)
+        .await?;
+    stage_build(fx, &key, &shipped, "held", "Clear Pond", "HELD").await?;
+    let held = publish_build(fx, &key, &shipped, "held", true).await?;
+    ensure!(held["state"] == "beta", "{held}");
+    stage_build(fx, &key, &shipped, "ship", "Clear Pond", "SHIP").await?;
+    stamp_builds(
+        platform,
+        &shipped,
+        &[("live", 10), ("held", 20), ("ship", 30)],
+    )?;
+    write_beta_save(fx, &shipped, "older-beta").await?;
+    ensure!(
+        beta_save_count(platform, &shipped)? == 1,
+        "beta save missing"
+    );
+    let published = publish_build(fx, &key, &shipped, "ship", false).await?;
+    ensure!(published["state"] == "published", "{published}");
+    let mine = fx.library("uploader").await?;
+    let shipped_card = card(&mine, &shipped).expect("uploader lost the published game");
+    ensure!(
+        shipped_card["build"] == "ship" && shipped_card["beta"].is_null(),
+        "older beta stayed after a newer live publish: {shipped_card}"
+    );
+    ensure!(
+        beta_save_count(platform, &shipped)? == 0,
+        "older beta cloud save survived the newer publish"
+    );
+    ensure!(
+        beta_launches_ended(platform, &shipped, "held")?,
+        "older beta launch stayed open"
+    );
+
+    let (rolled, key, _) = fx
+        .publish("uploader", "Rollback Pond", "current", "CURRENT", false)
+        .await?;
+    stage_build(fx, &key, &rolled, "fresh", "Rollback Pond", "FRESH").await?;
+    let fresh = publish_build(fx, &key, &rolled, "fresh", true).await?;
+    ensure!(fresh["state"] == "beta", "{fresh}");
+    stage_build(fx, &key, &rolled, "rollback", "Rollback Pond", "OLD").await?;
+    stamp_builds(
+        platform,
+        &rolled,
+        &[("rollback", 10), ("current", 20), ("fresh", 30)],
+    )?;
+    write_beta_save(fx, &rolled, "newer-beta").await?;
+    ensure!(
+        beta_save_count(platform, &rolled)? == 1,
+        "newer beta save missing"
+    );
+    let older = publish_build(fx, &key, &rolled, "rollback", false).await?;
+    ensure!(older["state"] == "published", "{older}");
+    let mine = fx.library("uploader").await?;
+    let rolled_card = card(&mine, &rolled).expect("uploader lost the rolled-back game");
+    ensure!(
+        rolled_card["build"] == "rollback" && rolled_card["beta"]["build"] == "fresh",
+        "newer beta was cleared by publishing an older build: {rolled_card}"
+    );
+    ensure!(
+        beta_save_count(platform, &rolled)? == 1,
+        "newer beta cloud save was deleted with the older publish"
+    );
+    ensure!(
+        !beta_launches_ended(platform, &rolled, "fresh")?,
+        "newer beta launch ended when an older build was published"
+    );
+
+    let (same, key, _) = fx
+        .publish("uploader", "Promote Pond", "live", "LIVE", false)
+        .await?;
+    stage_build(fx, &key, &same, "held", "Promote Pond", "HELD").await?;
+    let held = publish_build(fx, &key, &same, "held", true).await?;
+    ensure!(held["state"] == "beta", "{held}");
+    write_beta_save(fx, &same, "held-beta").await?;
+    ensure!(
+        beta_save_count(platform, &same)? == 1,
+        "held beta save missing"
+    );
+    let promoted = publish_build(fx, &key, &same, "held", false).await?;
+    ensure!(promoted["state"] == "published", "{promoted}");
+    let mine = fx.library("uploader").await?;
+    let promoted_card = card(&mine, &same).expect("uploader lost the promoted game");
+    ensure!(
+        promoted_card["build"] == "held" && promoted_card["beta"].is_null(),
+        "promoting the held beta left it in place: {promoted_card}"
+    );
+    ensure!(
+        beta_save_count(platform, &same)? == 0,
+        "held beta cloud save survived promoting that build"
+    );
+
+    platform.db.edit(|d| {
+        d.betas.insert(
+            same.clone(),
+            platform::Beta {
+                build: "missing".into(),
+                owner: "uploader@example.com".into(),
+                updated: 1,
+            },
+        );
+        Ok(())
+    })?;
+    let mine = fx.library("uploader").await?;
+    let dangling = card(&mine, &same).expect("uploader lost the game before the dangling beta");
+    ensure!(
+        dangling["beta"]["build"] == "missing",
+        "dangling beta was not visible: {dangling}"
+    );
+    let again = publish_build(fx, &key, &same, "held", false).await?;
+    ensure!(again["state"] == "published", "{again}");
+    let mine = fx.library("uploader").await?;
+    let cleared = card(&mine, &same).expect("uploader lost the game");
+    ensure!(
+        cleared["build"] == "held" && cleared["beta"].is_null(),
+        "dangling held beta stayed after publish: {cleared}"
+    );
+    Ok(())
+}
