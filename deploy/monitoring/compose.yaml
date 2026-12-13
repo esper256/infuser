@@ -53,7 +53,7 @@ services:
       - /var/lib/infuser-monitor/textfile:/textfile:ro
   blackbox:
     <<: *service
-    image: prom/blackbox-exporter:v0.29.1
+    image: prom/blackbox-exporter:v0.30.0
     mem_limit: 96m
     cpus: 0.1
     command:
@@ -63,7 +63,7 @@ services:
       - ./blackbox.yml:/etc/blackbox.yml:ro
   grafana:
     <<: *service
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.4.0
     mem_limit: 768m
     cpus: 0.5
     environment:
