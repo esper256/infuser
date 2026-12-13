@@ -154,7 +154,7 @@ none requires a manifest field. The all-games metadata list advertises the same
 Publishing keys inherit their creator’s [private group](private-groups.md).
 Manifests cannot choose or change a group.
 
-An operator can provision a [group or all-games metadata key](art-agent-operations.md). It can list
+An operator can provision a [group or all-games metadata key](clubhouse-operations.md#art-agent-keys). It can list
 `GET /api/metadata/apps`, read/PATCH `/api/metadata/apps/APP`, and PUT/DELETE
 `/api/metadata/apps/APP/card-art` across games within the key’s scope. It cannot publish builds, access
 saves, or administer members. Ordinary game keys cannot enumerate other games.
@@ -201,9 +201,9 @@ per gameplay session. See [peer rooms](peer-hosting.md).
 
 ## Player website
 
-These routes require a signed-in, invited Google account. Requests that change
-data also require the exact website HTTPS Origin. A publisher credential cannot
-be used as a player login.
+These routes require an authenticated [member profile](profiles.md).
+Requests that change data also require the exact website HTTPS Origin.
+A publisher credential cannot be used as a player login.
 
 - `GET /api/me`, `GET /api/library` — identity, games, friends, reactions.
 - Admins can select **Emoji reactions only (no chat or voice)** on an invitation or in Admin tools → Members. This applies to the member’s profile in that Library and follows the profile on visits. Sign-in and game publishing still work. The Library returns reaction emojis with empty notes and no shared screenshots. Chat, chat notifications and voice are unavailable. Clearing the setting restores access.
@@ -293,8 +293,7 @@ be used as a player login.
   agent publish keeps this name. The response includes `title_locked:true` and
   `slug_unchanged:true`. In **Admin tools → Games**, choose **Rename**.
 - Admin-only `GET /api/admin/apps/APP/deletion` describes what deletion removes:
-  releases and web files, saves, screenshots, leaderboards (none are stored
-  separately; scores in saves go with the saves), reactions, cloud checkpoints,
+  releases and web files, saves (including any scores), screenshots, reactions, cloud checkpoints,
   publishing connections, publish captures, dedicated-server containers, world
   volumes, packaged images, and the address. Operator-supplied images that Infuser
   did not build are left on the host. `blocked` explains when delete will refuse.
@@ -523,7 +522,7 @@ Native pairing uses `/api/native/v1/device/start`, explicit signed-in
 `/api/native/v1/device/approve`, and verifier-protected `/api/native/v1/device/token`.
 Signed-in `POST /api/native/v1/play/APP` accepts `platform` and `guest`, returning
 a one-use `infuser://` launch link. The companion claims it at
-`POST /api/native/v1/claim` using its account-bound device credential. Devices can
+`POST /api/native/v1/claim` using its profile-bound device credential. Devices can
 be listed/revoked under `/api/native/v1/devices`; an app can revoke its own key at
 `POST /api/native/v1/device/revoke`. Game agents should use `infuser publish` and
 the engine adapter rather than implementing this companion protocol themselves.

@@ -1,54 +1,37 @@
 # Remaining work
 
-Audience: Infuser developers.
+Use disposable games and accounts. Never replace a listed game's active
+build to test an integration. Keep deployment details in private operator
+records. Record the build, environment and observed results when closing a gap.
 
-This page lists unfinished work. Use [feature tests](developer-testing.md) for
-acceptance evidence and limits, and the linked contracts for implemented behavior.
-Keep individual deployments' configuration and status in private operator records.
+## Before declaring support
 
-## Stabilize the current platform
+Follow the [SDK release gates](sdk-contract.md#proposed-10-release-gates).
+A fixture or accelerated test leaves these checks open.
 
-- Complete the [SDK 1.0 stabilization plan](proposals/sdk-1.0-stabilization.md).
-  Freeze the candidate contract and versioned clients before declaring stability.
-  Major-version admission exists; the overall contract remains a preview.
-- Exercise [visits](proposals/temporary-visits.md) with real groups before freezing
-  ownership and access semantics. Keep unsupported direct-port servers out of visits.
-- Finish [Godot web](engines/godot-web.md) checks on Windows browsers, physical
-  laptop sleep and full-duration TURN renewal. Accelerated recovery tests do not
-  replace these checks.
-- Compile and play the [Unity Web reference project](../examples/unity-web/README.md)
-  with Unity 6.3 LTS. Verify C#/IL2CPP callbacks, stripping, guest saves, two-client
-  forced relay, and a real user's export before upgrading its experimental status.
-  Repeat with Brotli/fallback and any threaded export actually used by a game.
-- Finish [Infuser Play](engines/godot-native.md) acceptance on physical Windows,
-  including installation, browser-login handoff, cache cleanup and guest saves.
-  Keep native support limited to the documented single-player preview meanwhile.
-- Playtest an independently authored dedicated game with [dedicated sessions](dedicated-sessions.md) and test
-  the [PeerJS adapter](peerjs.md) against an existing user's game. Platform fixtures
-  and source review do not prove those games' integrations.
-- Add a Windows publisher executable. Keep author checks usable with prebuilt
-  tools or the game's existing runtime; do not require the contributor toolchain.
-  Evaluate disposable hosted checks without sharing a user's Google login.
-
-Preserve published games and saves during these checks. Firefly Drift's listed
-active build must not be replaced merely to rerun a fixture.
+| Area | Missing evidence | How to test |
+| --- | --- | --- |
+| Visits | Real groups, repeat visits, isolated progress and revocation during play | [Visit tests](developer-testing.md#visits) |
+| Dedicated Node | An independently authored game with real seat admission and recovery | [Dedicated example](developer-testing.md#dedicated-node-example) |
+| PeerJS | An existing user's game with the adapter | [PeerJS tests](developer-testing.md#peerjs) |
+| Godot web and WebRTC | Windows browsers, physical laptop sleep and full-duration TURN renewal | [Web example](developer-testing.md#godot-web-example) |
+| Unity Web | Unity 6.3 LTS IL2CPP build, callbacks, stripping, saves, guests, relay and an existing game | [Unity checks](developer-testing.md#unity-web-foundation) |
+| Infuser Play | Physical Windows installation, browser login handoff, cache and guest saves | [Windows checklist](developer-testing.md#windows-handoff-checklist) |
 
 ## Design before expanding
 
-- Add other major sign-in providers on the [identity foundation](proposals/identity-foundation.md)
-  only with explicit authenticated account linking;
-  shared email addresses must not silently merge accounts.
-- Design direct messages, custom chats, temporary channels and notification
-  preferences on the [channel foundations](proposals/chat-channels.md) before
-  exposing new UI or APIs. Preserve visit access windows and host history.
-- Keep game names and URL slugs independent of stable IDs. Future rename flows
-  must preserve saves, credentials, visit progress and active launches, using
-  aliases or redirects where needed.
-- Expand engine-server recipes after the Node path is solid. Native multiplayer
-  needs a separate study; Bevy remains paused.
-- Review achievements before introducing persistent IDs or game-facing behavior.
-
-Use measurements before revisiting the catalog, authentication or Docker-client
-rewrites deferred by the [architectural review](proposals/architecture-improvement-plan.md).
-Per-project resources and backup policies can be settled when another project is
-added to a shared host; they are not prerequisites for the current platform.
+- Offer a Windows publisher executable and disposable hosted checks without
+  requiring the contributor toolchain or an author's Google session.
+- Require authenticated linking for additional sign-in providers. Preserve
+  [profile ownership](architecture.md#identity-and-storage) regardless of email changes.
+- Define audiences, moderation, expiry and notification policy for direct or
+  temporary chats before exposing [internal channels](architecture.md#chat-and-notifications).
+- For any new rename flow, preserve IDs, old links, credentials, active launches
+  and visit progress. See [game URLs](game-urls.md).
+- Evaluate more server recipes after independent Node acceptance. Native
+  multiplayer needs its own study. Bevy remains paused.
+- Before adding achievements, settle permanent IDs, unlock authority,
+  idempotence, guest behavior, retirement and continuity across updates.
+- Use [load measurements](developer-testing.md#publishing-and-recovery-under-load)
+  before replacing the catalog, authentication path or Docker client. Revisit
+  resource and backup allocation when another project shares the host.

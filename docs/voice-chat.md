@@ -1,49 +1,19 @@
 # Voice chat
 
-Audience: server operators. Game authors do not need to integrate voice.
+Audience: server operators.
 
-Voice chat is optional. When configured, the Library shows a single split pill
-beside text chat (`[ headset | ▾ ]`). Clicking the headset turns voice on or
-off; clicking the caret opens the Voice mixer popover. When muted, a red
-mic-slash badge appears on the headset; when deafened, the whole pill switches
-to danger styling. A small headset badge identifies connected profiles, and an
-active speaking ring highlights who is talking.
+For player controls see [Voice chat in the Library](library-chat.md#voice-chat).
+The service is optional. Game authors do not integrate voice.
 
-Players can adjust their microphone gain (0%–200% with a live level meter and
-optional pre-call mic test), master voice volume (0%–200%), per-participant
-volume and local mute (in the Voice mixer or a friend's avatar card), quick
-mute/deafen, and browser audio options (device selection, auto gain control,
-and noise suppression; echo cancellation stays on to prevent feedback). Gain,
-volume, per-participant mix, and processing preferences are saved per profile
-in SQLite; mic mute and deafen reset to unmuted on a fresh join. There are no
-room menus, recordings, video, or game-specific channels. Refreshing or leaving
-the Library disconnects; launching a game in another tab leaves the Library's
-voice connection running. If the browser blocks a controller launch popup during a call, the Library stays open and asks the player to press Play with the mouse or keyboard.
+The Library owns the microphone and media connection. Only one tab per
+profile can hold a connection. Switching profile or visit requires a new
+join. Other tabs must never acquire the microphone automatically.
 
-While a player has an active voice connection in their Library tab, non-guest
-game tabs show the single-segment voice pill (`[ headset ▾ ]`) in the slim
-player header bar above the game, using the same muted badge and deafened
-styling. The game voice script loads lazily only for non-guest launches when
-voice is configured. Adjustments sync to the owning Library tab through
-`/_infuser/voice` and `/_infuser/voice/control` (authenticated by a per-launch
-HMAC token derived from a dedicated subkey and consumed by the player shell
-before the game iframe loads, so open game tabs survive controller restarts)
-and `/api/voice/control`; the game bar displays the state confirmed applied by
-the Library tab via `/api/voice/ack` after microphone mute/unmute completes,
-and game origins can never acquire the microphone or mint LiveKit tokens.
-
-The connected tab plays a soft rising three-note chime for joins and a falling
-chime for departures, including its own connection/disconnection. These tones are
-local playback, never a published audio track. All tones share a four-second
-cooldown; excess events are dropped rather than queued. Existing participants
-are not announced individually on entry, and reconnects suppress roster sounds
-for two seconds. Other tabs and profiles outside voice remain silent.
-
-One profile may hold one voice connection. Other tabs show its status and can turn
-it off. They never automatically acquire the microphone. Joining another profile
-or visit requires turning voice on again. Browser microphone permission is required.
-Mobile operating systems may suspend background browser audio; the website cannot
-promise native-app background behavior.
+The non-guest web player can control the existing call. Keep the per-launch
+voice token in the player shell, outside the game frame. The Library applies
+changes and acknowledges them before the player displays the new state.
+Game origins must never receive LiveKit credentials or microphone authority.
+See [voice routes](../src/portal/voice.rs) and the [Library client](../web/voice.js).
 
 ## Install the optional service
 

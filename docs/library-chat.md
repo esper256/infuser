@@ -2,9 +2,9 @@
 
 Audience: players and admins.
 
-Open **Chat** beside the online players at the top of the Library. Everyone in
-your private group shares the room. Enter sends a message; Shift+Enter adds a
-line. The arrow inside the message box also sends. Messages can contain up to
+Open **Chat** beside the online players at the top of the Library. The room is
+shared with group members who have chat access. Enter sends a message.
+Shift+Enter adds a line. The arrow inside the message box also sends. Messages can contain up to
 280 characters; a small count appears near the arrow for the last 40 characters.
 Use the smiley beside the send arrow to pick emoji. Search matches parts of names
 and keywords (two or more characters); categories, skin tones and frequently used
@@ -84,27 +84,14 @@ upper-right corner. Your draft stays while the page is open. If sending fails, r
 retyping. The badge counts unread messages. Reading older messages keeps your place; **New messages ↓** returns
 to the latest ones.
 
-While chat is open, online friends with messages currently visible in the
-history settle into places where their pictures can connect to the chat window.
-They keep their places whenever possible, spreading across the row rather than
-packing against the left edge. Scrolling also prepares nearby upcoming speakers
-in the direction you're reading, using spare places without displacing visible
-speakers. Your own profile control stays in place.
+On desktop, speech tails point to the pictures of people whose messages are
+visible as you scroll. Your profile control stays in place. Phones use the
+space for the conversation instead.
 
-A small copy of someone's profile picture sits in a row under the last message
-they have actually seen, clear of the bubble. It moves only forward, and it stays put across reloads and
-their other devices. Several people who stopped on the same message overlap
-in a short row. Point at a picture, or reach it with a screen reader, to hear
-that person's name. Your own picture is not shown on this device: the mark is
-how everyone else can see what you have read, and the line in front of you is
-already where you are. A message counts only while some of it is inside the
-open chat and this page is visible.
-
-On desktop, speech tails appear only for messages in view, regardless of when
-they were posted. Upcoming speakers get no tail until their message appears.
-Tails open as the pictures finish moving; closing chat restores the usual order.
-Reduced motion skips the animation. The compact phone layout keeps its
-full-height conversation without speech tails.
+Small portraits below a message show who has read that far. A message counts
+when it appears in open chat on a visible page. Your own marker is visible
+to others. Reading on another device advances it too. Scrolling back never
+moves it backward.
 
 You can remove your own messages; admins can remove anyone's. On a phone,
 press and hold a message to open its actions. With a mouse, hover over its bubble
@@ -113,23 +100,43 @@ focus a message and press Shift+F10 for its actions. Chat keeps
 recent conversation for up to seven days. Older messages may disappear sooner
 as the room fills up; it is not a permanent archive.
 
+## While playing
+
+Other players’ messages appear briefly and silently over a web game.
+Use the chat bubble in the game header to mute previews for that window.
+Each new window starts unmuted. Alerts on this device stay quiet for that
+profile while the game is visible, even if previews are muted. Guest launches and
+profiles with limited communication do not receive previews.
+
+## Voice chat
+
+If voice is available, use the headset beside **Chat** to join or leave.
+Allow microphone access when prompted. Use the arrow for the mixer. Adjust
+your microphone gain or mute yourself. Changing a friend's volume affects
+only what you hear. Deafen to stop hearing the room.
+
+Keep the Library tab open. Launching a game in a new tab keeps the call
+running. If the browser blocks a controller launch during a call, press
+**Play** with the mouse or keyboard. A signed-in web game can control the
+Library call from its header. Refreshing or leaving the Library ends the call.
+Phones can suspend audio in background tabs.
+
 ## Install on your phone
 
-Infuser can be installed from the browser menu or **Install Infuser** in the
-profile menu. On iPhone/iPad, use **Share → Add to Home Screen**, then open that
-icon. The installed website is named **Infuser**; **Infuser Play** remains the
-native game launcher.
+Open your picture → **User settings → Notifications & app** and choose
+**Install Infuser**, or use the browser menu. On iPhone/iPad, use **Share →
+Add to Home Screen** and open the new icon. This installs the website.
+[Infuser Play](play-updates.md) launches desktop games.
 
-In your profile menu, turn **Group Chat notifications** on for each device you want.
+In the same settings, enable **Group Chat notifications** on each device.
 Permission is requested only after that tap. On iOS/iPadOS, this requires the
 Home Screen app (16.4 or later). If permission was denied, change it in the
 browser/device settings before trying again. Turn the same switch off to stop
 alerts on that device. Signing out unsubscribes that browser too.
-On Android, the browser manages the system notification channel. Use the
-Infuser profile menu to control Group Chat alerts on that device.
+On Android, the browser manages the system notification channel.
 
 New subscriptions use **Sound: device default**. If you already had alerts on,
-they stay quiet until you tap **Sound: quiet** in your profile menu to switch.
+they stay quiet until you tap **Sound: quiet** in notification settings to switch.
 Tap the sound setting again to change it back. **Send test notification** sends
 one alert to this device. It does not post to chat.
 

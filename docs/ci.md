@@ -1,48 +1,47 @@
-# CI and dependency maintenance
+# Checks, merges and releases
 
-Audience: Infuser developers.
+## Pull requests
 
-PR checks are advisory: fast Rust journeys (`cargo test --locked`), Node 24 SDK
-and theme tests (`node --test tests/*_sdk.mjs tests/themes.mjs`), Rust formatting
-(`cargo fmt --all -- --check`), and Clippy
-(`cargo clippy --locked --all-targets -- -D warnings`). Each check runs independently
-with `continue-on-error`; inspect job/step results even if the overall check is green.
-There is no approval environment, required check, or release dependency added here.
-The release workflow remains separately maintained.
+Use [development checks](development.md) locally. The
+[PR workflow](../.github/workflows/pr-checks.yml) defines the current jobs.
+Check individual results even on a green run. The Rust/Node matrix uses
+`continue-on-error`. Other jobs, including the Library browser journeys,
+can fail the workflow.
 
-The **Docker and Caddy integration (manual)** workflow runs only via Actions →
-Run workflow. It builds the demo
-image, runs the ignored Docker lifecycle journey, and runs the ignored Caddy web
-journey with the tracked production Caddy build. It also exercises managed Node
-packaging and backup/restore. It does not deploy or publish an image. See
-[local integration commands](developer-testing.md#docker-and-caddy) for the same test entry points.
+Run [Docker and Caddy integration](../.github/workflows/integration.yml)
+manually through Actions for real container lifecycle, routing, packaging and
+backup tests. See the [local commands](developer-testing.md#docker-and-caddy).
+This workflow does not deploy.
 
-Dependabot checks the server and desktop Cargo manifests, PeerJS npm packages,
-GitHub Actions, Docker/Compose definitions, Caddy Go dependencies and Ansible
-operator requirements weekly. Ansible series upgrades require review for host
-Python compatibility; patch updates remain automated proposals.
-Minor/patch version updates are grouped within each configured entry; major
-updates stay separate. Open version-update PR limits are three or five per
-entry, as specified in [the configuration](../.github/dependabot.yml).
-Security updates have separate groups where configured and depend on repository
-security-update settings. Adding a manifest does not change the release queues
-or make Mac builds a prerequisite for server releases.
-See [GitHub's configuration reference](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference).
+[Dependabot](../.github/dependabot.yml) handles scheduled update proposals.
+Review host Python compatibility before upgrading Ansible series. The
+[dependency audit](../.github/workflows/dependency-audit.yml) checks both
+Cargo lockfiles and reports advisory findings and operational failures.
+Container OS packages, Actions code and GitHub security settings need
+separate review.
 
-The standalone **Dependency audit (advisory)** workflow runs weekly and manually,
-using cargo-audit 0.23.0 and the current RustSec database. Findings and operational
-errors from both the server and desktop lockfiles appear in the Actions job summary and warning annotations. It neither opens
-individual issues nor blocks releases. This checks both Cargo.lock files, not container OS
-packages or the code of Actions.
+## Automatic merging of owner PRs
 
-Native Dependabot alerts, the dependency graph and automated security-update PRs
-are repository settings. This change does not enable or alter them; security groups
-apply if those features are enabled. A repository administrator can review those
-settings separately. See [GitHub's security-update guidance](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configure-security-updates).
+Start with a dry run of [Merge owner PRs](../.github/workflows/auto-merge.yml)
+on `main`. Leave `dry_run` checked to inspect candidates without merging or
+dispatching a release. Enabling the Actions variable `OWNER_AUTO_MERGE=true`
+includes **existing eligible PRs**. Remove it or set it to `false` to stop
+future merges. Cancel any running merge job for an immediate stop.
 
-The advisory workflows pin Actions to full commit SHAs with readable version
-comments. The release workflows retain their own action references; see those
-files before changing them. The installed Rust toolchain follows stable.
+The [policy](../.github/scripts/auto-merge.cjs) trusts same-repository owner
+PRs, including commits pushed to those branches by collaborators. It runs
+from main without checking out candidate code. Drafts are skipped. A run
+merges at most one eligible PR. Available checks and statuses must pass the
+policy, but an absence of checks is allowed. The head SHA is guarded at
+merge time. The base, draft state and check results can still change after
+inspection. Use repository rules for stronger guarantees.
+
+A [workflow token merge](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
+does not trigger ordinary push workflows. The job dispatches **Build and
+release** on the current main after merging. If dispatch fails or the job is
+cancelled after merge, run **Build and release** manually on main. Rerunning
+the merger could merge another PR. Test the policy without writes with
+`node --test .github/scripts/auto-merge.test.cjs`.
 
 ## Release builds
 

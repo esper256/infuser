@@ -22,7 +22,7 @@ Bind actions such as **Jump**, **Confirm**, **Back** and **Pause** in one place.
 
 ## Use the layout supplied by Infuser
 
-In the Library, open **Profile → Settings → Gamepads** and press a button on each controller. Automatic uses known Sony and Nintendo identifiers and falls back to Xbox. A player can choose the layout printed on their controller. This browser remembers the choice by controller model across slots and profiles. Controllers reporting identical IDs share a preference.
+In the Library, open **Profile → User settings → Gamepads** and press a button on each controller. Automatic uses known Sony and Nintendo identifiers and falls back to Xbox. A player can choose the layout printed on their controller. This browser remembers the choice by controller model across slots and profiles. Controllers reporting identical IDs share a preference.
 
 On Play, Infuser carries the overrides for controllers visible to the Library into the game tab. They survive reloading the game. A newly seen model uses automatic detection. To apply a changed override, press a button in the Library and launch again.
 
