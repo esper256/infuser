@@ -252,6 +252,9 @@ Operator routes use the normal Google session and Origin checks:
 `infuser publisher-pass CONFIG APP OUTPUT --group GROUP_ID` creates a manual
 publishing pass in that group. Omitting `--group` selects Home. Normal Add Game
 prompts already do this correctly without additional choices for users or agents.
+`infuser revoke-publisher-pass CONFIG PASS_ID` removes that pass by the exact
+`id` written in the credentials file. The id is already unique, so the revoke
+command does not take `--group`.
 
 [Art-agent keys](art-agent-operations.md) default to Home; use `--group GROUP_ID` for another
 group or explicit `--all-groups` for installation-wide artwork maintenance.

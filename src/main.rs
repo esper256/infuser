@@ -185,6 +185,35 @@ async fn main() -> Result<()> {
         println!("Private connection file written. Keep it out of source control.");
         return Ok(());
     }
+    if args.first().is_some_and(|s| s == "revoke-publisher-pass") {
+        const USAGE: &str = "usage: infuser revoke-publisher-pass CONFIG PASS_ID
+Removes that publisher pass by its exact id. The token is not printed.";
+        if args
+            .iter()
+            .skip(1)
+            .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
+        {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        ensure!(args.len() == 3, "{USAGE}");
+        let config = Config::load(Path::new(&args[1]))?;
+        // Same catalog edit as publisher-pass. The SQLite revision trigger makes
+        // a running server reload platform.sqlite on its next request.
+        let revoked = infuser::platform::revoke_publisher_pass(
+            &infuser::platform::Database::open(&config.controller.state_dir)?,
+            &args[2],
+        )?;
+        if revoked.app.is_empty() {
+            println!("Revoked publisher pass {} ({}).", revoked.id, revoked.label);
+        } else {
+            println!(
+                "Revoked publisher pass {} ({}) for {}.",
+                revoked.id, revoked.label, revoked.app
+            );
+        }
+        return Ok(());
+    }
     if args.first().is_some_and(|s| s == "firewall-serve") {
         return infuser::firewall::serve(Path::new(args.get(1).context("socket path required")?))
             .await;
@@ -320,7 +349,7 @@ async fn main() -> Result<()> {
     ]
     .contains(&command)
     {
-        let usage = "usage: infuser connect [--help] | infuser publish [--help] | infuser unpublish [--help] | infuser logs [--help] | infuser capture-export CONFIG NEW_OUTPUT_DIRECTORY | infuser operator CONFIG EMAIL [--revoke] | infuser member-link CONFIG MEMBER [--revoke|--list] | infuser metadata-pass CONFIG OUTPUT [--group ID|--all-groups] | infuser publisher-pass CONFIG APP OUTPUT [--group ID] | infuser version | infuser token | infuser turn-fingerprint | infuser turn CONFIG | infuser validate-game MANIFEST | infuser update UPDATE_CONFIG [--force] | infuser snapshot UPDATE_CONFIG | infuser rollback UPDATE_CONFIG | infuser rollback-verify SNAPSHOT_DIR | infuser <serve|init|check|state-check|state-rehearse|render-caddy> CONFIG [--wildcard]";
+        let usage = "usage: infuser connect [--help] | infuser publish [--help] | infuser unpublish [--help] | infuser logs [--help] | infuser capture-export CONFIG NEW_OUTPUT_DIRECTORY | infuser operator CONFIG EMAIL [--revoke] | infuser member-link CONFIG MEMBER [--revoke|--list] | infuser metadata-pass CONFIG OUTPUT [--group ID|--all-groups] | infuser publisher-pass CONFIG APP OUTPUT [--group ID] | infuser revoke-publisher-pass [--help] CONFIG PASS_ID | infuser version | infuser token | infuser turn-fingerprint | infuser turn CONFIG | infuser validate-game MANIFEST | infuser update UPDATE_CONFIG [--force] | infuser snapshot UPDATE_CONFIG | infuser rollback UPDATE_CONFIG | infuser rollback-verify SNAPSHOT_DIR | infuser <serve|init|check|state-check|state-rehearse|render-caddy> CONFIG [--wildcard]";
         if matches!(command, "help" | "--help" | "-h") {
             println!("{usage}");
             return Ok(());

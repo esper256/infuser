@@ -1221,6 +1221,48 @@ pub fn credential(data: &mut Data, app: &str, role: &str, label: &str) -> Result
     Ok((id, token))
 }
 
+/// Remove one credential by its exact stored id.
+///
+/// This is the removal the admin revoke endpoint performs. A missing id removes
+/// nothing. Callers persist the change with [`Database::edit`]: that write bumps
+/// the catalog revision, so a running server drops its cached catalog on the
+/// next request and the pass stops working without a restart.
+pub fn revoke_credential(data: &mut Data, id: &str) -> Option<Credential> {
+    data.credentials.remove(id)
+}
+
+/// Public fields safe to print after revoking a publisher pass. No token or hash.
+pub struct RevokedPublisherPass {
+    pub id: String,
+    pub label: String,
+    pub app: String,
+}
+
+/// Revoke the publisher pass with this exact id, using [`revoke_credential`].
+///
+/// Unknown ids and credentials that are not publisher passes are left unchanged.
+/// The match is the stored id only: no prefix, substring, or token lookup.
+pub fn revoke_publisher_pass(db: &Database, id: &str) -> Result<RevokedPublisherPass> {
+    ensure!(!id.is_empty(), "publisher pass id required");
+    db.edit(|data| {
+        let credential = data
+            .credentials
+            .get(id)
+            .context("publisher pass was not found; copy the id field, not the token")?;
+        ensure!(
+            credential.role == "publish",
+            "'{id}' is not a publisher pass"
+        );
+        let removed = revoke_credential(data, id)
+            .context("publisher pass was not found; copy the id field, not the token")?;
+        Ok(RevokedPublisherPass {
+            id: id.to_owned(),
+            label: removed.label,
+            app: removed.app,
+        })
+    })
+}
+
 /// Local operator-only dogfood entry point. Produces a single-use guest launch,
 /// scoped to one hidden preview, without handing automation a Google session.
 pub fn preview(

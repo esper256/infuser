@@ -1835,7 +1835,7 @@ async fn revoke(State(p): State<Platform>, Path(id): Path<String>, h: HeaderMap)
                 fault(404, "Connection not found.")
             );
         }
-        d.credentials.remove(&id);
+        platform::revoke_credential(d, &id);
         Ok(())
     })?;
     Ok(reply(json!({"ok":true})))
