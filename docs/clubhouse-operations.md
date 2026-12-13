@@ -128,8 +128,19 @@ sudo -u infuser infuser publisher-pass /etc/infuser/infuser.toml my-game /var/li
 ```
 
 The CLI creates a mode-0600 file, never prints its token, and refuses to overwrite
-an existing file. Transfer it privately to the game-making agent; revoke it in
-the admin UI when finished. Normal users use Add a game instead.
+an existing file. Transfer it privately to the game-making agent. When finished,
+revoke that exact pass:
+
+```sh
+sudo -u infuser infuser revoke-publisher-pass /etc/infuser/infuser.toml PASS_ID
+```
+
+`PASS_ID` is the `id` field in the credentials file. The command removes only
+that publisher pass, prints its label and game, and never prints the token.
+An unknown id, or a credential that is not a publisher pass, is left unchanged
+and the command exits with an error. The running server stops accepting the
+pass on its next request. Admin → Agent access can still revoke it by hand.
+Normal users use Add a game instead.
 
 For an Infuser-side art agent, create a separate [all-games metadata key](art-agent-operations.md).
 It can read private art prompts and edit presentation across games, without
