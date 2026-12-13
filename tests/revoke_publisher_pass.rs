@@ -93,11 +93,20 @@ fn revoke_removes_only_the_exact_publisher_pass() -> Result<()> {
     assert_ne!(unknown.status.code(), Some(0));
     let unknown_err = text(&unknown.stderr);
     assert!(
-        unknown_err.contains("not-a-real-pass") && unknown_err.contains("was not found"),
+        unknown_err.contains("was not found") && !unknown_err.contains("not-a-real-pass"),
         "{unknown_err}"
     );
     assert!(!unknown_err.contains(pond_token));
     assert!(!unknown_err.contains(creek_token));
+    // A user can paste the token field instead of the id field. Do not echo it.
+    let mistaken_token = run(&[
+        "revoke-publisher-pass",
+        config.to_str().unwrap(),
+        pond_token,
+    ]);
+    assert!(!mistaken_token.status.success());
+    assert!(!text(&mistaken_token.stdout).contains(pond_token));
+    assert!(!text(&mistaken_token.stderr).contains(pond_token));
     assert_eq!(server.catalog()?.credentials.len(), 3);
 
     let revoked = run(&["revoke-publisher-pass", config.to_str().unwrap(), pond_id]);

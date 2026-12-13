@@ -1248,13 +1248,13 @@ pub fn revoke_publisher_pass(db: &Database, id: &str) -> Result<RevokedPublisher
         let credential = data
             .credentials
             .get(id)
-            .with_context(|| format!("publisher pass '{id}' was not found"))?;
+            .context("publisher pass was not found; copy the id field, not the token")?;
         ensure!(
             credential.role == "publish",
             "'{id}' is not a publisher pass"
         );
         let removed = revoke_credential(data, id)
-            .with_context(|| format!("publisher pass '{id}' was not found"))?;
+            .context("publisher pass was not found; copy the id field, not the token")?;
         Ok(RevokedPublisherPass {
             id: id.to_owned(),
             label: removed.label,
