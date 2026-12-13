@@ -68,7 +68,7 @@ the resulting reboot without interrupting active games or its backups.
 Install Bash, curl, jq and util-linux (`flock`), then run from the release sources:
 
 ```sh
-sudo bash deploy/bootstrap-host-maintenance.sh America/Los_Angeles
+sudo bash deploy/bootstrap-host-maintenance.sh UTC
 ```
 
 Choose your installation's IANA time zone. It is stored in private host

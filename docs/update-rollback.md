@@ -10,7 +10,7 @@ You can also restore it yourself after an update that started but should not
 stay.
 
 This is the escape hatch for a bad controller release. It does not use restic,
-Google Drive, or Oracle boot-volume backups. The separate
+Google Drive, or cloud provider snapshot backups. The separate
 [full backup](backup-operations.md) remains the copy of world volumes and
 configuration, and it stays disabled until you configure a repository.
 

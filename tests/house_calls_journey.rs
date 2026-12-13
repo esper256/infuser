@@ -154,7 +154,7 @@ async fn group_owned_house_calls_secrets_permissions_queue_cooldowns_and_quiet_h
     let mut a = payload(&initial);
     a["topic_url"] = json!(secret_a);
     a["images"][0]["enabled"] = json!(true);
-    a["images"][0]["label"] = json!("Family time");
+    a["images"][0]["label"] = json!("Group time");
     a["images"][0]["tag"] = json!("INFUSER_TIME");
     a["images"][0]["message"] = json!("{{profile}} says it is Infuser time");
     a["images"][0]["cooldown_minutes"] = json!(60);
@@ -169,7 +169,7 @@ async fn group_owned_house_calls_secrets_permissions_queue_cooldowns_and_quiet_h
     assert!(!a_view.to_string().contains(&ntfy));
     assert_eq!(
         ok(req(Method::GET, "/api/house-calls", "one")).await?,
-        json!({"images":[{"id":"confetti-cannon","label":"Family time"}]})
+        json!({"images":[{"id":"confetti-cannon","label":"Group time"}]})
     );
     for who in ["blocked", "away-user"] {
         assert_eq!(
@@ -204,7 +204,7 @@ async fn group_owned_house_calls_secrets_permissions_queue_cooldowns_and_quiet_h
     let chat = ok(req(Method::GET, "/api/chat", "one")).await?;
     assert_eq!(
         chat["messages"][0]["house_call"],
-        json!({"id":"confetti-cannon","label":"Family time"})
+        json!({"id":"confetti-cannon","label":"Group time"})
     );
     assert_eq!(chat["messages"][0]["house_call_triggered"], true);
     assert_eq!(chat["messages"][1]["house_call_triggered"], false);

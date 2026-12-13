@@ -7,7 +7,7 @@ each private group's games, players, and chat together.
 **Infuser** is the website. It provides cloud saves, fresh guest play, friends'
 online status, reactions, tags, and game artwork. **Infuser Play** is the native
 app for downloading, updating, and running supported Windows and Linux games,
-including on Bazzite.
+including on immutable Linux.
 
 ## Make or publish a game
 

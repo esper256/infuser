@@ -105,7 +105,7 @@ try{
    await button.click();await search.waitFor();
    assert(await panel.getByRole('tab',{name:'House calls',includeHidden:true}).isHidden());
    await panel.getByRole('button',{name:'Close emoji picker'}).click();
-   houseCalls=[{id:'confetti-cannon',label:'Family time'},{id:'tea-break',label:'Break time'}];
+   houseCalls=[{id:'confetti-cannon',label:'Group time'},{id:'tea-break',label:'Break time'}];
    await button.click();const callTab=panel.getByRole('tab',{name:'House calls',exact:true});await callTab.waitFor();
    await callTab.click();assert.equal(await panel.locator('.house-call-card').count(),2);
    await panel.locator('.house-call-card img').first().evaluate(el=>el.decode());
@@ -114,7 +114,7 @@ try{
    assert(callBounds.x>=panelBounds.x&&callBounds.x+callBounds.width<=panelBounds.x+panelBounds.width);
    await page.screenshot({path:new URL(`../.local/chat-emoji/${theme}-${width}-house-calls.png`,import.meta.url).pathname});
    const draft=await input.inputValue(),before=posts.length;
-   await panel.getByRole('button',{name:'Send Family time',exact:true}).click();
+   await panel.getByRole('button',{name:'Send Group time',exact:true}).click();
    await page.locator('.chat-message .house-call-card').waitFor();
    await page.waitForFunction(()=>!document.querySelector('#library-chat').dataset.sending);
    assert.equal(posts.length,before+1,'picking a house call sends immediately');
@@ -123,7 +123,7 @@ try{
    assert(await panel.isHidden());assert.equal(await page.evaluate(()=>houseCallBursts),1,'sender celebrates a queued call once');
    const card=page.locator('.chat-message .house-call-card');
    assert.equal(await card.getAttribute('class'),'screenshot-tile house-call-card');
-   assert.equal(await card.locator('span').textContent(),'Family time');
+   assert.equal(await card.locator('span').textContent(),'Group time');
    await card.locator('img').evaluate(el=>el.decode());
    assert(await page.locator('#chat-log').evaluate(el=>el.scrollWidth<=el.clientWidth),'house call card fits existing chat layout');
    await page.evaluate(()=>testChatPoll());assert.equal(await page.evaluate(()=>houseCallBursts),1,'unchanged poll does not replay');

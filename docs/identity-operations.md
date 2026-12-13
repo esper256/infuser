@@ -180,8 +180,7 @@ Origami Unicorn does not appear in the profile picture picker, and a member
 cannot choose it. An operator assigns it from **Operator tools → Sign-in and pictures**:
 choose **Picture** on that person's row, and save **Origami Unicorn**. The
 picture still shows on their profile, in presence, and anywhere else that member
-appears. The control is on the row labeled with their name, including a member
-named Gob.
+appears. The control is on the row labeled with their name.
 
 ## Supported recovery
 

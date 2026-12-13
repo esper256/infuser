@@ -49,8 +49,8 @@ try {
   });
   await page.goto(`https://127.0.0.1:${proxy.address().port}${path}`);
   await page.getByRole('button', {name: 'Continue'}).click();
-  await page.locator('#greeting', {hasText: 'Signed in as Gob.'}).waitFor({state: 'attached'});
-  console.log('browser Continue signed in as Gob');
+  await page.locator('#greeting', {hasText: 'Signed in as Helper.'}).waitFor({state: 'attached'});
+  console.log('browser Continue signed in as Helper');
 } finally {
   await browser.close();
   proxy.close();

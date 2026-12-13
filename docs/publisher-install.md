@@ -52,4 +52,4 @@ override its approval requirements.
 
 **Publishing and playing are different.** Mac players can play web games in their
 browser. Infuser Play currently supports native games on Windows and Linux
-(including Bazzite); this Mac publisher does not add native Mac game delivery.
+(including immutable Linux); this Mac publisher does not add native Mac game delivery.
