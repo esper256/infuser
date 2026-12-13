@@ -49,11 +49,11 @@ most established path. Choose another engine when it better suits the game:
 | Browser game with a Node HTTP/WebSocket backend | Managed source packaging and dedicated sessions are implemented. [Recipe](engines/node-server.md). |
 | Godot Web | Preview with saves, guest play, and WebRTC multiplayer for 2–8 players in one host-relayed room. Check supported exports and outstanding device tests in the [recipe](engines/godot-web.md). |
 | Unity Web | Experimental hosting and C#/JavaScript adapter. Compiled Unity acceptance is still pending; do not promise a fully tested integration. [Recipe](engines/unity-web.md). |
-| Native Godot | Infuser Play preview for single-player Windows and Linux, including Bazzite. Physical Windows acceptance remains pending. [Recipe](engines/godot-native.md). |
+| Native Godot | Infuser Play preview for single-player Windows and Linux, including immutable Linux. Physical Windows acceptance remains pending. [Recipe](engines/godot-native.md). |
 | Bevy web (`wasm32-unknown-unknown`, trunk or bevy_cli) | No playtest yet. A reading of the publisher and browser SDK: [publish](engines/bevy.md), [Rust/wasm saves](engines/rust-wasm.md). Do not promise a validated integration. Native Bevy is unsupported. |
 | Native Unity or other native engines | No validated integration yet. Explain that limit before choosing one for Infuser. |
 
-Browser games reach Windows, Linux/Bazzite, and Mac without Infuser Play, subject
+Browser games reach Windows, Linux (including immutable Linux), and Mac without Infuser Play, subject
 to engine/browser compatibility. Test the intended devices. Mobile support also
 needs suitable graphics, touch controls, and responsive layouts; a web export
 alone does not guarantee it.

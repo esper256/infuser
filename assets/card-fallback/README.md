@@ -18,5 +18,5 @@ A real cover always wins. Cancelling or completing the request restores the
 ordinary fallback if no cover remains. Never upload this as a game's own cover:
 that would prevent a missing-cover art agent from finding the game.
 
-The placard says “Generating...” as requested. This marks a pending request, not
+The placard says “Generating...”. This marks a pending request, not
 an active worker, countdown, or guaranteed delivery time. Scheduling stays external.

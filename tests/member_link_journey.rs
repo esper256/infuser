@@ -23,7 +23,7 @@ use std::{
 };
 
 const HOST: &str = "games.example.com";
-const GOB: &str = "gob@example.test";
+const HELPER: &str = "helper@example.test";
 const KID: &str = "kid@example.test";
 const GOOGLE_PERSON: &str = "google@example.test";
 
@@ -75,7 +75,7 @@ async fn world() -> Result<World> {
                 });
                 let identity = match member {
                     Some("google") => Some((GOOGLE_PERSON, "google-subject")),
-                    Some("operator") => Some(("eric@example.test", "eric-subject")),
+                    Some("operator") => Some(("operator@example.test", "operator-subject")),
                     Some("admin") => Some(("ada@example.test", "ada-subject")),
                     _ => None,
                 };
@@ -230,9 +230,15 @@ async fn me(world: &World, cookie: &str, profile: Option<&str>) -> Result<reqwes
 #[tokio::test]
 async fn link_is_single_use_expires_and_revokes() -> Result<()> {
     let world = world().await?;
-    invite(&world.db, "home", GOB, "Gob")?;
-    let first = world.db.mint_member_link(HOST, GOB, "server operator")?.0;
-    let replacement = world.db.mint_member_link(HOST, GOB, "server operator")?.0;
+    invite(&world.db, "home", HELPER, "Helper")?;
+    let first = world
+        .db
+        .mint_member_link(HOST, HELPER, "server operator")?
+        .0;
+    let replacement = world
+        .db
+        .mint_member_link(HOST, HELPER, "server operator")?
+        .0;
     assert_ne!(first, replacement);
     let replaced = open_link(&world, &first).await?;
     assert_eq!(replaced.status(), 404);
@@ -249,7 +255,7 @@ async fn link_is_single_use_expires_and_revokes() -> Result<()> {
     assert!(
         world
             .db
-            .describe_member_link(GOB)?
+            .describe_member_link(HELPER)?
             .contains("Unused links: 1")
     );
 
@@ -267,21 +273,21 @@ async fn link_is_single_use_expires_and_revokes() -> Result<()> {
     assert!(
         world
             .db
-            .describe_member_link(GOB)?
+            .describe_member_link(HELPER)?
             .contains("Unused links: 1")
     );
 
     let shown = preview_link(&world, &replacement, None).await?;
     assert_eq!(shown.status(), 200);
     let page = shown.text().await?;
-    assert!(page.contains("Gob in Home"));
+    assert!(page.contains("Helper in Home"));
     assert!(page.contains("Continue"));
     assert!(page.contains("no-referrer"));
     assert!(!page.contains("set-cookie"));
     assert!(
         world
             .db
-            .describe_member_link(GOB)?
+            .describe_member_link(HELPER)?
             .contains("Unused links: 1")
     );
     let previewed = preview_link(&world, &replacement, Some(("purpose", "preview"))).await?;
@@ -289,7 +295,7 @@ async fn link_is_single_use_expires_and_revokes() -> Result<()> {
     assert!(
         world
             .db
-            .describe_member_link(GOB)?
+            .describe_member_link(HELPER)?
             .contains("Unused links: 1")
     );
 
@@ -322,7 +328,7 @@ async fn link_is_single_use_expires_and_revokes() -> Result<()> {
     assert!(
         world
             .db
-            .describe_member_link(GOB)?
+            .describe_member_link(HELPER)?
             .contains("Unused links: 1")
     );
 
@@ -340,10 +346,10 @@ async fn link_is_single_use_expires_and_revokes() -> Result<()> {
         .error_for_status()?
         .json()
         .await?;
-    assert_eq!(body["name"], "Gob");
+    assert_eq!(body["name"], "Helper");
     let again = open_link(&world, &replacement).await?;
     assert_eq!(again.status(), 404);
-    let status = world.db.describe_member_link(GOB)?;
+    let status = world.db.describe_member_link(HELPER)?;
     assert!(status.contains("Sign-in: member link"));
     assert!(status.contains("Unused links: 0"));
     assert!(status.contains("Sessions: 1"));
@@ -353,7 +359,10 @@ async fn link_is_single_use_expires_and_revokes() -> Result<()> {
     assert_secret_absent(&world.db, world.root.path(), token_of(&replacement))?;
     assert_secret_absent(&world.db, world.root.path(), &session_token)?;
 
-    let expiring = world.db.mint_member_link(HOST, GOB, "server operator")?.0;
+    let expiring = world
+        .db
+        .mint_member_link(HOST, HELPER, "server operator")?
+        .0;
     world.db.connection.lock().unwrap().execute(
         "UPDATE member_links SET expires=0 WHERE token_hash=?1",
         params![hash(token_of(&expiring))],
@@ -377,14 +386,17 @@ async fn link_is_single_use_expires_and_revokes() -> Result<()> {
         0
     );
 
-    let names = world.db.revoke_member_links(GOB)?;
-    assert_eq!(names, "Gob");
+    let names = world.db.revoke_member_links(HELPER)?;
+    assert_eq!(names, "Helper");
     assert_eq!(me(&world, &cookie, None).await?.status(), 401);
-    let cleared = world.db.describe_member_link(GOB)?;
+    let cleared = world.db.describe_member_link(HELPER)?;
     assert!(cleared.contains("Sessions: 0"));
     assert!(cleared.contains("Unused links: 0"));
-    let revoked = world.db.mint_member_link(HOST, GOB, "server operator")?.0;
-    world.db.revoke_member_links(GOB)?;
+    let revoked = world
+        .db
+        .mint_member_link(HOST, HELPER, "server operator")?
+        .0;
+    world.db.revoke_member_links(HELPER)?;
     assert_eq!(open_link(&world, &revoked).await?.status(), 404);
     Ok(())
 }
@@ -393,7 +405,7 @@ async fn link_is_single_use_expires_and_revokes() -> Result<()> {
 async fn google_and_member_link_refuse_each_other() -> Result<()> {
     let world = world().await?;
     invite(&world.db, "home", KID, "Kid")?;
-    invite(&world.db, "home", GOB, "Gob")?;
+    invite(&world.db, "home", HELPER, "Helper")?;
     world.db.google_account("kid-subject", KID)?;
     let refused = world
         .db
@@ -476,20 +488,25 @@ async fn google_and_member_link_refuse_each_other() -> Result<()> {
         0
     );
 
-    let link = world.db.mint_member_link(HOST, GOB, "server operator")?.0;
+    let link = world
+        .db
+        .mint_member_link(HOST, HELPER, "server operator")?
+        .0;
     let cookie = session_cookie(&open_link(&world, &link).await?);
     let me = me(&world, &cookie, None).await?.json::<Value>().await?;
-    assert_eq!(me["name"], "Gob");
-    let claimed = world.db.google_account("gob-subject", GOB).unwrap_err();
+    assert_eq!(me["name"], "Helper");
+    let claimed = world
+        .db
+        .google_account("helper-subject", HELPER)
+        .unwrap_err();
     assert!(claimed.to_string().contains("invitation"));
     let data = world.db.read()?;
-    let gob = data.identities.profiles[GOB].account_id.clone();
+    let helper = data.identities.profiles[HELPER].account_id.clone();
     assert!(data.identities.pending_google.is_empty());
     assert!(
-        data.identities
-            .logins
-            .values()
-            .all(|login| { login.account_id != gob || login.issuer == platform::identity::LINK })
+        data.identities.logins.values().all(|login| {
+            login.account_id != helper || login.issuer == platform::identity::LINK
+        })
     );
     assert_eq!(data.identity_version, 1);
     platform::identity::check_state(world.root.path())?;
@@ -497,10 +514,9 @@ async fn google_and_member_link_refuse_each_other() -> Result<()> {
     let reopened = Database::open(world.root.path())?;
     let data = reopened.read()?;
     assert!(
-        data.identities
-            .logins
-            .values()
-            .any(|login| { login.account_id == gob && login.issuer == platform::identity::LINK })
+        data.identities.logins.values().any(|login| {
+            login.account_id == helper && login.issuer == platform::identity::LINK
+        })
     );
     assert_eq!(data.identity_version, 1);
     Ok(())
@@ -511,17 +527,17 @@ async fn link_claims_the_invited_group_and_profile() -> Result<()> {
     let world = world().await?;
     world.db.edit(|data| {
         data.groups.names.insert("away".into(), "Away".into());
-        data.invite_to_group("home", GOB, "Gob", false, true)?;
-        data.invite_to_group("away", GOB, "Away Gob", false, true)
+        data.invite_to_group("home", HELPER, "Helper", false, true)?;
+        data.invite_to_group("away", HELPER, "Away Helper", false, true)
     })?;
-    let away = world.db.read()?.group_member_key(GOB, "away")?.unwrap();
-    let account = member_link::resolve(&world.db.read()?, GOB)?;
+    let away = world.db.read()?.group_member_key(HELPER, "away")?.unwrap();
+    let account = member_link::resolve(&world.db.read()?, HELPER)?;
     assert_eq!(member_link::resolve(&world.db.read()?, &away)?, account);
     let link = world.db.mint_member_link(HOST, &away, "server operator")?.0;
     let before = world.db.describe_member_link(&away)?;
     assert!(before.contains("Sign-in: invitation pending"));
-    assert!(before.contains("Gob (home)"));
-    assert!(before.contains(&format!("Away Gob (away) {away}")));
+    assert!(before.contains("Helper (home)"));
+    assert!(before.contains(&format!("Away Helper (away) {away}")));
     let cookie = session_cookie(&open_link(&world, &link).await?);
     let required = me(&world, &cookie, None).await?;
     assert_eq!(required.status(), 409);
@@ -552,11 +568,11 @@ async fn link_claims_the_invited_group_and_profile() -> Result<()> {
     }
     let data = world.db.read()?;
     assert!(data.identities.pending_google.is_empty());
-    assert_eq!(data.contact_email(GOB), GOB);
-    assert_eq!(data.contact_email(&away), GOB);
-    assert_eq!(data.members[GOB].name, "Gob");
-    assert_eq!(data.members[&away].name, "Away Gob");
-    assert_eq!(data.groups.member(GOB), "home");
+    assert_eq!(data.contact_email(HELPER), HELPER);
+    assert_eq!(data.contact_email(&away), HELPER);
+    assert_eq!(data.members[HELPER].name, "Helper");
+    assert_eq!(data.members[&away].name, "Away Helper");
+    assert_eq!(data.groups.member(HELPER), "home");
     assert_eq!(data.groups.member(&away), "away");
     assert_eq!(data.identity_version, 1);
     Ok(())
@@ -596,7 +612,7 @@ fn ambiguous_accounts_need_a_profile_handle() -> Result<()> {
 async fn google_sign_in_is_unchanged_without_the_member_cookie() -> Result<()> {
     let world = world().await?;
     invite(&world.db, "home", GOOGLE_PERSON, "Google Person")?;
-    invite(&world.db, "home", GOB, "Gob")?;
+    invite(&world.db, "home", HELPER, "Helper")?;
     let anonymous = world
         .http
         .get(format!("{}/api/me", world.url))
@@ -627,17 +643,20 @@ async fn google_sign_in_is_unchanged_without_the_member_cookie() -> Result<()> {
     assert_eq!(google.json::<Value>().await?["name"], "Google Person");
     assert_eq!(world.hits.load(Ordering::SeqCst), 1);
 
-    let link = world.db.mint_member_link(HOST, GOB, "server operator")?.0;
+    let link = world
+        .db
+        .mint_member_link(HOST, HELPER, "server operator")?
+        .0;
     let cookie = session_cookie(&open_link(&world, &link).await?);
     let member = me(&world, &cookie, None).await?;
     assert_eq!(member.status(), 200);
     assert!(member.headers().get("set-cookie").is_none());
-    assert_eq!(member.json::<Value>().await?["name"], "Gob");
+    assert_eq!(member.json::<Value>().await?["name"], "Helper");
     assert_eq!(world.hits.load(Ordering::SeqCst), 1);
 
     let both = me(&world, &format!("{cookie}; member=google"), None).await?;
     assert_eq!(both.status(), 200);
-    assert_eq!(both.json::<Value>().await?["name"], "Gob");
+    assert_eq!(both.json::<Value>().await?["name"], "Helper");
     assert_eq!(world.hits.load(Ordering::SeqCst), 1);
 
     let mixed = me(
@@ -685,9 +704,12 @@ fn add_test_game(world: &World, app: &str, group: &str) -> Result<()> {
 #[tokio::test]
 async fn member_session_can_chat_and_launch_a_game() -> Result<()> {
     let world = world().await?;
-    invite(&world.db, "home", GOB, "Gob")?;
+    invite(&world.db, "home", HELPER, "Helper")?;
     add_test_game(&world, "pond", "home")?;
-    let link = world.db.mint_member_link(HOST, GOB, "server operator")?.0;
+    let link = world
+        .db
+        .mint_member_link(HOST, HELPER, "server operator")?
+        .0;
     let cookie = session_cookie(&open_link(&world, &link).await?);
     let api = |method: reqwest::Method, path: &str| {
         world
@@ -698,7 +720,7 @@ async fn member_session_can_chat_and_launch_a_game() -> Result<()> {
             .header("cookie", &cookie)
     };
     let sent: Value = api(reqwest::Method::POST, "/api/chat")
-        .json(&json!({"client_id":"gob-message-0001","text":"Hello from Gob"}))
+        .json(&json!({"client_id":"helper-message-0001","text":"Hello from Helper"}))
         .send()
         .await?
         .error_for_status()?
@@ -711,7 +733,7 @@ async fn member_session_can_chat_and_launch_a_game() -> Result<()> {
         .error_for_status()?
         .json()
         .await?;
-    assert_eq!(chat["messages"][0]["author"]["name"], "Gob");
+    assert_eq!(chat["messages"][0]["author"]["name"], "Helper");
     let voice: Value = api(reqwest::Method::GET, "/api/voice")
         .send()
         .await?
@@ -763,7 +785,7 @@ async fn member_session_can_chat_and_launch_a_game() -> Result<()> {
         .error_for_status()?
         .json()
         .await?;
-    assert_eq!(context["name"], "Gob");
+    assert_eq!(context["name"], "Helper");
     assert_eq!(context["app_id"], "pond");
     assert_eq!(
         context["player_id"],
@@ -806,7 +828,7 @@ async fn member_session_can_chat_and_launch_a_game() -> Result<()> {
             .get(format!(
                 "{}/sign-out?profile={}",
                 world.url,
-                platform::hash(GOB)
+                platform::hash(HELPER)
             ))
             .header("host", HOST)
             .header("cookie", format!("{cookie}; {scope}"))
@@ -953,17 +975,17 @@ async fn sign_out_during_proxy_outage_only_ends_the_selected_library_session() -
 async fn operator_admin_tools_record_the_creator_and_sign_out_ends_the_session() -> Result<()> {
     let world = world().await?;
     world.db.edit(|data| {
-        data.invite_to_group("home", "eric@example.test", "Eric", true, true)?;
+        data.invite_to_group("home", "operator@example.test", "Operator", true, true)?;
         data.invite_to_group("home", "ada@example.test", "Ada", true, true)?;
-        data.invite_to_group("home", GOB, "Gob", false, true)?;
+        data.invite_to_group("home", HELPER, "Helper", false, true)?;
         data.invite_to_group("home", KID, "Kid", false, true)?;
-        data.set_operator("eric@example.test", true)
+        data.set_operator("operator@example.test", true)
     })?;
     world.db.google_account("kid-subject", KID)?;
     let denied = world
         .http
         .post(format!(
-            "{}/api/operator/members/gob%40example.test/sign-in-link",
+            "{}/api/operator/members/helper%40example.test/sign-in-link",
             world.url
         ))
         .header("host", HOST)
@@ -983,12 +1005,12 @@ async fn operator_admin_tools_record_the_creator_and_sign_out_ends_the_session()
         .error_for_status()?
         .json()
         .await?;
-    assert!(ada_members["members"][GOB].get("sign_in").is_none());
+    assert!(ada_members["members"][HELPER].get("sign_in").is_none());
 
     let minted: Value = world
         .http
         .post(format!(
-            "{}/api/operator/members/gob%40example.test/sign-in-link",
+            "{}/api/operator/members/helper%40example.test/sign-in-link",
             world.url
         ))
         .header("host", HOST)
@@ -1031,9 +1053,9 @@ async fn operator_admin_tools_record_the_creator_and_sign_out_ends_the_session()
             .unwrap()
             .is_empty()
     );
-    let record = &members["members"][GOB]["sign_in"];
+    let record = &members["members"][HELPER]["sign_in"];
     assert_eq!(record["kind"], "pending");
-    assert_eq!(record["links"][0]["created_by"], "Eric");
+    assert_eq!(record["links"][0]["created_by"], "Operator");
     assert!(record["links"][0]["redeemed"].is_null());
     assert_eq!(
         record["links"][0]["expires"].as_u64().unwrap()
@@ -1054,10 +1076,10 @@ async fn operator_admin_tools_record_the_creator_and_sign_out_ends_the_session()
         .error_for_status()?
         .json()
         .await?;
-    let record = &after["members"][GOB]["sign_in"];
+    let record = &after["members"][HELPER]["sign_in"];
     assert_eq!(record["kind"], "member_link");
     assert!(record["links"][0]["redeemed"].as_u64().is_some());
-    assert_eq!(record["links"][0]["created_by"], "Eric");
+    assert_eq!(record["links"][0]["created_by"], "Operator");
     assert_eq!(
         record["sessions"][0]["expires"].as_u64().unwrap()
             - record["sessions"][0]["created"].as_u64().unwrap(),
@@ -1082,7 +1104,7 @@ async fn operator_admin_tools_record_the_creator_and_sign_out_ends_the_session()
     let minted: Value = world
         .http
         .post(format!(
-            "{}/api/operator/members/gob%40example.test/sign-in-link",
+            "{}/api/operator/members/helper%40example.test/sign-in-link",
             world.url
         ))
         .header("host", HOST)
@@ -1098,7 +1120,7 @@ async fn operator_admin_tools_record_the_creator_and_sign_out_ends_the_session()
     let revoked = world
         .http
         .delete(format!(
-            "{}/api/operator/members/gob%40example.test/sign-in",
+            "{}/api/operator/members/helper%40example.test/sign-in",
             world.url
         ))
         .header("host", HOST)
@@ -1111,7 +1133,7 @@ async fn operator_admin_tools_record_the_creator_and_sign_out_ends_the_session()
     let admin_revoke = world
         .http
         .delete(format!(
-            "{}/api/operator/members/gob%40example.test/sign-in",
+            "{}/api/operator/members/helper%40example.test/sign-in",
             world.url
         ))
         .header("host", HOST)
@@ -1132,8 +1154,11 @@ async fn browser_continue_signs_in_without_a_hand_set_origin() -> Result<()> {
         return Ok(());
     };
     let world = world().await?;
-    invite(&world.db, "home", GOB, "Gob")?;
-    let link = world.db.mint_member_link(HOST, GOB, "server operator")?.0;
+    invite(&world.db, "home", HELPER, "Helper")?;
+    let link = world
+        .db
+        .mint_member_link(HOST, HELPER, "server operator")?
+        .0;
     let path = format!("/member-link/{}", token_of(&link));
     let url = world.url.clone();
     let status = tokio::task::spawn_blocking(move || {
@@ -1150,10 +1175,15 @@ async fn browser_continue_signs_in_without_a_hand_set_origin() -> Result<()> {
     assert!(
         world
             .db
-            .describe_member_link(GOB)?
+            .describe_member_link(HELPER)?
             .contains("Unused links: 0")
     );
-    assert!(world.db.describe_member_link(GOB)?.contains("Sessions: 1"));
+    assert!(
+        world
+            .db
+            .describe_member_link(HELPER)?
+            .contains("Sessions: 1")
+    );
     Ok(())
 }
 

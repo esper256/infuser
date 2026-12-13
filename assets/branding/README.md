@@ -21,9 +21,8 @@ stay stable across this naming change so installed copies upgrade in place.
 The approved identity is the **glass infuser** in [`infuser/`](infuser/): a rigid
 rounded-square glass chamber in a graphite cradle, ghostly mint vapor emerging
 broadly from a recessed illuminated slit, a small champagne LED, and an ivory
-lowercase wordmark. The user approved this direction after refining the vapor
-and slit. Preserve the broad ribbon; do not reintroduce a pinched stem, raised
-bar, distorted glass, or saturated orange indicator.
+lowercase wordmark. Preserve the broad ribbon; do not reintroduce a pinched stem,
+raised bar, distorted glass, or saturated orange indicator.
 
 The earlier `open-world-concept.png` is retained as historical exploration, not
 the current identity. Google's official sign-in assets remain separate and

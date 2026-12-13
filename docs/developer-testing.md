@@ -52,7 +52,7 @@ disposable hidden game and repeat the cloud and guest tests in its player.
 Test two clients including forced TURN and traffic both ways, Join Friend,
 host departure, background/resume and dedicated sockets. Repeat with compressed,
 fallback and supported threaded exports. Record Editor and package versions,
-options, devices and browsers, including Bazzite and Windows.
+options, devices and browsers, including immutable Linux and Windows.
 
 ## Unattended operation
 
@@ -108,8 +108,8 @@ No real notification destination or production state is used. Ports 13000, 19090
 and 19095 must be free; `INFUSER_TEST_GRAFANA_PORT`, `INFUSER_TEST_PROMETHEUS_PORT`
 and `INFUSER_TEST_WEBHOOK_PORT` override them.
 
-For installation acceptance check resource use, actual phone delivery and
-independent outage alerts with the operator. Heartbeats cannot test inbound
+For installation acceptance check resource use, alert delivery, and an
+independent external outage check. Heartbeats cannot test inbound
 HTTPS from another network. Never restart a production Docker engine for a test.
 
 ## Visits
@@ -265,7 +265,7 @@ deployment's supported version when changing the rule generator.
 owner/guest copy isolation and pruning while an orphaned game process remains
 alive. It uses a sleeping subprocess fixture without running a real game.
 Current/previous versions and uncertain live runs survive; known-dead runs are
-removed. This supplements, rather than replaces, Windows/Bazzite installation,
+removed. This supplements, rather than replaces, Windows and immutable Linux installation,
 browser handoff and real-game acceptance.
 
 ## Dedicated Node example

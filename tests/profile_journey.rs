@@ -47,11 +47,11 @@ async fn profile_selection_is_private_persistent_and_shared_with_the_library() -
                         ("X-Auth-Request-User", "two@example.com"),
                     ],
                 ),
-                Some("member=gob") => (
+                Some("member=helper") => (
                     StatusCode::ACCEPTED,
                     [
-                        ("X-Auth-Request-Email", "gob@example.com"),
-                        ("X-Auth-Request-User", "gob@example.com"),
+                        ("X-Auth-Request-Email", "helper@example.com"),
+                        ("X-Auth-Request-User", "helper@example.com"),
                     ],
                 ),
                 Some("member=keeper") => (
@@ -583,12 +583,12 @@ async fn profile_selection_is_private_persistent_and_shared_with_the_library() -
         .await?;
     assert_eq!(again["show"], false);
     // The hidden picture stays out of the picker, members cannot select it, and
-    // an operator can assign it to the member named Gob. It still renders.
-    platform::member(&cfg, "gob@example.com", "Gob", false, true)?;
+    // an operator can assign it to the member named Helper. It still renders.
+    platform::member(&cfg, "helper@example.com", "Helper", false, true)?;
     platform::member(&cfg, "keeper@example.com", "Keeper", true, true)?;
     for cookie in ["member=one", "member=keeper"] {
         assert_eq!(
-            request(Method::PUT, "/api/operator/members/Gob/avatar", cookie)
+            request(Method::PUT, "/api/operator/members/Helper/avatar", cookie)
                 .json(&json!({"avatar":"origami-unicorn"}))
                 .send()
                 .await?
@@ -598,7 +598,7 @@ async fn profile_selection_is_private_persistent_and_shared_with_the_library() -
     }
     let assigned: Value = request(
         Method::PUT,
-        "/api/operator/members/Gob/avatar",
+        "/api/operator/members/Helper/avatar",
         "member=two",
     )
     .json(&json!({"avatar":"origami-unicorn"}))
@@ -607,11 +607,11 @@ async fn profile_selection_is_private_persistent_and_shared_with_the_library() -
     .error_for_status()?
     .json()
     .await?;
-    assert_eq!(assigned["name"], "Gob");
+    assert_eq!(assigned["name"], "Helper");
     assert_eq!(assigned["avatar"], "origami-unicorn");
     let by_email: Value = request(
         Method::PUT,
-        "/api/operator/members/gob@example.com/avatar",
+        "/api/operator/members/helper@example.com/avatar",
         "member=two",
     )
     .json(&json!({"avatar":"origami-unicorn"}))
@@ -622,29 +622,29 @@ async fn profile_selection_is_private_persistent_and_shared_with_the_library() -
     .await?;
     assert_eq!(by_email["avatar"], "origami-unicorn");
     assert_eq!(
-        request(Method::PUT, "/api/profile", "member=gob")
+        request(Method::PUT, "/api/profile", "member=helper")
             .json(&json!({"avatar":"origami-unicorn"}))
             .send()
             .await?
             .status(),
         400
     );
-    let gob: Value = request(Method::GET, "/api/me", "member=gob")
+    let helper: Value = request(Method::GET, "/api/me", "member=helper")
         .send()
         .await?
         .error_for_status()?
         .json()
         .await?;
-    assert_eq!(gob["avatar"], "origami-unicorn");
+    assert_eq!(helper["avatar"], "origami-unicorn");
     assert!(
-        gob["avatars"]
+        helper["avatars"]
             .as_array()
             .unwrap()
             .iter()
             .all(|avatar| avatar["id"] != "origami-unicorn")
     );
     assert!(
-        gob["portraits"]
+        helper["portraits"]
             .as_array()
             .unwrap()
             .iter()
@@ -661,7 +661,7 @@ async fn profile_selection_is_private_persistent_and_shared_with_the_library() -
         assert_eq!(&bytes[..4], b"RIFF");
         assert_eq!(&bytes[8..12], b"WEBP");
     }
-    let present: Value = request(Method::GET, "/api/library", "member=gob")
+    let present: Value = request(Method::GET, "/api/library", "member=helper")
         .send()
         .await?
         .error_for_status()?
@@ -671,7 +671,7 @@ async fn profile_selection_is_private_persistent_and_shared_with_the_library() -
         .as_array()
         .unwrap()
         .iter()
-        .find(|person| person["name"] == "Gob")
+        .find(|person| person["name"] == "Helper")
         .unwrap();
     assert_eq!(shown["avatar"], "origami-unicorn");
     let seen: Value = request(Method::GET, "/api/library", "member=one")
@@ -680,13 +680,13 @@ async fn profile_selection_is_private_persistent_and_shared_with_the_library() -
         .error_for_status()?
         .json()
         .await?;
-    let seen_gob = seen["friends"]
+    let seen_helper = seen["friends"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|person| person["name"] == "Gob")
+        .find(|person| person["name"] == "Helper")
         .unwrap();
-    assert_eq!(seen_gob["avatar"], "origami-unicorn");
+    assert_eq!(seen_helper["avatar"], "origami-unicorn");
     let usage: Value = request(Method::GET, "/api/profile", "member=one")
         .send()
         .await?
@@ -698,10 +698,10 @@ async fn profile_selection_is_private_persistent_and_shared_with_the_library() -
             .as_array()
             .unwrap()
             .iter()
-            .any(|user| user == &json!({"name":"Gob","avatar":"origami-unicorn"}))
+            .any(|user| user == &json!({"name":"Helper","avatar":"origami-unicorn"}))
     );
     assert_eq!(
-        platform::Database::open(dir.path())?.read()?.members["gob@example.com"]
+        platform::Database::open(dir.path())?.read()?.members["helper@example.com"]
             .avatar
             .as_deref(),
         Some("origami-unicorn")

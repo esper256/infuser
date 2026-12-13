@@ -53,11 +53,11 @@ labels, an ntfy tag, an optional message, cooldown minutes and the profiles that
 may send each one. Save your changes. Without a topic URL or enabled images,
 there is no House calls tab. Images ship with Infuser updates; there are no uploads.
 
-The tag is a fixed identifier for your Home Assistant rule, separate from the
+The tag is a fixed identifier for a smart-home or webhook rule, separate from the
 message text. For example, use tag `INFUSER_TIME` and message
 `{{profile}} says it is Infuser time`. The sending profile's display name replaces
-`{{profile}}`; other text is sent literally. Home Assistant can match the tag and
-broadcast only ntfy's `message` field to Google Home. Infuser adds no prefix or
+`{{profile}}`; other text is sent literally. The receiving automation can match the tag and
+use only ntfy's `message` field for a group alert. Infuser adds no prefix or
 status text. Messages are limited to 4 KiB after expansion.
 
 Admins can enable **Quiet hours**, select start and end times and a time zone.
@@ -68,8 +68,8 @@ image's cooldown is not consumed. Each group has its own topic, allowed profiles
 cooldowns and quiet hours, even when groups use the same images.
 
 Delivery is best effort, with a short timeout and no automatic retries of
-household actions. Confetti means the notification was queued, not that Google
-Home completed the action. Saving settings cancels that group's unsent queue;
+group alerts. Confetti means the notification was queued, not that the
+downstream alert completed. Saving settings cancels that group's unsent queue;
 an already-sent request cannot be recalled.
 
 ## Conversations

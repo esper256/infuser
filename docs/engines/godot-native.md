@@ -9,7 +9,7 @@ connect once, then apply this recipe. Return to
 [Explicit play modes](../agents.md#explicit-play-modes) and finish that checklist's
 saves, artwork, publishing, and handoff steps.
 
-Windows x86-64 and Linux x86-64 (including Bazzite) use **Infuser Play**, the native app for the Infuser website.
+Windows x86-64 and Linux x86-64 (including immutable Linux) use **Infuser Play**, the native app for the Infuser website.
 The user installs **Infuser-Play-Setup.exe** or opens **Infuser-Play.flatpak** in their
 software center, then presses Play in the website. No manual unzip, copying game
 files, terminal commands or per-game installation. The first launch opens the
