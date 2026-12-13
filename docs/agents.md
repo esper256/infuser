@@ -367,7 +367,8 @@ beta changes the live game immediately. Publish the build when
 the new version itself should go live.
 
 Publish that same build again without `--beta` to make it a normal public
-update (`state` `published` or `queued`). Discard it with
+update (`state` `published` or `queued`). Publishing a newer build to live
+automatically clears an older held beta. Discard it with
 `DELETE /api/publisher/apps/APP/beta`. Discarding a brand-new beta removes it
 from the Library. Discarding a beta of a published game leaves the live build
 alone.
