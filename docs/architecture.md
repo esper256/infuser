@@ -1,95 +1,160 @@
-# Product boundaries
+# How Infuser fits together
 
-Audience: Infuser developers.
+Start at the boundary you are changing. Keep the observable contract in its
+linked guide and exercise it with [disposable fixtures](developer-testing.md).
 
-Infuser borrows familiar Steam concepts without implementing Steamworks.
-**Infuser** is the website and hosting platform; **Infuser Play** is the native
-player application. The game SDK is [pre-1.0](sdk-contract.md).
-
-| Concept | Meaning |
-| --- | --- |
-| App | A game's stable identity, ownership, and saves |
-| Build | An immutable set of validated client artifacts and optional server settings |
-| Active build | The build used for new launches; an update can wait for multiplayer to end |
-| Session | One gameplay room within a game |
-| Presence | Separate online, game-open, and multiplayer states |
-| Cloud save | Player/app-scoped JSON slots or declared checkpoint groups |
-
-## Components
-
-- **Rust daemon:** public website/publishing/game APIs, SQLite storage, session
-  admission, resource budgets, and Docker game-server lifecycle. Privileged
-  controller routes are loopback-only and use an operator credential.
-- **Website:** Google login for invited members, Library, presence, reactions,
-  chat, guest play, and administration. Only admins invite or disable members.
-- **Publishing CLI/API:** agents connect once, upload runnable artifacts, validate,
-  and publish updates. They retain control of building and deciding when to publish.
-  A published web build also keeps gzip and Brotli copies of its large files so
-  players download less. The original files stay available.
-- **Game SDK/adapters:** browser JavaScript, Godot previews, and a PeerJS preview.
-  [Engine recipes](agents.md#choose-the-integration) state tested capabilities.
-- **Infuser Play:** downloads, verifies, updates, and launches supported native
-  games, with browser login and isolated guest saves.
-
-Caddy handles HTTPS and routing; the login proxy handles Google OAuth. Optional
-shared services provide a TURN relay and PeerServer signaling. The relay is
-coturn by default. `engine = "embedded"` runs `infuser turn` from the same
-binary, in its own process, so a normal controller deploy does not restart it.
-PeerServer runs
-once for the installation, not once per game. Static browser games need no game
-container. Operators configure services; game authors declare their requirements.
-
-## Runtime rules
-
-`play_modes` can include single player, multiplayer, or both. Engine choice does
-not imply a topology. [Publisher capabilities](public-api.md) are authoritative
-for the installation. A valid manifest alone does not prove runtime availability.
-
-Peer-hosted WebRTC uses Infuser admission and TURN fallback. LAN/direct internet
-connections are preferred when ICE can establish them; forced-relay play must
-also work. Raw peer TCP/UDP, LAN-only networking, and the separate `relayed`
-datagram/WebSocket mode are unsupported. Host departure ends the room; seamless
-host migration is not implemented.
-
-Dedicated and persistent-world games use one Docker server per app, within CPU,
-RAM, disk, and port budgets. Sleeping games retain their port but no running game
-process. Persistent volumes survive shutdown; the game must checkpoint before
-its shutdown deadline. Persistent world does not promise an always-running
-simulation. See [on-demand leases](runtime-sessions.md).
-
-Peer-hosted games can run multiple independent rooms, each with its own host. A dedicated server can declare a shared
-session or multiple explicit runs inside its single container; see
-[dedicated sessions](dedicated-sessions.md). A failed/full/closed Join friend never
-creates another world. Ordinary Play opens the title screen; [Join friend](launch-intents.md)
-is an optional explicit action using the game's reported joinability.
-Games own their mode selection, waiting screens, and any spectating.
-
-Updates upload immediately, then wait for the current server or all live peer rooms to stop
-before activation. Existing browser launches retain their selected artifacts.
-Old clients must reopen before entering a newer build's multiplayer session.
-Preview is a visibility setting, not a parallel branch or a second server.
-An unpublished beta is an opt-in held build for the uploading member. A brand-new
-beta is visible only to that member. An update beta does not replace the active
-build, and it does not reveal a live game an admin has hidden.
-A binary rollback cannot undo a game-owned save/world migration.
+| Boundary | Start in | What must survive a change |
+| --- | --- | --- |
+| Library | [Website routes](../src/portal.rs) and [shared UI](../web/clubhouse.js) | A tab stays with its selected profile. Website credentials stay off game origins. See [Library design](themes.md). |
+| Publishing | [CLI](../src/publisher.rs) and [upload handler](../src/portal/publication.rs) | A failed update leaves the active build playable. Use the [publisher API](public-api.md#publisher-credentials) for limits and validation. |
+| Running a game | [Launches](../src/portal/games.rs) and [SDK](sdk-contract.md) | Game hosts exchange a one-use launch ticket for scoped access. Preserve the build, player and deployment throughout play. |
+| Server lifecycle | [Controller](../src/controller.rs) and [Docker](../src/docker.rs) | A sleeping persistent world keeps its storage. A stop must win over late startup. [Leases](runtime-sessions.md) express demand separately from gameplay sessions. |
+| Infuser Play | [Companion](../desktop/README.md) and [shared protocol](../src/native.rs) | Pairing, installing, updating and running a game have different trust and cleanup rules. |
+| Installation | [Operator guide](operations.md) | Keep installation-specific configuration, credentials and recovery records private. |
 
 ## Identity and storage
 
-Games run at `/` on isolated HTTPS hostnames. A launch exchanges a one-use ticket
-for a scoped game session; the website's Google cookies stay on the website.
-Games never receive publisher or operator credentials. Direct server protocols
-must validate scoped player tickets through `/api/server/verify`.
+[Authentication](../src/platform/identity.rs) binds a provider subject to an
+account. A verified email can claim an invitation. Never use a mutable email to
+link providers or rekey data. Historical fields named `email` can contain
+immutable storage handles. Use the stored player ID.
 
-[Cloud saves](cloud-save-design.md) derive ownership from the authenticated launch,
-not a supplied player name. Conditional writes preserve conflicts; games own the
-JSON schema and migrations. Godot's web/native adapters use these APIs. Arbitrary
-binary filesystem synchronization is not implemented.
+Operator authority belongs to the account. Games, progress, admin rights and
+publication credentials belong to a [profile](profiles.md) in one group.
+Inspection grants no participation. A guest keeps a separate identity and
+temporary progress across refreshes of one launch. It never inherits or
+merges the owner's saves. A shared world can still record guest actions.
 
-Guest play starts with empty temporary saves and a separate browser origin or
-native save directory. It never copies or merges the owner's progress. Guest
-multiplayer uses its own identity and follows the game's session policy.
+A [deployment](../src/platform/deployments.rs) runs one source game in one
+group. Home uses the original app ID. Borrowed deployments reuse a persistent
+ID per source game and host group, so [visits](private-groups.md#visits) and
+[gifts](private-groups.md#gifts) preserve host progress separately from home.
+A title, slug, author credit or group rename must never change those keys.
+Access can expire while the deployment and its data remain.
 
-Titles, descriptions, covers, tags, reactions, and chat are platform data, separate
-from server lifetime. [Metadata edits](game-metadata.md) do not replace game builds.
-Installation domains, IPs, credentials, and operator notes belong in private
-configuration, never public repository examples.
+### Visit cutoff
+
+A launch binds to its grant. Returning later cannot revive it. Recheck access
+on every API request and test revocation during active play, idle connections,
+browser sleep and network loss. The adapters enforce different bounds.
+
+| Path | Cutoff |
+| --- | --- |
+| Member, game, save, join and signaling APIs | Every request checks current authorization. |
+| [Managed sockets](../src/portal/connections.rs) | Check authorization even when idle. Bound transport waits so a slow writer cannot keep revoked access indefinitely. |
+| Borrowed process | Release demand and request shutdown on reconciliation. Allow the process to checkpoint during stop grace while refusing new traffic. |
+| [Peer adapters](../sdk/v1/peers.js) | Require a live coordinator lease for sending and receiving. Stale responses cannot renew an expired lease. Both wall and monotonic clocks cover browser sleep. |
+| [Web player](../web/game-player.js) | Check periodically and when returning to a visible tab. A server denial ends play and removes the frame. Time spent asleep alone does not end play. |
+| [Infuser Play](../desktop/src/client.rs) | Recheck after downloading and before launch. Stop on denial or when the authorization window expires. |
+
+Arbitrary modified adapters and standalone direct connections cannot be remotely
+revoked by Infuser. Legacy direct-port server games are blocked from visits.
+Peer adapters cannot erase content already downloaded.
+
+## Database upgrades and rollback
+
+Start with [identity migration](identity-operations.md) and
+[rollback instructions](update-rollback.md). Pre-genesis writers cannot
+serve migrated profiles. Check every enabled feature before choosing a rollback
+binary, including separately installed workers and CLI tools.
+
+- The catalog holds cold declarations. [Activity rows](../src/platform/activity.rs)
+  keep heartbeat writes off large file inventories. A writable compatibility
+  view and revision triggers cover older catalog writers and separate CLI
+  processes. Invalidate caches across writers and check authorization against
+  current state.
+- SDK, runtime and intent declarations and URL aliases live outside the old
+  catalog JSON so a compatible writer cannot erase them. An old binary still
+  needs the routes to use them. A downgrade can lose a pending intent or
+  restore launch-time warming. Never replay a lost join into a different room.
+- [Checkpoint receipts](cloud-save-design.md) count toward the
+  [storage budget](clubhouse-operations.md#cloud-save-capacity) after snapshot
+  eviction. A receipt proves a commit outcome, not continued availability of
+  the revision. Delete guest receipts with the launch. Rolling back code
+  cannot undo a game's data migration.
+- Keep title locks, consumed setup codes and audit records independent of
+  catalog rewrites. [Deleting a hidden game](public-api.md#player-website)
+  spans storage, assets and runtime resources. A pre-deletion snapshot can
+  restore removed data. Check the recovery point before using it.
+
+## Publication and runtime recovery
+
+Bound body reads and blocking validation with admission held through completion,
+even after disconnect. Serialize per game and commit shared disk accounting
+atomically. Keep bulk file work outside gameplay coordination. Check behavior
+[under load](developer-testing.md#publishing-and-recovery-under-load).
+
+The published catalog wins if registration and activation diverge after a
+crash. Reconcile the registration, stop mismatched attempts and confirm cleanup
+before reclaiming a retired port. Never retire operator-configured games this
+way. Preserve pending promotions. Each borrowed deployment drains independently
+and protects its active build. Keep both halves of a release paired.
+
+- [Precompression](../src/precompress.rs) is optional. Generated siblings are
+  outside the catalog. Uploaded compressed files count as artifacts. Keep
+  original bytes for range requests and when space is tight. Backfill must
+  leave health checks responsive.
+- [Managed Node packaging](../src/server_package.rs) separates registry
+  downloads from offline installation and readiness checks. Keep untrusted
+  builds away from the Docker socket, secrets and live data. Reclaim owned
+  containers before releasing reservations. See [network setup](server-packaging-operations.md).
+- Treat [publication captures](publication-capture.md) as untrusted inputs.
+  Replay only into disposable storage with fresh credentials. Flag missing
+  predecessors, gaps and uncertain requests.
+
+## Chat and notifications
+
+Resolve the [channel policy](../src/platform/channels.rs) in the transaction
+that reads or mutates a message. Recheck for delivery, retries and attachments.
+A visit grants access to the host channel after its admission cursor. Capture
+that cursor atomically, keep it on extension and start fresh on readmission.
+A visitor's home admin role grants no moderation rights at the host.
+
+Keep message IDs stable through migration. Read cursors, visit boundaries,
+tombstones and pending push deliveries depend on them. Legacy group writes
+map to the default channel through a compatibility trigger. Explicit participant
+channels are internal. Older servers cannot enforce their expiry, so review the
+rollback boundary before exposing them. See [channel migration tests](developer-testing.md#chat-and-notifications).
+
+Push uses a coalescing outbox and content-free alerts. Infuser cannot recall
+an alert after provider handoff. Keep [chat credentials and payloads](chat-api.md)
+separate from the game SDK. Screenshots are private references. Require a
+successful game crop and a visible message or reaction for another profile
+to read one. A reaction can retain an image beyond gallery eviction.
+
+## Feedback delivery
+
+[Private intake](../src/portal/feedback.rs) can be retried with the same
+request ID and draft. Publishing to GitHub is different. Record the approved
+content and attempt durably before issuing a POST. A lost response or crash
+can leave a real public issue and an uncertain local entry. Never automatically
+repost it. See [admin recovery](feedback.md#review-as-an-admin).
+
+## Client updates
+
+Keep the website version separate from the published game build. The Library
+defers routine reloads during play, voice, editing or other interaction. The
+player warns on a client change without interrupting play. Visit and session
+endings take priority. The emergency `force_reload` generation can interrupt
+all of these. Compare it with the loaded HTML, increase it only for emergencies
+and keep the increased value in subsequent releases.
+
+## Native run storage
+
+Infuser Play holds its per-game install lock through verification, run preparation
+and pruning. Warm launches verify once. Linux uses copy-on-write file clones where
+available, with ordinary copies as the fallback. Avoid writable hardlinks.
+Current and previous cache versions, plus versions needed by active runs, survive
+pruning. Run markers identify the companion and game by PID and process start
+identity, so parent death or PID reuse alone does not justify deleting files.
+
+Known-dead runs and interrupted staging directories are reclaimed on later launches.
+Legacy runs without markers, unreadable liveness, and a crash during the uncertain
+spawn window are retained conservatively. These exceptions can require manual
+cleanup. Keep personal and guest saves outside this pruning policy.
+
+Keep companion updates independent of game manifests and server control.
+The [launcher](../desktop/src/update.rs) checks the release digest and waits
+for the new worker to acknowledge readiness. It stays alive for the Flatpak
+sandbox. A failed worker must leave a verified fallback. A matching checksum
+cannot establish who published the release. See [player updates](play-updates.md).

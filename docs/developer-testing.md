@@ -3,8 +3,12 @@
 Audience: Infuser developers.
 
 Start with [development setup](development.md). Run commands from the repository
-root. These harnesses test the platform. Historical results below record what was
-exercised, not certification of every game or device.
+root. Use [browser setup](development.md#browser-journeys) for Playwright.
+Keep test credentials and data private. Use only disposable fixtures.
+
+- **Library** · [refresh](#library-refresh-performance), [memory soaks](development.md#library-heap-and-interaction-soaks), [themes](themes.md#review-a-change), [chat](#chat-and-notifications), [voice](#voice-chat), [feedback](#feedback), [visits](#visits)
+- **Games** · [SDK compatibility](#sdk-compatibility), [Godot](#godot-web-example), [Unity](#unity-web-foundation), [native](#native-godot), [peer recovery](#peer-sdk-recovery), [PeerJS](#peerjs), [dedicated servers](#dedicated-node-example)
+- **Hosting** · [updates and backups](#unattended-operation), [Docker and Caddy](#docker-and-caddy), [load tests](#publishing-and-recovery-under-load), [firewall](#firewall-renewal), [Ansible](#ansible-host-maintenance)
 
 ## Unity Web foundation
 
@@ -42,20 +46,18 @@ save/conflict/resolution/reload flows, isolates guest saves, verifies cross-orig
 isolation, and rejects expired authentication. The WASM fixture is a minimal module,
 **not Unity**. No production account, Editor, network relay or game is used.
 
-Before advertising a validated Unity integration, build Beacon Garden with the
-target Editor and Web module. Verify IL2CPP compilation, stripping and callbacks;
-publish it unlisted; run the save and guest journeys in the actual player. Then
-test two clients (including forced TURN and actual traffic in both directions),
-Join Friend, host departure, background/resume and the dedicated socket bridge
-against a real server. Repeat gzip/Brotli/fallback exports and any threaded export
-the supported Unity version can produce. Test Bazzite/Windows browsers and a
-real existing game; record exact Editor/package versions. Do not infer Unity
-package compatibility from the bridge's mock transport tests.
+Build [Beacon Garden](../examples/unity-web/README.md) with the target Editor
+and Web module. Verify IL2CPP compilation, stripping and callbacks. Publish a
+disposable hidden game and repeat the cloud and guest tests in its player.
+Test two clients including forced TURN and traffic both ways, Join Friend,
+host departure, background/resume and dedicated sockets. Repeat with compressed,
+fallback and supported threaded exports. Record Editor and package versions,
+options, devices and browsers, including Bazzite and Windows.
 
 ## Unattended operation
 
 `node tests/server_updates_journey.mjs` uses the existing `INFUSER_PLAYWRIGHT` and
-`INFUSER_CHROMIUM` paths to check the operator's Operator tools update controls,
+`INFUSER_CHROMIUM` paths to check the update controls in Operator tools,
 confirmation, single submission, elapsed wait and stale/offline/failure states.
 The HTTP authorization and replay checks are in `groups_journey`; `update_journey`
 checks staging during maintenance and refusal to activate a superseded candidate.
@@ -106,11 +108,9 @@ No real notification destination or production state is used. Ports 13000, 19090
 and 19095 must be free; `INFUSER_TEST_GRAFANA_PORT`, `INFUSER_TEST_PROMETHEUS_PORT`
 and `INFUSER_TEST_WEBHOOK_PORT` override them.
 
-Production acceptance additionally needs an ARM64 memory measurement, a real
-destination test and successful scheduled heartbeat delivery. Confirm phone
-receipt and independent outage notifications with the operator. Heartbeats do
-not test inbound HTTPS from another network. Never restart the production Docker
-engine to exercise a test scenario.
+For installation acceptance check resource use, actual phone delivery and
+independent outage alerts with the operator. Heartbeats cannot test inbound
+HTTPS from another network. Never restart a production Docker engine for a test.
 
 ## Visits
 
@@ -136,7 +136,7 @@ INFUSER_PLAYWRIGHT=/path/to/playwright/index.mjs \
 INFUSER_CHROMIUM=/path/to/chromium node tests/library_refresh_journey.mjs
 ```
 
-It loads 40 games and 40 friends in both themes at 320–1200px, checks that resize
+It loads 40 games and 40 friends at 320–1200px, checks that resize
 observers settle at idle, and requires unchanged library/chat responses to cause
 zero DOM mutations or layouts. It also checks live updates, retained focus and
 chat drafts, menu stability, a real 12-second library timeout and recovery, and
@@ -241,7 +241,7 @@ progress, process high-water RSS, thread count and database/WAL sizes. The proce
 includes clients and their upload buffer; these are not production daemon or WAN
 measurements. Run the compiled test in a transient user service with
 `MemoryMax=512M` and `TasksMax=128` to exercise the shipped limits without changing
-installed services. See the [review results](proposals/architecture-improvement-plan.md).
+installed services.
 
 ## Firewall renewal
 
@@ -329,40 +329,11 @@ volumes, encrypted restore, packaging and Caddy. Renderer freezing is not physic
 laptop sleep, Chromium is not Safari, and these dedicated WebSocket tests do not
 validate TURN renewal or peer-to-peer recovery.
 
-### Recorded acceptance (2026-11-17 UTC)
-
-- Two hours passed 50 disruptions: 13 transport disconnects, 13 renderer freezes,
-  12 game-server crashes and 12 controller/process-group crashes. Checkpoint
-  retries, guest isolation, interrupted-upload cleanup and continued gameplay
-  passed. Controller RSS peaked at 43.03 MiB; sampled file-descriptor counts were
-  20–34. The retained database passed SQLite integrity checks, and recorded cloud
-  save usage matched stored bytes.
-- An hour with the same controller and game process passed 27 transport/background
-  disruptions in the same multiplayer room. Controller RSS settled near 44 MiB (44.34 MiB
-  peak); sampled file-descriptor counts were 23–32. The retained database passed
-  SQLite integrity checks, and recorded cloud save usage matched stored bytes.
-- [100 real Docker lifecycle cycles](https://github.com/esper256/infuser/actions/runs/44011607500)
-  passed alongside world/image snapshots, encrypted restore, managed Node hosting
-  and Caddy. A [second run](https://github.com/esper256/infuser/actions/runs/44014205151)
-  also passed deliberate container death and controller reopen while preserving
-  a surviving container's memory and lease.
-- Browser journeys passed offline recovery, exact-room reconnect, concurrent
-  last-seat admission, queued publishing, credential renewal, profile switching,
-  visits and OAuth-proxy login continuity. Save conflicts, access isolation,
-  publisher retries, update rollback and large-upload responsiveness checks passed.
-
-The long runs used runtime baseline `0a01f0f`. The combined UI through `184ac9e`
-also passed the short crash cycle and extended browser journey, including its
-prompt to choose a profile picture. These are disposable Linux/Chromium fixtures;
-the memory figures are local measurements, not production capacity guarantees.
-
 ## Godot web example
 
 Export [Lantern Lake](../examples/godot-web/README.md) before running these checks.
-The ordinary Rust/JS suite stays fast; browser journeys are explicit. Install
-Playwright in a private development directory and install its Chromium browser.
-Set `INFUSER_PLAYWRIGHT` to the absolute `playwright/index.mjs` path if needed,
-and `PLAYWRIGHT_BROWSERS_PATH` for a non-default browser installation.
+Use [browser setup](development.md#browser-journeys). Check binary handling
+with `godot --headless --path examples/godot-web --script "$PWD/tests/godot_binary.gd"`.
 
 For local save tests, create a disposable TLS certificate, for example:
 
@@ -405,12 +376,10 @@ relay/relay; automatic mode reports its selected working path. These tests execu
 real WASM. Browser instrumentation is not exported with the game. Screenshots go
 under ignored `.local/artifacts/`.
 
-Bazzite's installed Flatpak Chrome passed both export variants, recovery and
-targeted Join Friend. `recovery` mode accelerates TURN renewal, injects one failed
-refresh, closes a transport, backgrounds the host and suspends its renderer past
-the lease. This is not physical laptop sleep or a full-hour soak. Windows browser
-acceptance remains pending. See the [engine study](engines/godot-web.md)
-and [native preview](engines/godot-native.md).
+Repeat on threaded and single-threaded exports. The `recovery` mode accelerates
+TURN renewal, injects a failed refresh, replaces a transport, backgrounds the
+host and suspends its renderer beyond the lease. It leaves [hardware and
+full-duration checks](roadmap.md) open.
 
 ## Native Godot
 
@@ -425,21 +394,12 @@ and [native preview](engines/godot-native.md).
 6. Close the game and confirm Infuser Play exits. Uninstall/reinstall the companion and
    confirm personal saves remain. Check a laptop with scaling enabled too.
 
-Actual Windows testing is pending; Linux results do not substitute for it.
-
-The opt-in `tests/godot_native_journey.mjs` uses a loopback TLS fixture and an
-export of the adapted Dodge project. On the Bazzite laptop it passed verified
-download, real native Godot startup, cloud checkpoint/reload, persistent owner
-user://, blank guest user://, guest cleanup and unchanged owner progress. Its test
-certificate and acceptance autoload belong only in that disposable project.
-`desktop/examples/acceptance.rs` supplies that CA to a test client; the installed
-companion has no test-certificate override. Archive corruption/update isolation
-and device-pairing/claim/revocation are also covered by fast Rust journeys.
-The CI-built Flatpak was installed and started on Bazzite with the standard
-Freedesktop 25.08 runtime, and its `infuser://` handler was registered. The Windows
-installer compiled successfully and desktop unit journeys passed on the Windows
-CI runner. Google login plus a full installed-app play session still needs a
-human account acceptance pass; mock login tests do not certify that interaction.
+For the local `tests/godot_native_journey.mjs` check, use a disposable export of
+the adapted Dodge project. The TLS fixture and `desktop/examples/acceptance.rs`
+use a test CA. Keep its certificate and acceptance autoload out of the shipped
+game. Check verified download, real startup, checkpoint reload, blank guest
+storage and unchanged owner progress. A fixture cannot verify installed login
+handoff or Windows protocol registration.
 
 ## Peer SDK recovery
 
@@ -474,27 +434,29 @@ SDK checks. Node is a development/test dependency, not a controller dependency.
 
 ## Managed Node packaging
 
-The representative ws/Three.js fixture has passed:
-
-- API/CLI journeys for sealed uploads, invalid dependency URLs, capacity queuing,
-  interruption/retry, cleanup, and adding multiplayer to an existing app.
-- Real Docker installation with lifecycle scripts disabled, readiness checks,
-  two WebSocket players, departure, idle shutdown, and a fresh restart.
-- Live ARM64 Node 22/24 packaging from a laptop without Docker. Two Chromium
-  guest launches covered cold title screens, shared and independent rooms,
-  reconnects, isolated saves, CPU/RAM limits and blocked Internet/metadata access.
-- A broken server leaving the active pair intact, a valid update waiting for
-  players to leave, and the updated pair waking and sleeping again.
-
-This validates the hosting path, not an individual game's integration or maximum
-player capacity. [Dedicated sessions](dedicated-sessions.md) adds verified identity,
-session discovery and Join Friend as explicit capabilities on top of hosting.
+Run `cargo test --locked --test server_packaging_journey` and the
+[Docker checks](#docker-and-caddy). Exercise invalid dependencies, interrupted
+uploads, disabled lifecycle scripts, blocked Internet access and idle restart.
+Verify that a bad update leaves the active pair intact and a valid one waits
+for players to leave. Check [dedicated admission](#dedicated-node-example)
+separately from packaging.
 
 ## Chat and notifications
 
+Run `node tests/friends_journey.mjs` for avatar menus and
+`node tests/chat_speakers_journey.mjs` for speaker alignment while scrolling.
+
+Screenshot coverage: `cargo test --locked --test screenshots_journey` checks
+rotation, chat/reaction attachment access and visit boundaries.
+`node tests/screenshots_browser.mjs` uses the same `INFUSER_PLAYWRIGHT` and
+`INFUSER_CHROMIUM` overrides as the other browser journeys. It checks the real UI
+and WebP encoding, then real Chromium tab capture/cropping of a WebGL iframe.
+The test browser auto-approves its own fixture tab. Cancellation and unsupported
+capture use mocks. Manually choose the game tab to check the OS sharing picker.
+
 Checks: `cargo test --locked --test chat_journey` exercises real HTTP/SQLite,
 permissions, retry/removal, bounded storage, profile changes, and game activity.
-Browser review covers both themes, narrow phones, two member sessions, drafts,
+Browser review covers selectable themes, narrow phones, two member sessions, drafts,
 unread state, scrolling, reconnects, and automatic refresh deferrals.
 `node tests/chat_scroll_journey.mjs` is the focused browser regression for tiny
 upward wheel gestures, keyboard scrolling and history anchoring. It uses Playwright
@@ -512,7 +474,7 @@ This upgrades populated legacy stores, including active visits and queued push,
 checks atomic migration failure/retry, and verifies explicit participant and
 channel expiration through the same policy. Run `chat_journey`,
 `notifications_journey`, and `visits_journey` alongside it for the unchanged
-website contract. See [channel foundations](proposals/chat-channels.md) for the
+website contract. See [channel boundaries](architecture.md#chat-and-notifications) for the
 storage compatibility and rollback boundary.
 
 ## Feedback
@@ -521,37 +483,6 @@ Tests: `cargo test --locked --lib portal::feedback`,
 `cargo test --locked --test feedback_journey`, and
 `node tests/feedback_journey.mjs` with Playwright installed (or
 `INFUSER_PLAYWRIGHT` set to its module path; optional `INFUSER_CHROMIUM`).
-
-## Godot web validation
-
-This adapter is a preview. The real Godot/WASM
-[Lantern Lake journey](../examples/godot-web/README.md) covers cloud saves,
-guest refresh/isolation, conflicts, save retries, and forced-relay multiplayer.
-Tested: Godot 4.7.2 standard/GDScript, Compatibility renderer, both single-threaded
-and threaded web exports. Bazzite's installed Flatpak Chrome passed real Godot
-RPCs through TURN, brief outages, connection replacement, background operation,
-credential refresh with a transient failure, and renderer suspension beyond the
-room lease. Tests used headless Chrome; physical laptop sleep and actual Windows
-browsers remain acceptance items. This is not an SDK 1.0 declaration.
-
-## Godot multiplayer validation
-
-Lantern Lake uses real `WebRTCMultiplayerPeer` channels and GDScript RPCs.
-The relay journey checks selected candidate pairs, bytes and RPC reception in
-both directions, and host departure. An automatic-mode run also passed with a
-direct connection. Normal gameplay has no numeric network overlay. The fast
-peer journey admits a host and three members to one room, frees a seat when a
-member leaves, and refuses a ninth join with reason `full`. The SDK peer test
-keeps two of three member links open after the other member leaves. The headless
-Godot script checks seven distinct member ids, a server with three clients, relay
-enabled, and a removed client freeing that peer id.
-
-Recovery passed in Bazzite's Flatpak Chrome for threaded and single-threaded
-exports: a short signaling failure, transport replacement, background operation,
-TURN renewal with one failed refresh, and renderer suspension beyond the lease.
-The test accelerates the renewal deadline using real credentials; it does not
-replace a full-hour soak or physical laptop sleep. Windows browser checks remain
-pending. See [Godot web example](#godot-web-example) for commands.
 
 ## Existing Godot project fixture
 
@@ -619,10 +550,3 @@ It checks real UI badges, cross-tab off, group isolation, visit cutoff and mobil
 control placement. The fixture login and mutation routes exist only in the example;
 never expose them publicly. This does not replace actual Safari/iPhone microphone,
 physical sleep or restrictive-network/TURN acceptance.
-
-Acceptance on 2026-11-16 (Pacific): LiveKit 1.13.11 with browser SDK 2.24.1
-passed two-way decoded audio, a short offline interval, three participants sharing
-one room, a separate private group's room, visit removal, real orphan-room deletion,
-second-tab off, closing a non-owning tab, and desktop/mobile control placement.
-The fast authorization journey and existing channel/group/maintenance journeys
-passed. Tests used disposable Linux/Chromium fixtures, not personal microphones.

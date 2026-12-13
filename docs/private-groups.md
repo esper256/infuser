@@ -15,11 +15,6 @@ used in another group creates a separate profile in the new group (see
 [profiles](profiles.md)); temporary visits can still share selected games
 between groups without creating permanent membership.
 
-In a web game, new messages from other players in the current group appear briefly
-over the game. Use the chat bubble in the game header to mute these silent previews
-for that window. Each new game window starts unmuted. Guest play and profiles with
-limited communication do not receive previews.
-
 ## Operator setup
 
 Deploy a version with private-group support first. In the private host config:
@@ -249,18 +244,11 @@ Operator routes use the normal Google session and Origin checks:
 - Cover URLs in inspection carry `?inspect_group=GROUP_ID` because image requests
   cannot set that header. The server still checks the signed-in operator role.
 
-`infuser publisher-pass CONFIG APP OUTPUT --group GROUP_ID` creates a manual
-publishing pass in that group. Omitting `--group` selects Home. Normal Add Game
-prompts already do this correctly without additional choices for users or agents.
-`infuser revoke-publisher-pass CONFIG PASS_ID` removes that pass by the exact
-`id` written in the credentials file. The id is already unique, so the revoke
-command does not take `--group`.
-
-[Art-agent keys](art-agent-operations.md) default to Home; use `--group GROUP_ID` for another
-group or explicit `--all-groups` for installation-wide artwork maintenance.
-Existing all-games keys retain their access. Never give an installation-wide
-key to a game-making agent. The controller’s host control token also remains an
-installation-wide operator credential.
+**Add a game** scopes the connection to the selected group. When creating
+[publisher passes](clubhouse-operations.md#publisher-passes) or
+[art-agent keys](clubhouse-operations.md#art-agent-keys) manually, select
+the group explicitly. Never give installation-wide keys or controller
+credentials to a game-making agent.
 
 ## Shared hosting and upgrades
 

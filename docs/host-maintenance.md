@@ -113,7 +113,7 @@ as well as local staging. The updater takes that same lock internally for
 validation, activation and interrupted-update recovery, allowing downloads while
 another job holds it. Do not wrap the new updater in the lock again. Use the
 wrapper for other manually launched maintenance. Custom unit paths need matching
-drop-ins. See [updater adoption](deployment.md#update-from-admin-tools).
+drop-ins. See [updater adoption](deployment.md#update-from-operator-tools).
 
 To inspect without rebooting, run the same guarded operation in check mode:
 

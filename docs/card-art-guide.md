@@ -108,15 +108,13 @@ and the actual overlays described below.
 | Region | How to use it |
 | --- | --- |
 | Outer 15% on left and right of the source | Expendable scenery and atmosphere. No essential face, object, or defining feature here. |
-| Top of the rendered card | Quieter supporting scenery behind one mode line and one horizontally scrollable tag row. At the smallest card, allow roughly the top quarter for metadata and inset. |
+| Top of the rendered card | Leave room for a compact tag row and active player portraits. At the smallest size allow roughly the top quarter. |
 | Lower right of the rendered card | Supporting scenery behind the framed title and author badge, with Play beside them on the right. The title is capped at two lines. On the smallest card, allow roughly the bottom 40% including the inset; the row may span nearly its full width. |
 | Remaining visible artwork | Place the identifying feature wherever it reads best. Avoid a tiny subject lost in scenery. Judge the actual overlay preview rather than aiming at a fixed percentage coordinate. |
 
-Infuser limits the overlays rather than asking the artist to reserve ever more
-space: tags stay in one scrollable row, titles show at most two lines, and player
-names/reaction counts live in the existing dropdown. The dropdown also exposes
-the full title on touch devices; the full heading remains available to assistive
-technology. Expanded menus are temporary interactions, not permanent art masks.
+Keep the main subject clear of the controls and the reaction stack near the
+lower left. Check the current Library at phone size. Expanded menus cover the
+art only temporarily.
 
 Use the rest of the canvas to establish the world. One strong subject, one clear
 direction of movement or depth, and restrained secondary detail usually work
@@ -154,7 +152,7 @@ Do not describe an invented illustration as a gameplay capture.
    larger **600 × 632 px** card. Important content must survive all three.
 4. Place the actual Library overlay over each crop: top metadata and the
    bottom row with the title, author badge and Play button. Check a long title and many tags too:
-   the title must remain capped at two lines and tags at one scrollable row.
+   the title must remain capped at two lines and tags at one row with overflow behind the ellipsis.
    If the standard controls obscure the subject, adjust the composition. Report
    overflowing Infuser controls as a platform issue; do not edit Infuser's UI.
 5. Check the finished WebP, not only the source. Look for muddy edges, banding,

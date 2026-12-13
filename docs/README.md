@@ -1,69 +1,50 @@
-# Documentation
+# Infuser guides
 
-Choose the guide for what you want to do. Game integration guides describe using
-Infuser; developer guides describe changing Infuser itself.
+| I want to… | Start here |
+| --- | --- |
+| Play or manage a Library | [Profiles and groups](profiles.md) · [Chat and notifications](library-chat.md) · [Infuser Play](play-updates.md) · [Feedback](feedback.md) |
+| Make a game | [Choose an engine and features](create-game.md) |
+| Put an existing game on Infuser | [Connect and publish](agents.md) · [Update the same game](agents.md#later-updates) |
+| Run a server | [Installation order](operations.md#installation-order) · [Troubleshooting](operations.md#diagnosing-game-failures) |
+| Change Infuser | [Development checks](development.md) · [Architecture](architecture.md) · [Open work](roadmap.md) |
 
 ## Players and admins
 
-- [Profiles and switching groups](profiles.md)
-- [Chat, phone installation, and notifications](library-chat.md)
-- [Infuser Play updates](play-updates.md)
-- [Send and review feedback](feedback.md)
+- [Switch profiles](profiles.md) or [invite another member](profiles.md#add-another-profile)
+- [Voice chat](library-chat.md#voice-chat), [screenshots](library-chat.md#game-screenshots), [house calls](library-chat.md#house-calls) and [phone installation](library-chat.md#install-on-your-phone)
+- [Game credits](private-groups.md#game-author-credits), [visits](private-groups.md#visits), [gifts](private-groups.md#gifts) and [feedback review](feedback.md#review-as-an-admin)
 
 ## Game authors and their agents
 
-Making a new game? Start with [Create a game for Infuser](create-game.md) to choose
-features, engine, platforms, and multiplayer design. No setup code is needed yet.
+Follow the [publishing checklist](agents.md) and use the references for your game.
 
-Already have a game or an Add a game prompt? Use [Put an existing game on Infuser](agents.md)
-for integration and publishing. Use a [publisher download](publisher-install.md)
-or [HTTP publishing](publishing-http.md); no Infuser build toolchain is required.
+| Task | Guides |
+| --- | --- |
+| Choose an export | [Engine recipes and support limits](agents.md#choose-the-integration) |
+| Upload a build | [Prebuilt publisher](publisher-install.md) · [HTTP walkthrough](publishing-http.md) · [API reference](public-api.md) |
+| Add platform features | [SDK versions](sdk-versioning.md) · [Controls](game-controls.md) · [Cloud checkpoints](cloud-save-design.md) · [Device settings](public-api.md#device-settings) |
+| Connect players | [Presence](presence.md) · [Join Friend](launch-intents.md) · [WebRTC](peer-hosting.md) · [PeerJS](peerjs.md) |
+| Run a game server | [Node packaging](server-packaging.md) · [On-demand servers](runtime-sessions.md) · [Dedicated sessions](dedicated-sessions.md) |
+| Edit a listing | [Metadata](game-metadata.md) · [URLs](game-urls.md) · [Cover art](card-art-guide.md) · [Art-agent API](art-agent.md) |
+| Investigate a problem | [Diagnostics](server-diagnostics.md) · [Report a platform issue](agents.md#reporting-platform-problems) |
 
-- Engines: [Three.js/Vite and HTML](engines/threejs-vite.md), [Node servers](engines/node-server.md),
-  [Godot web](engines/godot-web.md), [Godot multiplayer](engines/godot-multiplayer.md),
-  [Godot native](engines/godot-native.md), [Unity Web](engines/unity-web.md),
-  [Bevy web (not playtested)](engines/bevy.md), [Rust/wasm saves](engines/rust-wasm.md).
-- SDK: [versions and capabilities](sdk-versioning.md), [cloud saves](cloud-save-design.md),
-  [on-demand servers](runtime-sessions.md), [dedicated sessions](dedicated-sessions.md),
-  [WebRTC peers](peer-hosting.md), [PeerJS](peerjs.md), [presence](presence.md),
-  [Join Friend](launch-intents.md).
-- Publishing: [API reference](public-api.md), [Node packaging API](server-packaging.md),
-  [server diagnostics](server-diagnostics.md), [game URLs](game-urls.md).
-- Presentation: [cover art](card-art-guide.md), [metadata and art requests](game-metadata.md),
-  [art-agent API](art-agent.md).
-- Examples: [Node/WebSocket](../examples/dedicated-node/README.md),
-  [Godot web](../examples/godot-web/README.md), [adapting an existing Godot project](../examples/godot-existing/README.md),
-  [Unity Web reference project](../examples/unity-web/README.md).
-- [Report a platform problem](agents.md#reporting-platform-problems).
+See working examples for [Node/WebSocket](../examples/dedicated-node/README.md),
+[Godot web](../examples/godot-web/README.md) and [adapting an existing Godot game](../examples/godot-existing/README.md).
+The [Unity Web reference project](../examples/unity-web/README.md) is experimental.
 
 ## Server operators
 
-- Start with [Install and run Infuser](operations.md); it gives the setup order
-  and links to each service's instructions.
-- [Website, Google login and invitations](clubhouse-operations.md)
-- [Identity migration and recovery](identity-operations.md)
-- [Automatic updates](deployment.md), [rolling back a bad update](update-rollback.md), and [game-port firewall](network-admission.md)
-- [Encrypted backups and recovery](backup-operations.md), [host monitoring and alerts](monitoring-operations.md)
-- [TURN and PeerJS services](relay-operations.md), [managed Node hosting](server-packaging-operations.md)
-- [Optional voice chat service](voice-chat.md)
-- [Private groups](private-groups.md), [feedback posting](feedback-operations.md), [art-agent keys](art-agent-operations.md)
-- [Publication capture](publication-capture.md) and [private lifecycle API](api.md)
-- [Shared domains, host maintenance and service images](host-maintenance.md)
-- [Ansible configuration maintenance](ansible-operations.md)
+Use [Install and run Infuser](operations.md) for a new host. For an existing
+installation, go directly to the relevant task.
+
+- **Access** · [Website and login](clubhouse-operations.md) · [Identity recovery](identity-operations.md) · [Private groups](private-groups.md) · [Publisher passes](clubhouse-operations.md#publisher-passes) · [Art-agent keys](clubhouse-operations.md#art-agent-keys) · [Feedback posting](clubhouse-operations.md#public-feedback-posting)
+- **Game services** · [Firewall](network-admission.md) · [TURN and PeerJS](relay-operations.md) · [Node hosting](server-packaging-operations.md) · [Voice service](voice-chat.md)
+- **Maintenance** · [Automatic updates](deployment.md) · [Rollback](update-rollback.md) · [Backups](backup-operations.md) · [Shared hosts](host-maintenance.md) · [Ansible](ansible-operations.md)
+- **Diagnostics** · [Monitoring and alerts](monitoring-operations.md) · [Private timeline](client-diagnostics.md) · [Publication capture](publication-capture.md) · [Lifecycle API](api.md)
 
 ## Infuser developers
 
-These pages are for changing the platform, not publishing a game.
-
-- [Development setup and checks](development.md), [feature tests](developer-testing.md), [CI and releases](ci.md)
-- [Unity agent-experience review and acceptance](proposals/unity-agent-experience.md)
-- [Architecture](architecture.md), [implementation and compatibility notes](implementation-notes.md), [roadmap](roadmap.md)
-- [Architectural review improvement plan](proposals/architecture-improvement-plan.md)
-- [Ansible host-maintenance design](proposals/ansible-host-maintenance.md)
-- [Account and profile identity foundation](proposals/identity-foundation.md)
-- [SDK design review](sdk-contract.md), [accepted decisions](sdk-1.0-decisions.md),
-  [1.0 stabilization plan](proposals/sdk-1.0-stabilization.md),
-  [temporary visits](proposals/temporary-visits.md),
-  [dedicated-server proposal](proposals/sdk-1.0-dedicated-servers.md), [implementation plan](proposals/dedicated-sdk-implementation.md)
-- [UI design](design.md), [themes](themes.md), [branding assets](../assets/branding/README.md),
-  [desktop UI](../desktop/README.md), [merge workflow](auto-merge.md)
+- [Development setup](development.md) · [Feature tests](developer-testing.md) · [CI, merges and releases](ci.md)
+- [Architecture and storage](architecture.md) · [SDK compatibility](sdk-contract.md) · [Roadmap](roadmap.md)
+- [Library design and themes](themes.md) · [Branding](../assets/branding/README.md) · [Desktop UI](../desktop/README.md)
+- [Website API](public-api.md#player-website) · [Chat and notifications API](chat-api.md)

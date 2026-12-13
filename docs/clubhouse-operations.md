@@ -95,6 +95,8 @@ Infuser membership must also pass. Shared public IPs share access; native server
 still validate game tickets. A logout does not revoke another family's shared
 IP; grants expire in the kernel when they stop being refreshed.
 
+## Publisher resource limits
+
 Use `MemoryMax=512M` for the main daemon with publishing enabled. Publisher work
 has two admission slots; game files stream to disk with a 128 MiB/file limit. Staging requires
 256 MiB free above the disk reserve to allow for both slots. Publishing and
@@ -103,7 +105,7 @@ Keep `TasksMax=128`. Installing a new binary does not update an existing service
 unit: apply unit changes separately and run `systemctl daemon-reload`.
 Choose the game budget to leave
 headroom for the daemon, shared services, and operating system.
-The helper only needs 64 MiB. Publishing content has an aggregate disk budget,
+The firewall helper only needs 64 MiB. Publishing content has an aggregate disk budget,
 independent of the game's world volumes and Docker images.
 
 ## Data and updates
@@ -116,12 +118,14 @@ Once publishing-managed servers exist, do not roll back to pre-platform binaries
 cannot read their catalog. Keep a pre-upgrade backup for such a manual rollback.
 The current auto-updater still checks health and retains the previous binary.
 
-Unpublished builds are retained intentionally so an operator can recover or
-republish them. Remove unused builds through the API to reclaim disk. Guest-save
-cleanup runs once a minute; personal saves survive unpublish and updates.
-Admin-only preview means hidden from ordinary members, not a separate server.
+See [artifact retention](operations.md#published-artifact-lifecycle) before
+removing a build. Admin visibility and unpublished betas have different
+access rules. See [beta publishing](agents.md#optional-unpublished-beta).
 
-To create a game pass without opening the website:
+## Publisher passes
+
+Use **Add a game** for normal publishing. To issue a pass on the host,
+use the command below for Home or append `--group GROUP_ID` for another group.
 
 ```sh
 sudo -u infuser infuser publisher-pass /etc/infuser/infuser.toml my-game /var/lib/infuser/my-game.credentials.json
@@ -139,12 +143,74 @@ sudo -u infuser infuser revoke-publisher-pass /etc/infuser/infuser.toml PASS_ID
 that publisher pass, prints its label and game, and never prints the token.
 An unknown id, or a credential that is not a publisher pass, is left unchanged
 and the command exits with an error. The running server stops accepting the
-pass on its next request. Admin → Agent access can still revoke it by hand.
-Normal users use Add a game instead.
+pass on its next request. Revocation uses the ID alone, without `--group`.
+Admins can also revoke passes in **Admin tools → Agent access**.
 
-For an Infuser-side art agent, create a separate [all-games metadata key](art-agent-operations.md).
-It can read private art prompts and edit presentation across games, without
-publishing builds or accessing player saves.
+## Art-agent keys
+
+For presentation changes across games, issue a metadata key. It cannot
+publish builds or access player saves. Prefer a single group unless the
+agent needs installation-wide access.
+
+Run as the service user on the Infuser host.
+
+```sh
+sudo -u infuser infuser metadata-pass /etc/infuser/infuser.toml \
+  /var/lib/infuser/art-agent.credentials.json --group GROUP_ID
+```
+
+| Option | Access | Revoke in Admin tools → Agent access |
+| --- | --- | --- |
+| `--group GROUP_ID` (defaults to Home if omitted) | `group_metadata` for that `group_id` | That group's admins |
+| `--all-groups` instead of `--group GROUP_ID` | `all_games_metadata` across the installation | An operator who is also a Home admin |
+
+Only operators can issue these service credentials. The command writes a
+mode-0600 file containing `api_url`, `token`, `id` and scope. It refuses to
+overwrite files and never prints the token. Transfer it privately with the
+[art-agent guide](art-agent.md). Keep it out of Git, logs, game exports and
+player prompts. Revocation takes effect on the next request. Existing
+installation-wide credentials retain their scope until revoked.
+
+## Public feedback posting
+
+Use a fine-grained token restricted to `esper256/infuser` with
+[Issues write permission](https://docs.github.com/en/rest/issues/issues#create-an-issue).
+Store it in `<state_dir>/feedback.github-token`, mode 0600, owned by the Infuser
+service user. The default path is `/var/lib/infuser/feedback.github-token`.
+Never commit or serve the state directory. Rotation/removal takes effect on the
+next request. Without the token, admins can review/dismiss but cannot publish.
+The issue is posted by the token's account to the fixed Infuser repository.
+No user or reviewing admin needs their own GitHub account.
+
+Back up the state directory privately. Pending reports expire after 30 days while
+the controller is running; copies in backups need their own retention policy.
+Run only one controller per state directory.
+
+See [admin review](feedback.md#review-as-an-admin) for uncertain submissions.
+A public POST may have succeeded even when its response was lost. Check
+GitHub before creating another issue.
+
+## Multiple families
+
+Use [private groups](private-groups.md) to invite a separate family. Ordinary
+admin invites always belong to the inviting admin’s group. The local `member`
+command adds new accounts to Home; it is not the way to invite another family.
+
+## Chat notifications
+
+The daemon sends standard VAPID-authenticated Web Push to the browser's push
+service. It generates `web-push.key` in the private state directory automatically;
+back it up with the database. No Firebase project, Apple developer account or
+extra process is needed. The key survives updates. Replacing it requires devices
+to turn notifications off and on again.
+
+## Cloud save capacity
+
+`controller.cloud_save_budget_mb` defaults to 512 MiB for checkpoint contents and
+retry records. This is a logical storage budget, not a cap on the SQLite database
+or its WAL. Monitor disk space and keep the configured free-disk reserve.
+
+## Test launch links
 
 For a test launch without sharing a Google session, a local operator can
 run `infuser preview-game CONFIG APP EXISTING_ADMIN_EMAIL PRIVATE_OUTPUT_FILE`.
@@ -156,31 +222,5 @@ An assistant that should be a real member uses an invitation and a member link
 instead; see [identity operations](identity-operations.md). `preview-game` does
 not sign anyone in.
 
-## Multiple families
-
-Use [private groups](private-groups.md) to invite a separate family. Ordinary
-admin invites always belong to the inviting admin’s group. The local `member`
-command adds new accounts to Home; it is not the way to invite another family.
-For a manual publisher pass outside Home, append `--group GROUP_ID`.
-
-## Chat notifications
-
-The daemon sends standard VAPID-authenticated Web Push to the browser's push
-service. It generates `web-push.key` in the private state directory automatically;
-back it up with the database. No Firebase project, Apple developer account or
-extra process is needed. The key survives updates. Replacing it requires devices
-to turn notifications off and on again.
-
-
-## Cloud save capacity
-
-`controller.cloud_save_budget_mb` defaults to 512 MiB for checkpoint contents and
-retry records. This is a logical storage budget, not a cap on the SQLite database
-or its WAL. Monitor disk space and keep the configured free-disk reserve.
-
-## Test launch links
-
-For disposable hidden previews, the operator helper supports:
-`infuser preview-game CONFIG APP ADMIN_EMAIL OUTPUT --join-session SESSION --join-player PLAYER`.
-It retains the existing enabled-admin/hidden-game checks and writes a private,
-single-use guest launch. No Google session is granted to the test agent.
+To target an existing session, append
+`--join-session SESSION --join-player PLAYER` to the same command.

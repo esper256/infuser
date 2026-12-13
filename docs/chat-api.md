@@ -13,7 +13,7 @@ Responses expose opaque player IDs, never emails. Chat reads use
 an unchanged authorized view returns 304. Membership and group access are checked
 before every response, including 304. Mutations use `no-store`.
 
-- `GET /api/chat` → `{messages:[{id, text, created, author:{id,name,avatar}, can_delete}], reads:[{id, name, avatar, message}]}`,
+- `GET /api/chat` → `{messages:[{id, text, created, author:{id,name,avatar}, can_delete, screenshot, house_call, house_call_triggered}], reads:[{id, name, avatar, message}]}`,
   messages in chronological ID order. `created` is Unix seconds. Each `reads`
   entry is one person's cursor: the id of the newest message that was on screen
   in their open chat while the page was visible. The cursor only moves forward.
@@ -22,13 +22,16 @@ before every response, including 304. Mutations use `no-store`.
   greater of the requested id and the cursor already stored. A message the
   caller cannot see, including one outside their visit floor, returns 404.
   Inspection is read-only. The response `message` is the cursor after the call.
-- `POST /api/chat` with `{client_id, text}` → `{id}`. Trimmed text is 1–280 Unicode
-  characters; newlines are allowed, other control characters are rejected. The
-  browser's native maxlength may be stricter for emoji. `client_id` is 16–64 ASCII
-  letters/digits/dashes (the UI uses UUIDs). Within retained history, retries of
-  the same sender/request return the existing ID, including removed messages.
-  Reusing a live request ID with different text returns 409. Each sender may send
-  at most ten messages per minute; removal does not reset the limit (429).
+- `POST /api/chat` with `{client_id, text}` → `{id}`. Text is trimmed and limited
+  to 280 Unicode characters. Newlines are allowed, other control characters
+  are rejected. Supply text, a screenshot ID in `screenshot`, or both.
+  The screenshot must belong to the sender. A [house call](#house-calls)
+  is sent on its own.
+  Use 16–64 ASCII letters, digits or dashes for `client_id`. Within retained
+  history, retry the same content and attachment with the same ID to recover
+  the original message ID, even after removal. Changing a live request returns
+  409. Each sender can send ten messages per minute. Removal does not reset
+  this limit (429).
 - `DELETE /api/chat/ID` → `{ok:true}` for the sender or an admin; otherwise 403.
   Missing messages return 404. Unknown JSON fields and invalid text return 422;
   request bodies over 4 KiB return 413.
