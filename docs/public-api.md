@@ -219,9 +219,30 @@ archives individually. Private server source still requires separate PUTs.
 Infuser checks the publisher's current unpublished beta first, then the game's
 live build. A successful response such as `{"reused":["assets/level.txt"]}`
 lists only files already copied and verified in the draft. PUT every omitted
-file. On error, stop before publishing. A batch can partially fill the draft,
-and repeating it safely replaces matching files. Each build uses its own
-storage and counts in full against quotas.
+file. Each build uses its own storage and counts in full against quotas.
+
+Send one batch at a time per game. The CLI retries busy responses, then
+stops on any remaining error or invalid reply without falling back to a full
+upload. A failed batch may leave files in the draft. Repeating it safely
+replaces matching files.
+
+Keep the export stable until publication completes. Just before publishing,
+the CLI checks reused files for changes in size or modification time.
+
+| Status | Meaning |
+|---|---|
+| 400 | Malformed JSON, invalid ID, path, digest or batch size, or repeated path |
+| 401 | Missing or invalid credential for this game |
+| 403 | Disabled membership or group mismatch |
+| 404 | Unknown draft |
+| 408 | File staging timed out |
+| 409 | Published build or sealed inputs |
+| 413 | Request body, file size, file count or build size exceeds a limit |
+| 415 | Expected JSON content type |
+| 422 | Invalid request fields or cover art |
+| 500 | Internal error, including unexpected file I/O failures |
+| 503 | Publishing is busy or under maintenance. Follow `Retry-After` |
+| 507 | Insufficient disk reserve or installation content budget |
 
 ## Player website
 

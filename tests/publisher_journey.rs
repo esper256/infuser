@@ -129,7 +129,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     let public_url = url.clone();
     // 0 keeps capabilities, 1 and 2 exercise file/build caps, 3 models an old host,
     // 4 and 5 model a malformed response and a quota failure during reuse.
-    // 6 changes the export between hashing and file transfer.
+    // 6 edits a pending upload and 7 edits a file already reused by the server.
     let advertised_limits = Arc::new(std::sync::atomic::AtomicU8::new(0));
     let limits = advertised_limits.clone();
     let transfers = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -162,6 +162,13 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
                 let mode = limits.load(std::sync::atomic::Ordering::Acquire);
                 if path.ends_with("/reuse") && mode == 6 {
                     std::fs::write(script, "edit").unwrap();
+                } else if path.ends_with("/reuse") && mode == 7 {
+                    // Same size, deterministically different mtime even on a coarse filesystem.
+                    std::fs::write(&script, vec![b'Y'; 6144]).unwrap();
+                    std::fs::File::open(script)
+                        .unwrap()
+                        .set_modified(std::time::UNIX_EPOCH)
+                        .unwrap();
                 }
                 if path.ends_with("/reuse") && mode == 4 {
                     Response::new(Body::from(r#"{"reused":["index.html","index.html"]}"#))
@@ -741,12 +748,15 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     // A rejected or malformed handshake cannot trigger a full upload or publish
     // a draft, even after the host has committed part of a batch.
     let live = db.read()?.apps["race"].build.clone();
-    std::fs::write(race.join("fix.js"), "new")?;
     for (mode, error) in [
+        (7, "changed during publication"),
         (4, "duplicate reused path"),
         (5, "content budget full"),
         (6, "changed during publication"),
     ] {
+        if mode == 6 {
+            std::fs::write(race.join("fix.js"), "new")?;
+        }
         advertised_limits.store(mode, std::sync::atomic::Ordering::Release);
         let failed = cli(root, &publish, None).await?;
         assert!(!failed.status.success());

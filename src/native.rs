@@ -1,9 +1,9 @@
 //! Native delivery and device handoff are separate preview contracts. Browser
 //! game builds and their SDK declarations retain their existing meaning.
+pub use crate::artifact::sha256_file as sha256;
 use anyhow::{Result, ensure};
 use infuser_native_protocol::{MANIFEST, Manifest};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, io::Read, path::Path};
 
 const MAX_MANIFEST_BYTES: usize = 256 * 1024;
@@ -52,19 +52,6 @@ pub fn read(root: &Path) -> Result<Option<Manifest>> {
     let value: Manifest = serde_json::from_slice(&std::fs::read(path)?)?;
     value.validate()?;
     Ok(Some(value))
-}
-pub fn sha256(path: &Path) -> Result<String> {
-    let mut file = std::fs::File::open(path)?;
-    let mut hash = Sha256::new();
-    let mut bytes = [0; 65536];
-    loop {
-        let len = file.read(&mut bytes)?;
-        if len == 0 {
-            break;
-        }
-        hash.update(&bytes[..len]);
-    }
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 pub fn validate(root: &Path, files: &BTreeMap<String, u64>) -> Result<()> {
     if let Some(manifest) = read(root)? {

@@ -36,11 +36,7 @@ pub fn capabilities() -> serde_json::Value {
 pub const DERIVATIVE_WIDTHS: [u32; 3] = [384, 640, 768];
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    crate::artifact::sha256(bytes).expect("reading a byte slice cannot fail")
 }
 
 /// A smaller lossy WebP for one card slot. The stored master is never rewritten.

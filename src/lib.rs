@@ -1,4 +1,5 @@
 pub mod api;
+mod artifact;
 pub mod backup;
 pub mod caddy;
 pub mod card_art;

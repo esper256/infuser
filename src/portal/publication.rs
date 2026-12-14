@@ -484,11 +484,7 @@ async fn stage(
     Ok(Staged {
         file,
         bytes,
-        sha256: digest
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
+        sha256: crate::artifact::finish_sha256(digest),
     })
 }
 
@@ -834,7 +830,7 @@ async fn commit_file(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ReuseRequest {
-    files: Vec<crate::publisher::ReuseFile>,
+    files: Vec<crate::artifact::ReuseFile>,
 }
 
 pub(super) async fn reuse(
