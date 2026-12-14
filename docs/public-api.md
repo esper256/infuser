@@ -44,6 +44,7 @@ inspect build status before deciding whether to repeat an operation.
 | PUT / DELETE | `/api/publisher/apps/APP/card-art` | Upload/clear a cover override without a build |
 | PUT | `/api/publisher/apps/APP/builds/BUILD` | Create immutable build draft |
 | GET | same | Inspect metadata and uploaded file inventory |
+| POST | `/api/publisher/apps/APP/builds/BUILD/reuse` | Optionally [reuse unchanged files](#reuse-unchanged-files) in a draft |
 | PUT | `/api/publisher/apps/APP/builds/BUILD/files/PATH` | Upload raw file body |
 | PUT | `/api/publisher/apps/APP/builds/BUILD/server/files/PATH` | Upload private managed-server source |
 | POST / GET | `/api/publisher/apps/APP/builds/BUILD/server-build` | Seal/queue server packaging, or inspect its state/logs |
@@ -198,6 +199,29 @@ For peer-hosted games, `sdk.capabilities` includes `peers.rooms.v1` when
 independent rooms are available. The legacy `session_policy: "one_per_app"`
 field describes the managed server process. Room capacity and admission are
 per gameplay session. See [peer rooms](peer-hosting.md).
+
+### Reuse unchanged files
+
+When capabilities advertise `file_reuse.version` equal to `1`, a publisher can
+POST to the draft's `/reuse` route before uploading files. With any other version
+or no advertisement, use ordinary file PUTs for the whole export.
+
+```json
+{"files":[{"path":"assets/level.txt","bytes":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]}
+```
+
+Send 1–128 distinct relative paths per request (96 KiB JSON maximum). Use
+the exact byte count and lowercase SHA-256 of each file. The example hashes
+the three bytes `abc`. Each request and the completed draft must fit the
+ordinary build limits. Include uploaded compressed variants and native
+archives individually. Private server source still requires separate PUTs.
+
+Infuser checks the publisher's current unpublished beta first, then the game's
+live build. A successful response such as `{"reused":["assets/level.txt"]}`
+lists only files already copied and verified in the draft. PUT every omitted
+file. On error, stop before publishing. A batch can partially fill the draft,
+and repeating it safely replaces matching files. Each build uses its own
+storage and counts in full against quotas.
 
 ## Player website
 

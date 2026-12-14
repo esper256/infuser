@@ -25,6 +25,11 @@ This includes original manifest JSON, invalid/unsupported inputs, web and native
 artifact uploads, publication, metadata, artwork, tags, slug edits and deletion
 requests. Identical bodies share a SHA-256-addressed blob.
 
+A `/reuse` request records the submitted hashes and paths. The copied bytes
+may come from a build created before capture began. During offline replay,
+check the returned paths and supply missing bytes from the original inputs
+or report the gap before publishing the replayed draft.
+
 Each record has an ordered sequence, timestamp, controller build, method, route,
 path, app, private group, body hash and resulting HTTP status. Only Content-Type,
 Content-Encoding and the artwork prompt revision header are retained. URL query

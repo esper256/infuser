@@ -215,6 +215,14 @@ async fn sealing_capacity_retries_recovery_and_pair_activation() -> Result<()> {
             .status(),
         409
     );
+    assert_eq!(
+        api.call("POST", &format!("{first}/reuse"))
+            .json(&json!({"files":[{"path":"index.html","bytes":0,"sha256":infuser::platform::hash("")}]}))
+            .send()
+            .await?
+            .status(),
+        409
+    );
     assert_eq!(api.call("DELETE", &first).send().await?.status(), 409);
     assert!(!root.path().join("content/pond/one/server.js").exists());
     assert!(

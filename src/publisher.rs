@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::Stdio,
 };
@@ -17,6 +18,73 @@ struct Connection {
     app_id: String,
     token: String,
 }
+
+#[derive(serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReuseFile {
+    pub path: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+// An advertised but failed reuse request must not silently turn into a full
+// upload. Only a successful response can identify the remaining files.
+async fn plan_uploads(
+    http: &reqwest::Client,
+    token: &str,
+    build_url: &str,
+    files: &[(String, PathBuf)],
+) -> Result<BTreeMap<String, String>> {
+    println!("Checking {} files for reuse…", files.len());
+    let mut remaining = BTreeMap::new();
+    let mut upload_bytes = 0;
+    for batch in files.chunks(limits::REUSE_BATCH) {
+        let mut entries = Vec::with_capacity(batch.len());
+        for (name, path) in batch {
+            entries.push(ReuseFile {
+                path: name.clone(),
+                bytes: path.metadata()?.len(),
+                sha256: crate::native::sha256(path).with_context(|| format!("hash {name}"))?,
+            });
+        }
+        let reply = response(
+            http.post(format!("{build_url}/reuse"))
+                .bearer_auth(token)
+                .json(&json!({"files":entries}))
+                .send_to_infuser()
+                .await?,
+        )
+        .await?;
+        let mut pending: BTreeMap<_, _> = entries
+            .into_iter()
+            .map(|f| (f.path, (f.bytes, f.sha256)))
+            .collect();
+        for value in reply["reused"]
+            .as_array()
+            .context("invalid file reuse response")?
+        {
+            let path = value.as_str().context("invalid reused path")?;
+            ensure!(
+                pending.remove(path).is_some(),
+                "unknown or duplicate reused path: {path}"
+            );
+        }
+        for (name, (size, digest)) in pending {
+            upload_bytes += size;
+            remaining.insert(name, digest);
+        }
+    }
+    let count = remaining.len();
+    let reused = files.len() - count;
+    let noun = |n| if n == 1 { "file" } else { "files" };
+    println!(
+        "Reused {reused} {} on Infuser. Uploading {count} {} ({upload_bytes} bytes)…",
+        noun(reused),
+        noun(count)
+    );
+    Ok(remaining)
+}
+
 /// Entry-point recipes, with preview/experimental status stated in their labels.
 pub fn supported_engines() -> Value {
     json!([{"id":"threejs-vite","label":"Three.js / Vite"},{"id":"web","label":"plain HTML/JavaScript"},{"id":"godot-web","label":"Godot web (preview)"},{"id":"unity-web","label":"Unity Web (experimental)"},{"id":"godot-native","label":"Godot desktop single-player (preview)"}])
@@ -752,13 +820,26 @@ pub async fn run(args: &[String]) -> Result<()> {
             .await?,
     )
     .await?;
-    println!(
-        "Uploading {} files ({:.1} MiB)…",
-        files.len(),
-        total as f64 / 1048576.
-    );
+    let uploads = if capabilities["file_reuse"]["version"] == 1 {
+        let pending = plan_uploads(&http, &connection.token, &build_url, &files).await?;
+        files.retain(|(name, _)| pending.contains_key(name));
+        pending
+    } else {
+        println!(
+            "Uploading {} files ({:.1} MiB)…",
+            files.len(),
+            total as f64 / 1048576.
+        );
+        BTreeMap::new()
+    };
     for (name, path) in files {
         let bytes = std::fs::read(path)?;
+        if let Some(digest) = uploads.get(&name) {
+            ensure!(
+                crate::card_art::sha256_hex(&bytes) == *digest,
+                "{name} changed during publication. Finish exporting and publish again."
+            );
+        }
         let mut url = reqwest::Url::parse(&format!("{build_url}/files/"))?;
         url.path_segments_mut()
             .map_err(|_| anyhow::anyhow!("invalid upload URL"))?
