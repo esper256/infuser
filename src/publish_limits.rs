@@ -3,6 +3,8 @@ pub const MIB: u64 = 1024 * 1024;
 pub const FILE_BYTES: u64 = 128 * MIB;
 pub const BUILD_BYTES: u64 = 512 * MIB;
 pub const FILE_COUNT: usize = 8192;
+/// Even with maximum-length artifact paths this fits the 96 KiB JSON body limit.
+pub const REUSE_BATCH: usize = 128;
 /// No new byte for this long ends an upload. A transfer that keeps sending is not cut off here.
 pub const UPLOAD_IDLE_SECONDS: u64 = 240;
 /// Ordinary publisher calls, including publish. That call waits for precompression.

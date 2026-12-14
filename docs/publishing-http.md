@@ -201,7 +201,14 @@ Reject symlinks and exclude credentials, `.local`, hidden files, source maps,
 `node_modules`, and art masters. Upload only the validated delivery artwork at
 `infuser-art/card-hero.webp`; see the [art guide](card-art-guide.md). Check the
 [file/count/size limits](public-api.md#publisher-credentials) before uploading.
-For each file use its path relative to the export as `UPLOAD_PATH`, URL-encoding
+
+Optionally [request file reuse](public-api.md#reuse-unchanged-files) on a
+supporting host. Send the entire export inventory in batches to
+`$BUILD_URL/reuse`. Skip PUTs only for distinct paths confirmed in the
+corresponding batch. Stop on a failed request, invalid reply or changed
+export. Even if every file matches, complete the publish step below.
+
+For each remaining file use its path relative to the export as `UPLOAD_PATH`, URL-encoding
 each path segment individually while preserving directory separators. Quote
 local paths so spaces work. `EXPORT_FILE` is the corresponding local file path.
 

@@ -127,21 +127,57 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("https://localhost:{}", listener.local_addr()?.port());
     let public_url = url.clone();
-    // 0 keeps capabilities, 1 and 2 exercise file/build caps, 3 models an old host.
+    // 0 keeps capabilities, 1 and 2 exercise file/build caps, 3 models an old host,
+    // 4 and 5 model a malformed response and a quota failure during reuse.
+    // 6 edits a pending upload and 7 edits a file already reused by the server.
     let advertised_limits = Arc::new(std::sync::atomic::AtomicU8::new(0));
     let limits = advertised_limits.clone();
+    let transfers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let traffic = transfers.clone();
+    let script = root.join("Race/export/fix.js");
     // Model the HTTPS ingress, with an ephemeral port instead of privileged 443.
     // Only its advertised origin changes; claims/uploads/publication use real handlers.
     let router = portal::router(p).layer(axum::middleware::from_fn(
         move |mut req: Request, next: Next| {
             let public_url = public_url.clone();
             let limits = limits.clone();
+            let traffic = traffic.clone();
+            let script = script.clone();
             async move {
                 let path = req.uri().path().to_owned();
+                if path.contains("/files/") || path.ends_with("/reuse") {
+                    let bytes = req.headers()["content-length"]
+                        .to_str()
+                        .unwrap()
+                        .parse::<u64>()
+                        .unwrap();
+                    let name = path
+                        .split_once("/files/")
+                        .map_or("/reuse", |(_, name)| name);
+                    traffic.lock().unwrap().push((name.to_owned(), bytes));
+                }
                 req.headers_mut()
                     .insert("host", "games.example.com".parse().unwrap());
                 let response = next.run(req).await;
-                if path == "/api/publisher/claim" && response.status().is_success() {
+                let mode = limits.load(std::sync::atomic::Ordering::Acquire);
+                if path.ends_with("/reuse") && mode == 6 {
+                    std::fs::write(script, "edit").unwrap();
+                } else if path.ends_with("/reuse") && mode == 7 {
+                    // Same size, deterministically different mtime even on a coarse filesystem.
+                    std::fs::write(&script, vec![b'Y'; 6144]).unwrap();
+                    std::fs::File::open(script)
+                        .unwrap()
+                        .set_modified(std::time::UNIX_EPOCH)
+                        .unwrap();
+                }
+                if path.ends_with("/reuse") && mode == 4 {
+                    Response::new(Body::from(r#"{"reused":["index.html","index.html"]}"#))
+                } else if path.ends_with("/reuse") && mode == 5 {
+                    Response::builder()
+                        .status(507)
+                        .body(Body::from(r#"{"error":"content budget full"}"#))
+                        .unwrap()
+                } else if path == "/api/publisher/claim" && response.status().is_success() {
                     let (mut parts, body) = response.into_parts();
                     let bytes = axum::body::to_bytes(body, 16384).await.unwrap();
                     let mut connection: Value = serde_json::from_slice(&bytes).unwrap();
@@ -152,8 +188,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
                         Body::from(serde_json::to_vec(&connection).unwrap()),
                     )
                 } else if path == "/api/publisher/capabilities" && response.status().is_success() {
-                    let mode = limits.load(std::sync::atomic::Ordering::Acquire);
-                    if mode == 0 {
+                    if !(1..=3).contains(&mode) {
                         return response;
                     }
                     let (mut parts, body) = response.into_parts();
@@ -165,6 +200,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
                         caps["max_file_bytes"] = json!(1000);
                         caps["max_build_bytes"] = json!(10);
                     } else {
+                        caps.as_object_mut().unwrap().remove("file_reuse");
                         caps["game_metadata"]["resolutions"] = json!(["hd", "native"]);
                     }
                     parts.headers.remove("content-length");
@@ -610,5 +646,136 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     assert!(!err.contains("pond.pck is"), "{err}");
     assert_eq!(db.read()?.apps["existing-game"].build, active);
     assert_eq!(db.read()?.builds.len(), builds);
+
+    // A fresh game, with a private beta before its first public release.
+    let (_, token) = db.edit(|d| {
+        d.owners.insert("race".into(), "user@example.com".into());
+        platform::credential(d, "race", "publish", "fixture")
+    })?;
+    let credentials = ".local/race.credentials.json";
+    std::fs::write(
+        root.join(credentials),
+        serde_json::to_vec(&json!({"api_url":url, "app_id":"race", "token":token}))?,
+    )?;
+    let race = root.join("Race/export");
+    std::fs::create_dir_all(&race)?;
+    for (name, size) in [
+        ("gpu.wasm", 100 * 1024),
+        ("gl.wasm", 98 * 1024),
+        ("gpu.wasm.br", 26 * 1024),
+        ("gl.wasm.br", 25 * 1024),
+        ("fix.js", 6144),
+        ("index.html", 442),
+    ] {
+        std::fs::write(race.join(name), vec![b' '; size])?;
+    }
+    for i in 0..5 {
+        std::fs::write(race.join(format!("asset{i}.dat")), vec![0; 320])?;
+    }
+    let publish = [
+        "publish",
+        credentials,
+        "Race",
+        "--solo",
+        "--web-dir",
+        "export",
+        "--ca-cert",
+        "test-ca.pem",
+    ];
+    let mut beta = publish.to_vec();
+    beta.push("--beta");
+    let take = || std::mem::take(&mut *transfers.lock().unwrap());
+    take();
+    advertised_limits.store(0, std::sync::atomic::Ordering::Release);
+    succeeded(cli(root, &beta, None).await?)?;
+    let first = take();
+    assert_eq!(first.len(), 12);
+    assert_eq!(first[0].0, "/reuse");
+    std::fs::write(race.join("fix.js"), vec![b'X'; 6144])?;
+    let output = succeeded(cli(root, &beta, None).await?)?;
+    assert!(output.contains("Reused 10 files"), "{output}");
+    let update = take();
+    assert_eq!(update, [first[0].clone(), ("fix.js".into(), 6144)]);
+    let content = cfg.controller.state_dir.join("content/race");
+    let held = db.read()?.held_build("race").unwrap().to_owned();
+    // Publication only retires a strictly older beta. Avoid a same-second tie.
+    db.edit(|d| {
+        d.builds.get_mut(&format!("race/{held}")).unwrap().created = 1;
+        Ok(())
+    })?;
+    succeeded(cli(root, &publish, None).await?)?;
+    assert_eq!(take(), [first[0].clone()]);
+    let live = db.read()?.apps["race"].build.clone();
+    assert_ne!(live, held);
+    assert!(db.read()?.held_build("race").is_none());
+    for entry in std::fs::read_dir(&race)? {
+        let entry = entry?;
+        assert_eq!(
+            std::fs::read(entry.path())?,
+            std::fs::read(content.join(&live).join(entry.file_name()))?
+        );
+    }
+
+    // The beta changes a compressed variant and removes two files. The
+    // next release can combine that beta with one file from the live build.
+    std::fs::rename(race.join("asset0.dat"), race.join("new.dat"))?;
+    std::fs::remove_file(race.join("asset1.dat"))?;
+    std::fs::write(race.join("gl.wasm.br"), b"changed")?;
+    succeeded(cli(root, &beta, None).await?)?;
+    assert_eq!(
+        &take()[1..],
+        &[("gl.wasm.br".into(), 7), ("new.dat".into(), 320)]
+    );
+    std::fs::copy(
+        content.join(live).join("asset1.dat"),
+        race.join("asset1.dat"),
+    )?;
+    succeeded(cli(root, &publish, None).await?)?;
+    let mixed = take();
+    assert_eq!(mixed.len(), 1);
+    assert_eq!(mixed[0].0, "/reuse");
+    let active = content.join(&db.read()?.apps["race"].build);
+    assert!(!active.join("asset0.dat").exists());
+    assert_eq!(std::fs::read(active.join("gl.wasm.br"))?, b"changed");
+    assert!(active.join("asset1.dat").exists());
+
+    advertised_limits.store(3, std::sync::atomic::Ordering::Release);
+    succeeded(cli(root, &publish, None).await?)?;
+    let legacy = take();
+    assert_eq!(legacy.len(), 11);
+    assert!(legacy.iter().all(|(path, _)| path != "/reuse"));
+
+    // A rejected or malformed handshake cannot trigger a full upload or publish
+    // a draft, even after the host has committed part of a batch.
+    let live = db.read()?.apps["race"].build.clone();
+    for (mode, error) in [
+        (7, "changed during publication"),
+        (4, "duplicate reused path"),
+        (5, "content budget full"),
+        (6, "changed during publication"),
+    ] {
+        if mode == 6 {
+            std::fs::write(race.join("fix.js"), "new")?;
+        }
+        advertised_limits.store(mode, std::sync::atomic::Ordering::Release);
+        let failed = cli(root, &publish, None).await?;
+        assert!(!failed.status.success());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains(error));
+        let calls = take();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "/reuse");
+        assert_eq!(db.read()?.apps["race"].build, live);
+    }
+
+    // The 129th file needs a second request. Both must finish before any PUT.
+    advertised_limits.store(0, std::sync::atomic::Ordering::Release);
+    for i in 0..118 {
+        std::fs::write(race.join(format!("extra{i}.dat")), b"x")?;
+    }
+    succeeded(cli(root, &publish, None).await?)?;
+    let calls = take();
+    assert_eq!(calls.len(), 2 + 118 + 1);
+    assert!(calls[..2].iter().all(|(path, _)| path == "/reuse"));
+    assert!(calls[2..].iter().all(|(path, _)| path != "/reuse"));
     Ok(())
 }

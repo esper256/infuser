@@ -389,6 +389,9 @@ create returns 413. Delete one with
 `DELETE /api/publisher/apps/APP/builds/BUILD`, then create the build again.
 
 “Update it on Infuser” means build and publish with the same connection and app ID.
+Keep the export complete and unchanged during publication. The CLI automatically
+[reuses matching files](public-api.md#reuse-unchanged-files) on supporting hosts,
+including on repeated beta uploads. Omitted files disappear from the new build.
 For games that ship to Infuser Play, re-export every desktop platform listed in `infuser.game.json` before publishing an update.
 “Publish every update” is an instruction to the developing agent, not an Infuser
 watcher. Games do not need a GitHub repository. Failed uploads leave the active

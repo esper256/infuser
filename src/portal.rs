@@ -853,6 +853,10 @@ pub fn router(platform: Platform) -> Router {
             put(publication::upload),
         )
         .route(
+            "/api/publisher/apps/{app}/builds/{build}/reuse",
+            post(publication::reuse),
+        )
+        .route(
             "/api/publisher/apps/{app}/builds/{build}/publish",
             post(publication::publish),
         )

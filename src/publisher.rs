@@ -1,9 +1,14 @@
 //! Agent-facing workflow: an existing web project plus a private connection file.
-use crate::{publish_limits as limits, store::secret};
+use crate::{
+    artifact::{self, ReuseFile},
+    publish_limits as limits,
+    store::secret,
+};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::Stdio,
 };
@@ -17,6 +22,72 @@ struct Connection {
     app_id: String,
     token: String,
 }
+
+#[derive(Default)]
+struct UploadPlan {
+    uploads: BTreeMap<String, String>,
+    reused: Vec<(PathBuf, u64, std::time::SystemTime)>,
+}
+
+// An advertised but failed reuse request must not silently turn into a full
+// upload. Only a successful response can identify the remaining files.
+async fn plan_uploads(
+    http: &reqwest::Client,
+    token: &str,
+    build_url: &str,
+    files: &[(String, PathBuf)],
+) -> Result<UploadPlan> {
+    println!("Checking {} files for reuse…", files.len());
+    let mut plan = UploadPlan::default();
+    let mut upload_bytes = 0;
+    for batch in files.chunks(limits::REUSE_BATCH) {
+        let mut entries = Vec::with_capacity(batch.len());
+        let mut pending = BTreeMap::new();
+        for (name, path) in batch {
+            let metadata = path.metadata()?;
+            let sha256 = artifact::sha256_file(path).with_context(|| format!("hash {name}"))?;
+            entries.push(ReuseFile {
+                path: name.clone(),
+                bytes: metadata.len(),
+                sha256: sha256.clone(),
+            });
+            pending.insert(name.as_str(), (path, metadata, sha256));
+        }
+        let reply = response(
+            http.post(format!("{build_url}/reuse"))
+                .bearer_auth(token)
+                .json(&json!({"files":entries}))
+                .send_to_infuser()
+                .await?,
+        )
+        .await?;
+        for value in reply["reused"]
+            .as_array()
+            .context("invalid file reuse response")?
+        {
+            let path = value.as_str().context("invalid reused path")?;
+            let (local, metadata, _) = pending
+                .remove(path)
+                .with_context(|| format!("unknown or duplicate reused path: {path}"))?;
+            plan.reused
+                .push((local.clone(), metadata.len(), metadata.modified()?));
+        }
+        for (name, (_, metadata, digest)) in pending {
+            upload_bytes += metadata.len();
+            plan.uploads.insert(name.to_owned(), digest);
+        }
+    }
+    let count = plan.uploads.len();
+    let reused = plan.reused.len();
+    let noun = |n| if n == 1 { "file" } else { "files" };
+    println!(
+        "Reused {reused} {} on Infuser. Uploading {count} {} ({upload_bytes} bytes)…",
+        noun(reused),
+        noun(count)
+    );
+    Ok(plan)
+}
+
 /// Entry-point recipes, with preview/experimental status stated in their labels.
 pub fn supported_engines() -> Value {
     json!([{"id":"threejs-vite","label":"Three.js / Vite"},{"id":"web","label":"plain HTML/JavaScript"},{"id":"godot-web","label":"Godot web (preview)"},{"id":"unity-web","label":"Unity Web (experimental)"},{"id":"godot-native","label":"Godot desktop single-player (preview)"}])
@@ -752,13 +823,26 @@ pub async fn run(args: &[String]) -> Result<()> {
             .await?,
     )
     .await?;
-    println!(
-        "Uploading {} files ({:.1} MiB)…",
-        files.len(),
-        total as f64 / 1048576.
-    );
+    let plan = if capabilities["file_reuse"]["version"] == 1 {
+        let plan = plan_uploads(&http, &connection.token, &build_url, &files).await?;
+        files.retain(|(name, _)| plan.uploads.contains_key(name));
+        plan
+    } else {
+        println!(
+            "Uploading {} files ({:.1} MiB)…",
+            files.len(),
+            total as f64 / 1048576.
+        );
+        UploadPlan::default()
+    };
     for (name, path) in files {
         let bytes = std::fs::read(path)?;
+        if let Some(digest) = plan.uploads.get(&name) {
+            ensure!(
+                artifact::sha256(bytes.as_slice())? == *digest,
+                "{name} changed during publication. Finish exporting and publish again."
+            );
+        }
         let mut url = reqwest::Url::parse(&format!("{build_url}/files/"))?;
         url.path_segments_mut()
             .map_err(|_| anyhow::anyhow!("invalid upload URL"))?
@@ -847,6 +931,18 @@ pub async fn run(args: &[String]) -> Result<()> {
     let mut publication = json!({"listed":!has(args,"--preview"),"allow_duplicate_title":has(args,"--allow-duplicate-title")});
     if has(args, "--beta") {
         publication["beta"] = json!(true);
+    }
+    // Reused files skipped the PUT check. Check again after any server packaging
+    // without rereading large exports just before publication.
+    for (path, size, modified) in plan.reused {
+        let current = path.symlink_metadata();
+        ensure!(
+            current.is_ok_and(|m| m.is_file()
+                && m.len() == size
+                && m.modified().ok() == Some(modified)),
+            "{} changed during publication. Finish exporting and publish again.",
+            path.display()
+        );
     }
     let promotion = response(
         http.post(format!("{build_url}/publish"))

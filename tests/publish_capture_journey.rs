@@ -47,13 +47,13 @@ async fn original_publish_update_and_rejected_requests_replay_with_new_credentia
         ("POST","/api/publisher/apps/pond/builds/one/publish","application/json",br#"{"listed":false}"#.to_vec()),
         ("PATCH","/api/publisher/apps/pond/metadata","application/json",br#"{ "description": "An existing game", "art_prompt":"A pond" }"#.to_vec()),
         ("PUT","/api/publisher/apps/pond/builds/two","application/json",br#"{"manifest":{"schema_version":1,"app_id":"pond","title":"Pond update","play_modes":["solo"],"solo_runtime":"client_only"}}"#.to_vec()),
+        ("POST","/api/publisher/apps/pond/builds/two/reuse","application/json",serde_json::to_vec(&json!({"files":[{"path":"data.bin","bytes":4,"sha256":infuser::card_art::sha256_hex(&[0,255,128,1])}]}))?),
         ("PUT","/api/publisher/apps/pond/builds/two/files/index.html","text/html",br#"<!doctype html><title>Updated Pond</title><script type="module" src="/_infuser/sdk.js"></script>"#.to_vec()),
         ("POST","/api/publisher/apps/pond/builds/two/publish","application/json",b"{}".to_vec()),
         // Preserve the unsupported field and whitespace, not a parsed Manifest.
         ("PUT","/api/publisher/apps/pond/builds/rejected","application/json",br#"{ "manifest": {"future_sdk_field": "keep this"} }"#.to_vec()),
     ];
-    let mut statuses = vec![];
-    for (method, path, kind, bytes) in &requests {
+    for (i, (method, path, kind, bytes)) in requests.iter().enumerate() {
         let response = http
             .request(
                 method.parse()?,
@@ -68,13 +68,12 @@ async fn original_publish_update_and_rejected_requests_replay_with_new_credentia
             .await?;
         assert_eq!(response.headers()["x-infuser-capture"], "recorded");
         let status = response.status().as_u16();
-        if statuses.len() < 8 {
+        if i < requests.len() - 1 {
             assert_eq!(status, 200, "{path}: {}", response.text().await?);
+        } else {
+            assert!(status >= 400);
         }
-        statuses.push(status);
     }
-    assert_eq!(&statuses[..8], &[200; 8]);
-    assert!(statuses[8] >= 400);
     let unauthorized = http
         .put(format!(
             "{}/api/publisher/apps/another/builds/test",
@@ -140,6 +139,7 @@ async fn original_publish_update_and_rejected_requests_replay_with_new_credentia
         .json::<Value>()
         .await?;
     assert_eq!(state["publication_state"], "published");
+    assert_eq!(state["files"]["data.bin"], 4);
     assert!(!fresh.controller.state_dir.join("publish-captures").exists());
     for path in [
         output.clone(),

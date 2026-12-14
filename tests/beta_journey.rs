@@ -1873,3 +1873,98 @@ async fn publishing_a_newer_build_clears_an_older_held_beta() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn reuse_checks_the_publisher_source_and_entire_batch_before_installing_files() -> Result<()>
+{
+    let lab = lab().await?;
+    let fx = &lab.fx;
+    let (app, key, _) = fx
+        .publish("uploader", "Reuse", "one", "PRIVATE", true)
+        .await?;
+    let base = format!("/api/publisher/apps/{app}/builds");
+    let draft = format!("{base}/two");
+    let manifest = json!({"schema_version":1, "app_id":app, "title":"Reuse", "play_modes":["solo"],"solo_runtime":"client_only"});
+    assert_eq!(
+        fx.send(
+            fx.key(&key, Method::PUT, &draft)
+                .json(&json!({"manifest":manifest}))
+        )
+        .await?
+        .0,
+        200
+    );
+    let root = lab.cfg.controller.state_dir.join("content").join(&app);
+    let original = root.join("one/index.html");
+    let copy = root.join("two/index.html");
+    let page = std::fs::read_to_string(&original)?;
+    let file = json!({"path":"index.html", "bytes":page.len(), "sha256":platform::hash(&page)});
+    let request = |key: &str, files: Value| {
+        fx.key(key, Method::POST, &format!("{draft}/reuse"))
+            .json(&json!({"files":files}))
+    };
+    let reuse = || request(&key, json!([file]));
+    assert_eq!(fx.send(request("invalid", json!([file]))).await?.0, 401);
+    assert_eq!(
+        fx.send(
+            fx.key(&key, Method::POST, &format!("{base}/one/reuse"))
+                .json(&json!({"files":[file]}))
+        )
+        .await?
+        .0,
+        409
+    );
+    for invalid in [
+        file.clone(),
+        json!({"path":"../one/index.html","bytes":0,"sha256":platform::hash("")}),
+        json!({"path":"other","bytes":1,"sha256":"invalid"}),
+    ] {
+        assert_eq!(fx.send(request(&key, json!([file, invalid]))).await?.0, 400);
+    }
+    assert_eq!(
+        fx.send(request(&key, json!(vec![&file; 129]))).await?.0,
+        400
+    );
+    assert!(!copy.exists());
+
+    // A second credential for this very app cannot use its beta-only
+    // listing as a shortcut to the first publisher's private bytes.
+    let other = lab.platform.db.edit(|d| {
+        let (id, token) = platform::credential(d, &app, "publish", "second")?;
+        d.credentials.get_mut(&id).unwrap().owner = Some("friend@example.com".into());
+        Ok(token)
+    })?;
+    let miss = (200, json!({"reused":[]}));
+    assert_eq!(fx.send(request(&other, json!([file]))).await?, miss);
+    // An uncatalogued sibling is never a source, even if it exists on disk.
+    std::fs::write(original.with_extension("html.gz"), b"sibling")?;
+    let sibling = json!({"path":"index.html.gz","bytes":7,"sha256":platform::hash("sibling")});
+    assert_eq!(fx.send(request(&key, json!([sibling]))).await?, miss);
+    // Account for other draft files at their full size without allocating them.
+    let draft_key = format!("{app}/two");
+    lab.platform
+        .db
+        .record_build_file(&draft_key, "filler".into(), 512 * 1024 * 1024)?;
+    assert_eq!(fx.send(reuse()).await?.0, 413);
+    assert!(!copy.exists());
+    lab.platform.db.record_build_file(
+        &draft_key,
+        "filler".into(),
+        512 * 1024 * 1024 - page.len() as u64,
+    )?;
+    let hit = (200, json!({"reused":["index.html"]}));
+    assert_eq!(fx.send(reuse()).await?, hit);
+    assert_eq!(fx.send(reuse()).await?, hit);
+    // Damaged and missing sources are misses, even on retry. Neither
+    // truncating nor removing the original may affect the installed copy.
+    std::fs::write(&original, vec![0; page.len()])?;
+    assert_eq!(fx.send(reuse()).await?, miss);
+    std::fs::remove_file(&original)?;
+    assert_eq!(fx.send(reuse()).await?, miss);
+    assert_eq!(std::fs::read_to_string(copy)?, page);
+    assert_eq!(
+        std::fs::read_dir(lab.cfg.controller.state_dir.join("upload-staging"))?.count(),
+        0
+    );
+    Ok(())
+}

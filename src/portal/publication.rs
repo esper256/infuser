@@ -144,7 +144,10 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
         };
     parts.extensions.insert(guard.clone());
     if let Some((limit, declared)) = upload {
-        match stage(&p, body, limit, declared).await {
+        let input = body
+            .into_data_stream()
+            .map(|chunk| chunk.map_err(|_| fault(400, "Upload was interrupted; retry the file.")));
+        match stage(&p, input, limit, declared).await {
             Ok(staged) => {
                 parts.extensions.insert(staged);
                 next.run(Request::from_parts(parts, Body::empty())).await
@@ -434,7 +437,12 @@ fn next_upload_wait(
         .max(std::time::Duration::from_millis(1)))
 }
 
-async fn stage(p: &Platform, body: Body, limit: u64, declared: Option<u64>) -> Result<Staged> {
+async fn stage(
+    p: &Platform,
+    input: impl futures_util::Stream<Item = Result<Bytes>>,
+    limit: u64,
+    declared: Option<u64>,
+) -> Result<Staged> {
     let cap_bytes = declared.unwrap_or(limit);
     let root = p.config().controller.state_dir.join("upload-staging");
     tokio::fs::create_dir_all(&root).await?;
@@ -442,7 +450,7 @@ async fn stage(p: &Platform, body: Body, limit: u64, declared: Option<u64>) -> R
     let mut reservation = UploadReservation::acquire(p, &root, limit, enabled)?;
     let file = Arc::new(tempfile::NamedTempFile::new_in(&root)?);
     let mut output = tokio::fs::File::from_std(file.reopen()?);
-    let mut input = std::pin::pin!(body.into_data_stream());
+    let mut input = std::pin::pin!(input);
     let mut bytes = 0u64;
     let mut digest = Sha256::new();
     let started = tokio::time::Instant::now();
@@ -457,7 +465,7 @@ async fn stage(p: &Platform, body: Body, limit: u64, declared: Option<u64>) -> R
             _ = tokio::time::sleep(wait) => continue,
         };
         let Some(chunk) = chunk else { break };
-        let chunk = chunk.map_err(|_| fault(400, "Upload was interrupted; retry the file."))?;
+        let chunk = chunk?;
         if chunk.is_empty() {
             continue;
         }
@@ -476,18 +484,14 @@ async fn stage(p: &Platform, body: Body, limit: u64, declared: Option<u64>) -> R
     Ok(Staged {
         file,
         bytes,
-        sha256: digest
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
+        sha256: crate::artifact::finish_sha256(digest),
     })
 }
 
 pub(super) async fn capabilities(State(p): State<Platform>, h: HeaderMap) -> Answer {
     let app = p.publisher(&h, None, "publish")?;
     Ok(reply(
-        json!({"sessions":crate::dedicated::capabilities(),"diagnostic_events":{"version":1,"retention_hours":48},"server_diagnostics":crate::docker::diagnostics_capabilities(),"server_packaging":server_builds::capabilities(&p),"game_metadata":{"input_methods":metadata::INPUT_METHODS,"engines":metadata::ENGINES,"title_locked":true,"duplicate_titles":{"version":1,"confirm":"allow_duplicate_title","normalization":"trim-lowercase"},"orientations":["landscape","portrait"],"resolutions":["hd","native","game_managed"],"version":1,"title_max_chars":80,"description_max_chars":2000,"art_prompt_max_chars":4000,"author_model_max_chars":metadata::AUTHOR_MODEL_MAX_CHARS,"author_models":{"max_items":metadata::AUTHOR_MODELS_MAX,"max_chars":metadata::AUTHOR_MODEL_MAX_CHARS},"effort_level_max_chars":40,"estimated_prompts_max":1_000_000,"card_art_override":true},"native_delivery":{"version":1,"status":"preview","engine":"godot","platforms":infuser_native_protocol::PLATFORMS},"card_art":crate::card_art::capabilities(),"supported_engines":crate::publisher::supported_engines(),"sdk":crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some()),"schema_version":1,"app_id":app,"architecture":std::env::consts::ARCH,"client_types":["web"],"play_modes":["solo","multiplayer"],"multiplayer":{"peer_hosted":p.relay.is_some(),"relayed":false,"dedicated":true,"persistent_world":true},"session_policy":"one_per_app","runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"max_file_bytes":limits::FILE_BYTES,"max_build_bytes":limits::BUILD_BYTES,"cloud_saves":true,"unpublished_beta":{"version":1},"device_settings":crate::sdk_contract::device_settings(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"guest_mode":true,"sdk_path":"/_infuser/sdk.js"}),
+        json!({"sessions":crate::dedicated::capabilities(),"diagnostic_events":{"version":1,"retention_hours":48},"server_diagnostics":crate::docker::diagnostics_capabilities(),"server_packaging":server_builds::capabilities(&p),"game_metadata":{"input_methods":metadata::INPUT_METHODS,"engines":metadata::ENGINES,"title_locked":true,"duplicate_titles":{"version":1,"confirm":"allow_duplicate_title","normalization":"trim-lowercase"},"orientations":["landscape","portrait"],"resolutions":["hd","native","game_managed"],"version":1,"title_max_chars":80,"description_max_chars":2000,"art_prompt_max_chars":4000,"author_model_max_chars":metadata::AUTHOR_MODEL_MAX_CHARS,"author_models":{"max_items":metadata::AUTHOR_MODELS_MAX,"max_chars":metadata::AUTHOR_MODEL_MAX_CHARS},"effort_level_max_chars":40,"estimated_prompts_max":1_000_000,"card_art_override":true},"native_delivery":{"version":1,"status":"preview","engine":"godot","platforms":infuser_native_protocol::PLATFORMS},"card_art":crate::card_art::capabilities(),"supported_engines":crate::publisher::supported_engines(),"sdk":crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some()),"schema_version":1,"app_id":app,"architecture":std::env::consts::ARCH,"client_types":["web"],"play_modes":["solo","multiplayer"],"multiplayer":{"peer_hosted":p.relay.is_some(),"relayed":false,"dedicated":true,"persistent_world":true},"session_policy":"one_per_app","runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"file_reuse":{"version":1},"max_file_bytes":limits::FILE_BYTES,"max_build_bytes":limits::BUILD_BYTES,"cloud_saves":true,"unpublished_beta":{"version":1},"device_settings":crate::sdk_contract::device_settings(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"guest_mode":true,"sdk_path":"/_infuser/sdk.js"}),
     ))
 }
 #[derive(Deserialize)]
@@ -746,7 +750,39 @@ pub(super) async fn upload(
         slug(&app) && slug(&build) && valid_path(&path),
         fault(400, "invalid artifact path")
     );
-    tokio::task::spawn_blocking(move || -> Answer {
+    let bytes = staged.bytes;
+    commit_file(p, app, build, path.clone(), staged, mutation).await?;
+    Ok(reply(json!({"path":path,"bytes":bytes})))
+}
+
+fn writable_build<'a>(data: &'a platform::Data, key: &str) -> Result<&'a Build> {
+    let b = data
+        .builds
+        .get(key)
+        .ok_or_else(|| fault(404, "create the build first"))?;
+    ensure!(!b.ready, fault(409, "published builds are immutable"));
+    ensure!(
+        data.server_builds
+            .get(key)
+            .is_none_or(|j| j.state == crate::server_package::Phase::Uploading),
+        fault(
+            409,
+            "paired build inputs are sealed; upload a new build to change them"
+        )
+    );
+
+    Ok(b)
+}
+
+async fn commit_file(
+    p: Platform,
+    app: String,
+    build: String,
+    path: String,
+    staged: Staged,
+    mutation: Arc<Mutation>,
+) -> Result<()> {
+    tokio::task::spawn_blocking(move || -> Result<()> {
         let _mutation = mutation;
         let upload = p
             .activity
@@ -761,21 +797,7 @@ pub(super) async fn upload(
         let _guard = p.publishing.lock().unwrap();
         let data = p.db.catalog()?;
         let key = build_key(&app, &build);
-        let b = data
-            .builds
-            .get(&key)
-            .ok_or_else(|| fault(404, "create the build first"))?;
-        ensure!(!b.ready, fault(409, "published builds are immutable"));
-        ensure!(
-            data.server_builds
-                .get(&key)
-                .is_none_or(|j| j.state == crate::server_package::Phase::Uploading),
-            fault(
-                409,
-                "paired build inputs are sealed; upload a new build to change them"
-            )
-        );
-
+        let b = writable_build(&data, &key)?;
         let prior = b.files.get(&path).copied().unwrap_or(0);
         let size = staged.bytes;
         ensure!(
@@ -797,13 +819,141 @@ pub(super) async fn upload(
         p.ensure_publish_disk(size)?;
         std::fs::rename(staged.file.path(), &target)?;
         std::fs::File::open(target.parent().unwrap())?.sync_all()?;
-        p.db.record_build_file(&key, path.clone(), size)?;
+        p.db.record_build_file(&key, path, size)?;
         upload.succeed();
-        Ok(reply(json!({"path":path,"bytes":size})))
+        Ok(())
     })
     .await
     .map_err(|e| fault(500, &format!("upload worker failed: {e}")))?
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReuseRequest {
+    files: Vec<crate::artifact::ReuseFile>,
+}
+
+pub(super) async fn reuse(
+    State(p): State<Platform>,
+    Path((app, build)): Path<(String, String)>,
+    h: HeaderMap,
+    axum::Extension(mutation): axum::Extension<Arc<Mutation>>,
+    Json(request): Json<ReuseRequest>,
+) -> Answer {
+    let publisher = p.publisher_email(&h, &app)?;
+    ensure!(
+        slug(&app) && slug(&build),
+        fault(400, "invalid app/build ID")
+    );
+    ensure!(
+        (1..=limits::REUSE_BATCH).contains(&request.files.len()),
+        fault(400, "invalid reuse batch size")
+    );
+    let mut paths = std::collections::BTreeSet::new();
+    let mut total = 0;
+    for file in &request.files {
+        ensure!(
+            valid_path(&file.path) && paths.insert(&file.path),
+            fault(400, "invalid or duplicate artifact path")
+        );
+        ensure!(
+            file.sha256.len() == 64
+                && file
+                    .sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+            fault(400, "expected a lowercase SHA-256 digest")
+        );
+        ensure!(
+            file.bytes <= limits::FILE_BYTES,
+            fault(413, "file exceeds the upload limit")
+        );
+        total += file.bytes;
+        ensure!(
+            total <= limits::BUILD_BYTES,
+            fault(413, "reuse batch exceeds the build limit")
+        );
+    }
+
+    let data = p.db.catalog()?;
+    writable_build(&data, &build_key(&app, &build))?;
+    // A beta-only app also points its current build at the held beta. Never
+    // let the published fallback bypass the owner check in that case.
+    let held = data.held_build(&app);
+    let beta = held.filter(|_| {
+        publisher
+            .as_deref()
+            .is_some_and(|email| data.beta_owner(&app, email))
+    });
+    let published = data
+        .apps
+        .get(&app)
+        .map(|a| a.build.as_str())
+        .filter(|id| Some(*id) != held);
+    let mut reused = Vec::new();
+    for file in request.files {
+        for id in [beta, published].into_iter().flatten() {
+            let Some(source) = data.builds.get(&build_key(&app, id)) else {
+                continue;
+            };
+            if !source.ready || source.files.get(&file.path) != Some(&file.bytes) {
+                continue;
+            }
+            let path = p.root().join(&app).join(id).join(&file.path);
+            let Some(staged) = stage_candidate(&p, &path, file.bytes).await? else {
+                continue;
+            };
+            if staged.bytes != file.bytes || staged.sha256 != file.sha256 {
+                continue;
+            }
+            commit_file(
+                p.clone(),
+                app.clone(),
+                build.clone(),
+                file.path.clone(),
+                staged,
+                mutation.clone(),
+            )
+            .await?;
+            reused.push(file.path);
+            break;
+        }
+    }
+    Ok(reply(json!({"reused":reused})))
+}
+
+// Hash the exact bytes being copied, outside the publication lock. Only a
+// missing or stale source is a miss. Disk errors must stop publication.
+async fn stage_candidate(
+    p: &Platform,
+    path: &std::path::Path,
+    bytes: u64,
+) -> Result<Option<Staged>> {
+    use tokio::io::AsyncReadExt;
+    let metadata = match tokio::fs::symlink_metadata(path).await {
+        Ok(metadata) => metadata,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    if !metadata.is_file() || metadata.len() != bytes {
+        return Ok(None);
+    }
+    let file = match tokio::fs::File::open(path).await {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let chunks = futures_util::stream::try_unfold(file, |mut file| async move {
+        let mut buffer = vec![0; 64 * 1024];
+        let n = file.read(&mut buffer).await?;
+        buffer.truncate(n);
+        Ok::<_, anyhow::Error>((n != 0).then(|| (Bytes::from(buffer), file)))
+    });
+    Ok(Some(
+        stage(p, chunks, limits::FILE_BYTES, Some(bytes)).await?,
+    ))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Promotion {
