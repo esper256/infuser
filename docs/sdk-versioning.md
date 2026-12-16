@@ -98,3 +98,53 @@ The v1 SDK uses `/_infuser/api/v1` followed by the existing feature route:
 Authentication, origins, save ownership, guest isolation, readiness and error
 semantics are unchanged. Context, declared checkpoints, runtime sessions,
 presence and launch intents retain their existing response shapes.
+
+## Target 1 pilot
+
+Use a disposable local installation with synthetic players. Standard builds
+continue to publish preview games. They reject target 1. Keep production
+projects at their existing level until the [release checks](sdk-1-plan.md#acceptance-and-release)
+pass. Do not run a pilot binary against production state.
+
+| Cargo features | Publishing and discovery |
+| --- | --- |
+| Default | Original capabilities. No target 1 advertisement. |
+| `sdk-pilot` | Accept target 1 web builds, retain declarations and enable launch marks. Reports resolve as unavailable. |
+| `sdk-records` | Also enable private awards and personal bests for eligible signed-in players. |
+
+For a pilot web project use the [sample SDK declaration](sdk-1-plan.md#the-publishing-contract).
+Omit the example icon unless the export contains that file. The publisher
+checks host support and compares the stored declaration digest before promotion.
+The server accepts static WebP icons up to 512 × 512 and 64 KiB each. Retained
+icons count against the installation budget with a further 8 MiB limit per game.
+A changed unit, order or rules version needs a new best ID.
+
+Await `Infuser.ready` first. Call `Infuser.lifecycle.mark('interactive')` when
+input is usable. Use the [reporting calls](sdk-1-plan.md#discovery-and-operations)
+after updating the game's own save. Batch restored awards in groups of up to
+128. Keep each request within 8 KiB and below 120 calls per launch per minute.
+An interrupted request can have committed. Resubmit the same facts on the
+next normal load. Guests can play without either store. A beta uses private
+records that expire on replacement, discard or promotion.
+
+### Reproducing the pilot
+
+- Run `bash tests/sdk_changeover.sh` with Node 24. It publishes a JavaScript
+  fixture once, restarts the local server with both service configurations,
+  checks the served file digest and restores a medal from the original save.
+  It exercises a SQLite backup, an older catalog write and downgrade refusal.
+  Roll back to the compatible pilot binary to turn off the stores. Restore a
+  pre-pilot backup to return to a pre-pilot host.
+- Run `python tests/godot_pipe_probe.py` on Linux with Godot 4.6.3 and its
+  release templates. Stock Godot could read inherited stdin, but opening a
+  separate inherited output descriptor as a file failed. The probe passes
+  random names on stdin for two owner-only FIFOs, unlinks both on handshake,
+  and exchanges length-prefixed frames independently of logs. It tests a
+  1 MiB checkpoint, reversed replies, shutdown and oversized input. This is
+  a transport experiment with a test parent. Infuser Play still uses its
+  preview protocol. Target 1 native publishing stays closed pending a real
+  Play integration, including Windows, disconnect and Flatpak tests.
+
+The [implementation plan](sdk-1-plan.md) tracks the remaining gates. The
+JavaScript replay covers game logic on a local host. It cannot certify a
+playable route, a physical controller or an installed desktop client.
