@@ -128,3 +128,24 @@ fn sdk_starter_checks_the_export_and_leaves_existing_projects_alone() {
         );
     }
 }
+
+#[test]
+fn migration_preview_uses_the_published_guide_without_changing_the_project() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("infuser.game.json");
+    for (source, expected) in [
+        ("{}", "legacy-to-10"),
+        (r#"{"sdk":{"major":1,"api_major":1}}"#, "preview-v1-to-10"),
+        (r#"{"native_windows":"windows"}"#, "Keep all exports"),
+    ] {
+        std::fs::write(&config, source).unwrap();
+        let output = run(
+            env!("CARGO_BIN_EXE_infuser-publisher"),
+            &["sdk", "init", "--engine", "web", "--target", "1"],
+            root.path(),
+        );
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains(expected));
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), source);
+    }
+}

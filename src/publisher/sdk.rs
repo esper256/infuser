@@ -69,13 +69,44 @@ fn init(project: &Path, args: &[String]) -> Result<()> {
         } else {
             json!({})
         };
+        let declaration = settings
+            .get("sdk")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?;
+        let route = crate::sdk_contract::migration(
+            declaration.as_ref(),
+            settings.get("native_windows").is_some(),
+            project.join("ProjectSettings/ProjectVersion.txt").exists(),
+        );
+        println!("Existing project unchanged.");
+        match route["status"].as_str() {
+            Some("current") => {
+                println!("Already targeting SDK 1.0.");
+                return Ok(());
+            }
+            Some("deferred") => {
+                println!("{}", route["reason"].as_str().unwrap());
+                return Ok(());
+            }
+            _ => {}
+        }
+        println!(
+            "{} → SDK {}. Read docs/sdk-upgrades.md#{}",
+            route["from"].as_str().unwrap(),
+            route["current"].as_str().unwrap(),
+            route["guide"].as_str().unwrap()
+        );
+        for change in route["changes"].as_array().unwrap() {
+            println!("- {}", change.as_str().unwrap());
+        }
         let mut sdk = settings.get("sdk").cloned().unwrap_or(json!({}));
         let fields = sdk.as_object_mut().context("sdk must be an object")?;
         fields.remove("major");
         fields.remove("api_major");
         fields.insert("target".into(), json!(1));
         println!(
-            "Existing project unchanged. Proposed infuser.game.json change\n- sdk = {}\n+ sdk = {sdk}\nRead docs/sdk-upgrades.md and test previous saves before changing targets.",
+            "Proposed infuser.game.json change\n- sdk = {}\n+ sdk = {sdk}\nRead docs/sdk-upgrades.md and test previous saves before changing targets.",
             settings["sdk"]
         );
         return Ok(());

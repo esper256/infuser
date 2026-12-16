@@ -1,0 +1,22 @@
+{
+  "target": 1,
+  "version": "1.0",
+  "sources": {
+    "legacy": {
+      "from": "Legacy",
+      "guide": "legacy-to-10",
+      "changes": [
+        "Switch from the unversioned browser SDK to one v1 import.",
+        "Verify existing save data and declare only the capabilities the game needs."
+      ]
+    },
+    "preview": {
+      "from": "Preview v1",
+      "guide": "preview-v1-to-10",
+      "changes": [
+        "Keep the v1 import and replace the preview majors with target 1.",
+        "Check startup, save recovery and each launch format before promotion."
+      ]
+    }
+  }
+}

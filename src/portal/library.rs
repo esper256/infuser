@@ -221,7 +221,7 @@ impl View<'_> {
                 json!({"enabled":build.manifest.resolution.with_compatibility(override_enabled) != crate::manifest::Resolution::GameManaged,
                        "overridden":override_enabled.is_some()})
             });
-        json!({
+        let mut card = json!({
             "id":id,
             "graphics_compatibility":graphics,
             "deployment_id":runtime,
@@ -259,7 +259,24 @@ impl View<'_> {
             "tags":data.tags.get(id).cloned().unwrap_or_default(),
             "can_edit_tags":!self.inspecting && data.groups.allows(self.email,id) && (data.members[self.email].admin || data.owners.get(id).is_some_and(|owner|owner==self.email)),
             "starred":self.starred.contains(id),
-        })
+        });
+        // Credits and moderation privileges do not grant publishing access.
+        if crate::sdk_contract::PILOT
+            && !self.inspecting
+            && runtime == id
+            && data.groups.member(self.email) == self.group
+            && data.groups.allows(self.email, id)
+            && data.owners.get(id).is_some_and(|owner| owner == self.email)
+        {
+            card["sdk_update"] = crate::sdk_contract::migration(
+                build.manifest.sdk.as_ref(),
+                desktop
+                    .as_ref()
+                    .is_some_and(|m| m.platforms.contains_key("windows-x86_64")),
+                card["engine"] == "unity",
+            );
+        }
+        card
     }
 
     fn friends(&self, apps: &[Value]) -> Vec<Value> {

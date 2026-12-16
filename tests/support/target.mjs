@@ -53,6 +53,9 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   assert.equal((await play()).status,active?'recorded':'unavailable');
   await game.leave();
   await ok('POST','one/publish',{});
+  const library = await json('/api/library',{headers:memberHeaders});
+  assert.deepEqual(library.apps.find(game=>game.id===app_id).sdk_update,
+    {status:'current',from:'1.0',current:'1.0'});
   assert.deepEqual((await ok('GET','one')).sdk_contract,receipt);
   game = await launch();
   const list = () => game.achievements.list();
