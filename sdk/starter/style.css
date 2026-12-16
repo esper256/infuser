@@ -1,0 +1,7 @@
+:root{color-scheme:dark;font:120% system-ui;color:#fff5d9;background:#11162e}
+body{margin:0;min-height:100dvh;display:grid;place-items:center}
+main{max-width:29rem;padding:1rem;text-align:center}
+progress{width:100%;accent-color:#ffcf5a}
+button{background:#ffcf5a;color:#241405;font:inherit;font-weight:bold;padding:.8em 1em;border:0;border-radius:1em;margin:.4em}
+button:disabled{opacity:.7}
+button:focus-visible{outline:3px solid white;outline-offset:3px}

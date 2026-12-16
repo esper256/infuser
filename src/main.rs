@@ -281,6 +281,9 @@ Removes that publisher pass by its exact id. The token is not printed.";
         println!("Member saved.");
         return Ok(());
     }
+    if args.first().is_some_and(|s| s == "sdk") {
+        return infuser::publisher::sdk::command(&args).await;
+    }
     if args.first().is_some_and(|s| s == "validate-game") {
         return infuser::publisher::validate_game(&args);
     }

@@ -98,3 +98,33 @@ fn validate_game_handles_authoring_and_stored_manifests() {
         assert!(String::from_utf8_lossy(&result.stderr).contains("unknown field `web_dir`"));
     }
 }
+
+#[test]
+fn sdk_starter_checks_the_export_and_leaves_existing_projects_alone() {
+    for binary in [
+        env!("CARGO_BIN_EXE_infuser"),
+        env!("CARGO_BIN_EXE_infuser-publisher"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let init = ["sdk", "init", "--engine", "web", "--target", "1"];
+        let output = run(binary, &init, root.path());
+        assert!(output.status.success(), "{output:?}");
+        let check = ["sdk", "check", ".", "--offline"];
+        assert!(run(binary, &check, root.path()).status.success());
+        let entry = root.path().join("web/index.html");
+        std::fs::write(&entry, "/_infuser/sdk.js").unwrap();
+        let output = run(binary, &init, root.path());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("unchanged"));
+        assert_eq!(std::fs::read_to_string(&entry).unwrap(), "/_infuser/sdk.js");
+        assert!(!run(binary, &check, root.path()).status.success());
+        assert!(
+            !run(
+                binary,
+                &["sdk", "check", ".", "--offline", "--credentials", "ignored"],
+                root.path()
+            )
+            .status
+            .success()
+        );
+    }
+}

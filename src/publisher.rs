@@ -1,4 +1,5 @@
 //! Agent-facing workflow: an existing web project plus a private connection file.
+pub mod sdk;
 use crate::{
     artifact::{self, ReuseFile},
     publish_limits as limits,
@@ -247,6 +248,7 @@ pub fn show_help(args: &[String]) -> bool {
         return false;
     }
     let usage = match args[0].as_str() {
+        "sdk" => sdk::HELP,
         "connect" => CONNECT_HELP,
         "publish" => PUBLISH_HELP,
         "unpublish" => UNPUBLISH_HELP,
@@ -267,7 +269,8 @@ pub fn publisher_usage() {
 
 {UNPUBLISH_HELP}
 
-{VALIDATE_HELP}"
+{VALIDATE_HELP}\n\n{}",
+        sdk::HELP
     );
 }
 
