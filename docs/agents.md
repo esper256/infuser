@@ -89,7 +89,7 @@ it is complete rather than repeating the work.
 | Bevy web, single-player wasm | [Build and publish](engines/bevy.md), then [Rust/wasm saves](engines/rust-wasm.md). Untested recipe. No Rust crate or native Bevy support. |
 | Godot Web and Infuser Play, or desktop only (client-only single-player) | [Publish Web and Infuser Play together](engines/godot-native.md#publish-web-and-infuser-play-together) using one game ID and one publish command |
 
-Godot and PeerJS adapters are previews with the limitations in their recipes.
+Godot multiplayer and PeerJS adapters remain previews with the limitations in their recipes.
 Unity hosting and its JavaScript bridge have tests; the C# adapter is experimental
 until a compiled Unity game passes acceptance. Read that recipe's limits before promising support.
 Managed Node hosting and dedicated sessions are implemented and tested. Check this
@@ -98,12 +98,25 @@ installation's `server_packaging` capability for source packaging, and
 Older installations may offer hosting without these session features; check live
 capabilities before using them.
 
-For new production integrations, declare [SDK/API major 1 and required capabilities](sdk-versioning.md)
-in `infuser.game.json`. Import exactly `/_infuser/sdk/v1.js` in hosted play.
-Infuser adds the selected module to the hosted page. Remove stale legacy tags
-when migrating and avoid query strings that would initialize a second copy.
-Keep the existing declaration on ordinary updates. Major 1 remains in preview.
-Target 1, achievements and personal bests are [pilot only](sdk-versioning.md#target-1-pilot).
+### Choose the SDK before editing
+
+For a new Web game or supported Godot integration, use **SDK 1.0** when
+`GET /api/publisher/capabilities` reports `sdk_contract.recommended_target: 1`.
+Start with [the starter and check commands](sdk-starters.md). In an existing
+project integrate the same calls without overwriting gameplay or artwork.
+Declare `"sdk":{"target":1,"required_capabilities":["identity.v1"]}` in
+`infuser.game.json`, adding only essential capabilities. Import exactly
+`/_infuser/sdk/v1.js` in hosted play. Wait for ready, load progress safely
+and mark interactive once the player can act. Run `infuser sdk check . --offline`
+and repeat with `--credentials .local/GAME.credentials.json` in place of
+`--offline` after building. Test actual play before claiming support.
+
+Check [versions and supported formats](sdk-versioning.md#support) first.
+If the host lacks the recommendation, ask about upgrading the host before
+starting a new target 1 game. Keep preview paths on preview, including games
+shipping **any** Windows native export. Never drop a format to pass a check.
+Routine updates keep the original declaration, including its absence. For
+a requested upgrade, follow the [guide for the game's source version](sdk-upgrades.md).
 
 ## Explicit play modes
 

@@ -816,6 +816,16 @@ pub async fn run(args: &[String]) -> Result<()> {
             .map(|(name, _)| name.as_str())
             .unwrap_or("none")
     );
+    if let Some(active) = capabilities["sdk_contract"]["active_target"].as_u64() {
+        ensure!(
+            parsed
+                .sdk
+                .as_ref()
+                .and_then(|sdk| sdk.target)
+                .is_some_and(|target| u64::from(target) >= active),
+            "The active game targets SDK level {active}. Restore sdk.target in infuser.game.json before publishing. Nothing was uploaded."
+        );
+    }
     let build = format!("b-{}-{}", crate::controller::now(), &secret()[..8]);
     let build_url = format!(
         "{api}/api/publisher/apps/{}/builds/{build}",

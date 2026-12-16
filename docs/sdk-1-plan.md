@@ -1,6 +1,6 @@
 # Infuser SDK 1.0 implementation plan
 
-> **Implementation in progress.** See the [pilot instructions and evidence](sdk-versioning.md#target-1-pilot). The release criteria below still apply. For the current preview, see [SDK versions](sdk-versioning.md) and the [game API](public-api.md#game-sdk-and-saves).
+> **Design record.** See [current support and versioning](sdk-versioning.md#support) and the [game API](public-api.md#game-sdk-and-saves) for the shipped surface. The release criteria below still apply.
 
 [API strategy](#how-calls-reach-infuser) · [Compatibility](#how-compatibility-works) · [Implementation sequence](#implementation-sequence) · [Release criteria](#acceptance-and-release) · [Scope and test matrix](sdk-1-scope.md)
 

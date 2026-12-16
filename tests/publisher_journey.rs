@@ -651,6 +651,15 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
         let active = content.join(&db.read()?.apps["existing-game"].build);
         let native = infuser::native::read(&active)?.unwrap();
         assert_eq!(native.platforms["linux-x86_64"].sdk_pipe, Some(1));
+        pilot.as_object_mut().unwrap().remove("sdk");
+        std::fs::write(&config, serde_json::to_vec(&pilot)?)?;
+        let failed = cli(root, &update, None).await?;
+        assert!(!failed.status.success());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("Restore sdk.target"));
+        assert_eq!(
+            active,
+            content.join(&db.read()?.apps["existing-game"].build)
+        );
         assert!(!native.native_only);
     }
     let tight = root.join("Too big");

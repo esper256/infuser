@@ -1,4 +1,4 @@
-// Pre-1.0 Infuser browser SDK; see docs/sdk-contract.md before extending this contract.
+// Infuser browser SDK v1; see docs/sdk-contract.md before extending this contract.
 // Import it, or include it as a module script for automatic heartbeats.
 import {sessionDenials, sessionFetch} from '/_infuser/sdk/v1/session-fetch.js';
 import {cloud as checkpoints} from '/_infuser/sdk/v1/cloud.js';

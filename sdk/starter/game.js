@@ -27,7 +27,7 @@ async function play(operation, source = 'restore') {
     }
     lights = score(state.files);
     document.querySelector('progress').value = lights % 10;
-    status.textContent = Math.floor(lights/10) + ' laps · ' + lights + ' lights';
+    status.textContent = 'Laps · ' + Math.floor(lights/10) + ' · Lights · ' + lights;
     light.disabled = false;
     if (lights >= 10) void api.achievements.reportEarned(['lap'],{source});
     if (lights) void api.bests.report('lights',lights,{source});

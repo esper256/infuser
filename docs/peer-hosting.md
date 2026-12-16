@@ -6,7 +6,7 @@ This browser JSON-message adapter is tested with Three.js/Vite. The game owns
 its title screen. For co-op, Play hosts a fresh room with up to eight browser
 peers, including the host. Other players can host their own rooms at the same
 time. An unchecked Play Solo option lets the player choose a local run.
-This transport is a preview; SDK 1.0 is not yet stable.
+This transport remains a preview independently of the SDK 1.0 core.
 
 Existing PeerJS games can use the [PeerJS adapter](peerjs.md) instead of replacing
 their DataConnection message handling with this JSON helper. Both share the same

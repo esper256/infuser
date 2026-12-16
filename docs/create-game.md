@@ -36,7 +36,9 @@ Play. Your game owns its title screen, controls, rules, and gameplay.
 Wire the features your game needs into its load, save, and multiplayer flows;
 uploading alone does not add them. Services depend on the installation's
 configuration, so check its capabilities when connecting for publication.
-The SDK remains a **major-1 preview**, not a frozen 1.0 contract.
+Start new Web and Godot games with [SDK 1.0](sdk-starters.md) on supported
+hosts. Read the [support table](sdk-versioning.md#support) before choosing
+a format. An existing game can stay on its original SDK.
 
 ## Choose an engine and player platforms
 
@@ -47,7 +49,7 @@ most established path. Choose another engine when it better suits the game:
 | --- | --- |
 | Three.js/Vite or plain HTML/JavaScript | Browser hosting and SDK integration are supported. [Recipe](engines/threejs-vite.md). |
 | Browser game with a Node HTTP/WebSocket backend | Managed source packaging and dedicated sessions are implemented. [Recipe](engines/node-server.md). |
-| Godot Web | Preview with saves, guest play, and WebRTC multiplayer for 2–8 players in one host-relayed room. Check supported exports and outstanding device tests in the [recipe](engines/godot-web.md). |
+| Godot Web | Target 1 supports the single-player starter. The multiplayer preview includes saves, guest play, and WebRTC multiplayer for 2–8 players in one host-relayed room. Check supported exports and outstanding device tests in the [recipe](engines/godot-web.md). |
 | Unity Web | Experimental hosting and C#/JavaScript adapter. Compiled Unity acceptance is still pending; do not promise a fully tested integration. [Recipe](engines/unity-web.md). |
 | Native Godot | Infuser Play preview for single-player Windows and Linux, including immutable Linux. Physical Windows acceptance remains pending. [Recipe](engines/godot-native.md). |
 | Bevy web (`wasm32-unknown-unknown`, trunk or bevy_cli) | No playtest yet. A reading of the publisher and browser SDK: [publish](engines/bevy.md), [Rust/wasm saves](engines/rust-wasm.md). Do not promise a validated integration. Native Bevy is unsupported. |

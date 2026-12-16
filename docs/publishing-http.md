@@ -89,6 +89,11 @@ Prepare `.local/build.json` with the actual game's manifest. The project's `infu
 
 A manifest accepts only these fields: `schema_version`, `app_id`, `title`, `orientation`, `resolution`, `sdk`, `tags`, `play_modes`, `solo_runtime`, `multiplayer`, `launch_intents`, `server_start`, `cloud_saves`, `sessions`, and `server_connection`.
 
+Check `sdk_contract.recommended_target` first. These examples assume a new
+integration on a target 1 host. Keep the existing game's target on updates,
+including legacy and preview games. Confirm the declaration on the stored
+build before promotion.
+
 Minimal single-player web example (replace APP and title, add real tags and feature declarations):
 
 ```json
@@ -100,7 +105,7 @@ Minimal single-player web example (replace APP and title, add real tags and feat
     "orientation": "landscape",
     "play_modes": ["solo"],
     "solo_runtime": "client_only",
-    "sdk": {"major": 1, "api_major": 1, "required_capabilities": ["identity.v1"]}
+    "sdk": {"target": 1, "required_capabilities": ["identity.v1"]}
   },
   "server": null,
   "spa": false,
@@ -127,8 +132,7 @@ Single-player Godot web game with two JSON checkpoints:
     "play_modes": ["solo"],
     "solo_runtime": "client_only",
     "sdk": {
-      "major": 1,
-      "api_major": 1,
+      "target": 1,
       "required_capabilities": ["identity.v1", "cloud_checkpoints.v1"]
     },
     "cloud_saves": {

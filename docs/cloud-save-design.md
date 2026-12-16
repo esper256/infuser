@@ -2,7 +2,7 @@
 
 Audience: game authors and their agents.
 
-**Implemented preview; the overall SDK 1.0 contract is not frozen.** Query
+Query
 `capabilities.cloud_checkpoints.version` before adopting this API. The existing
 `saves.load/save` slot API remains available with its original behavior; the new
 checkpoint API is separate and does not silently migrate old slot data.

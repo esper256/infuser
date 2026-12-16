@@ -11,10 +11,10 @@ cleanup() {
 trap cleanup EXIT
 touch "$p/disposable"
 if [ "${1:-}" != preview ]; then
-    cargo build --locked --features sdk-pilot --example godot_fixture
+    cargo build --locked --no-default-features --features sdk-pilot --example godot_fixture
     cp target/debug/examples/godot_fixture "$p/dormant"
 fi
-cargo build --locked --features sdk-records --example godot_fixture
+cargo build --locked --features sdk-stable --example godot_fixture
 cp target/debug/examples/godot_fixture "$p/enabled"
 mkdir "$p/proj" "$p/game" "$p/web" "$p/godot"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=games.localhost \

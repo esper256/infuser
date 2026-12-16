@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 pub mod catalog;
 use catalog::Features;
+pub const STABLE: bool = cfg!(feature = "sdk-stable");
 pub const PILOT: bool = cfg!(feature = "sdk-pilot");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -92,10 +93,15 @@ pub fn migration(sdk: Option<&Requirement>, windows: bool, unity: bool) -> Value
     route
 }
 
-pub fn pilot_contract() -> Value {
-    json!({"status":"pilot","native":{"linux-x86_64":{"pipe":1}},"targets":[{"target":1,"major":1,"api_major":1}],
+pub fn target_contract() -> Value {
+    let mut contract = json!({"status":"pilot","native":{"linux-x86_64":{"pipe":1}},"targets":[{"target":1,"major":1,"api_major":1}],
         "definitions":["achievements.v1","bests.v1"],"max_definition_bytes":catalog::MAX_BYTES,
-        "max_awards":catalog::MAX_AWARDS,"max_bests":catalog::MAX_BESTS})
+        "max_awards":catalog::MAX_AWARDS,"max_bests":catalog::MAX_BESTS});
+    if STABLE {
+        contract["status"] = json!("stable");
+        contract["recommended_target"] = json!(1);
+    }
+    contract
 }
 
 impl Requirement {

@@ -1,8 +1,9 @@
 # Changing the game SDK
 
 Infuser maintainers should assume the source of a published game may be gone.
-An upgrade must keep its identity, progress and launch behavior intact. The SDK
-still advertises **preview**. For current behavior see [version admission](sdk-versioning.md)
+An upgrade must keep its identity, progress and launch behavior intact. The target 1 contract is separate from
+the preserved preview major. Update [the migration catalog](../sdk/migrations.json)
+and [agent recipes](sdk-upgrades.md) together for every new target. For current behavior see [version admission](sdk-versioning.md)
 and the [public API](public-api.md#game-sdk-and-saves).
 
 ## Before changing a contract
@@ -69,7 +70,7 @@ distinctions in compatibility tests.
 | Exact join/resume | Keep the target on every attempt. Ended/full/departed/draining outcomes never create a replacement world |
 | Cancel/startup timeout | Bound pending work even when cleanup cannot reach the server. Never admit a cancelled player later. |
 
-## Proposed 1.0 release gates
+## SDK release gates
 
 No capability becomes stable by appearing on this list. Keep unverified
 adapters explicitly in preview, even if the underlying wire contract passes.
@@ -91,7 +92,7 @@ adapters explicitly in preview, even if the underlying wire contract passes.
   an explicit migration before removing support. If a dependency or security
   failure prevents safe play, explain the unavailable path and preserve data.
 
-The [1.0 proposal](sdk-1-plan.md#acceptance-and-release) includes durable
+The [1.0 acceptance plan](sdk-1-plan.md#acceptance-and-release) includes durable
 awards and personal bests, the target 1 player guarantees and replay of
 unchanged games. Exercise web and native Godot before freezing the contract.
 Certify individual platforms and additional adapters separately. Offline

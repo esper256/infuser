@@ -1,4 +1,4 @@
-// Appended to v1.js only by pilot hosts. No new eager imports for older games.
+// Appended to v1.js by hosts that support target 1. No new eager imports for older games.
 let discovery;
 const inFlight = new Set();
 sessionDenials.addEventListener('denied', () => {

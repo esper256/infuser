@@ -492,7 +492,16 @@ pub(super) async fn capabilities(State(p): State<Platform>, h: HeaderMap) -> Ans
     let app = p.publisher(&h, None, "publish")?;
     let mut result = json!({"sessions":crate::dedicated::capabilities(),"diagnostic_events":{"version":1,"retention_hours":48},"server_diagnostics":crate::docker::diagnostics_capabilities(),"server_packaging":server_builds::capabilities(&p),"game_metadata":{"input_methods":metadata::INPUT_METHODS,"engines":metadata::ENGINES,"title_locked":true,"duplicate_titles":{"version":1,"confirm":"allow_duplicate_title","normalization":"trim-lowercase"},"orientations":["landscape","portrait"],"resolutions":["hd","native","game_managed"],"version":1,"title_max_chars":80,"description_max_chars":2000,"art_prompt_max_chars":4000,"author_model_max_chars":metadata::AUTHOR_MODEL_MAX_CHARS,"author_models":{"max_items":metadata::AUTHOR_MODELS_MAX,"max_chars":metadata::AUTHOR_MODEL_MAX_CHARS},"effort_level_max_chars":40,"estimated_prompts_max":1_000_000,"card_art_override":true},"native_delivery":{"version":1,"status":"preview","engine":"godot","platforms":infuser_native_protocol::PLATFORMS},"card_art":crate::card_art::capabilities(),"supported_engines":crate::publisher::supported_engines(),"sdk":crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some()),"schema_version":1,"app_id":app,"architecture":std::env::consts::ARCH,"client_types":["web"],"play_modes":["solo","multiplayer"],"multiplayer":{"peer_hosted":p.relay.is_some(),"relayed":false,"dedicated":true,"persistent_world":true},"session_policy":"one_per_app","runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"file_reuse":{"version":1},"max_file_bytes":limits::FILE_BYTES,"max_build_bytes":limits::BUILD_BYTES,"cloud_saves":true,"unpublished_beta":{"version":1},"device_settings":crate::sdk_contract::device_settings(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"guest_mode":true,"sdk_path":"/_infuser/sdk.js"});
     if crate::sdk_contract::PILOT {
-        result["sdk_contract"] = crate::sdk_contract::pilot_contract();
+        result["sdk_contract"] = crate::sdk_contract::target_contract();
+        let catalog = p.db.catalog()?;
+        if let Some(target) = catalog
+            .apps
+            .get(&app)
+            .and_then(|active| catalog.builds.get(&build_key(&app, &active.build)))
+            .and_then(|build| build.manifest.sdk.as_ref()?.target)
+        {
+            result["sdk_contract"]["active_target"] = json!(target);
+        }
     }
     Ok(reply(result))
 }
@@ -544,7 +553,7 @@ pub(super) async fn create_build(
     if let Some(sdk) = &body.manifest.sdk {
         ensure!(
             sdk.target.is_none() || crate::sdk_contract::PILOT,
-            fault(422, "SDK target 1 requires a pilot host")
+            fault(422, "This host does not support SDK target 1")
         );
         sdk.admit(&crate::sdk_contract::with_peerjs(
             p.relay.is_some(),

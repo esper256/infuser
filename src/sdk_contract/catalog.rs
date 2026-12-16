@@ -137,7 +137,7 @@ mod tests {
         let sdk: Requirement = serde_json::from_value(json!({"target":1})).unwrap();
         assert_eq!(serde_json::to_value(sdk.preview()).unwrap(), preview);
         assert!(sdk.verify_host(&json!({})).is_err());
-        sdk.verify_host(&crate::sdk_contract::pilot_contract())
+        sdk.verify_host(&crate::sdk_contract::target_contract())
             .unwrap();
         for wrong in [
             json!({}),

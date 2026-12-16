@@ -150,6 +150,10 @@ async fn target_admission_beta_and_player_records() -> Result<()> {
     let status = tokio::process::Command::new(
         std::env::var("INFUSER_TEST_NODE").unwrap_or_else(|_| "node".into()),
     )
+    .env(
+        "INFUSER_TEST_PUBLISHER",
+        env!("CARGO_BIN_EXE_infuser-publisher"),
+    )
     .args([
         "tests/compat_client.mjs",
         &url,
@@ -191,6 +195,12 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     let caps = value(publisher(Method::GET, "/api/publisher/capabilities")).await?;
     assert_eq!(caps["sdk"]["majors"], json!([1]));
     assert_eq!(caps["sdk"]["status"], "preview");
+    if infuser::sdk_contract::STABLE {
+        assert_eq!(caps["sdk_contract"]["status"], "stable");
+        assert_eq!(caps["sdk_contract"]["recommended_target"], 1);
+    } else {
+        assert!(caps["sdk_contract"].get("recommended_target").is_none());
+    }
     for sdk in [
         json!({"major":9,"api_major":1}),
         json!({"major":1,"api_major":9}),
@@ -616,6 +626,10 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     // Existing-project onboarding: the user supplies no title; the agent claims
     // its one-use connection and publishes the project's actual name and SDK.
     let setup = value(member("user", Method::POST, "/api/my-games").json(&json!({}))).await?;
+    assert_eq!(
+        setup["recommended_sdk_target"].as_u64(),
+        infuser::sdk_contract::STABLE.then_some(1)
+    );
     let app = setup["app_id"].as_str().unwrap();
     assert!(
         setup["supported_engines"]

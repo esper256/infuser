@@ -2652,7 +2652,7 @@ fn setup_response(
         .filter(|name| !name.trim().is_empty())
         .or_else(|| reservation_title(label, app));
     let slug = catalog.game_urls.get(app).map(|url| url.slug.clone());
-    reply(json!({
+    let mut setup = json!({
         "app_id": app,
         "api_url": format!("https://{}", p.domain()),
         "setup_code": code,
@@ -2661,7 +2661,11 @@ fn setup_response(
         "slug": slug,
         "supported_engines": crate::publisher::supported_engines(),
         "tag_catalog": crate::tags::catalog_in_group(catalog, false, catalog.groups.member(email)),
-    }))
+    });
+    if crate::sdk_contract::STABLE {
+        setup["recommended_sdk_target"] = json!(1);
+    }
+    reply(setup)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

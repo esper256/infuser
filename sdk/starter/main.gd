@@ -55,7 +55,7 @@ func _advance() -> void:
 	revision = state.value.revision
 	lights = int(state.value.files.get("race.json", {}).get("lights",0))
 	loaded = true
-	button.text = "Light a lantern · %d laps · %d lights" % [floor(lights/10.0), lights]
+	button.text = "Light a lantern · Laps %d · Lights %d" % [floor(lights/10.0), lights]
 	button.disabled = false
 	button.grab_focus()
 	if not marked:

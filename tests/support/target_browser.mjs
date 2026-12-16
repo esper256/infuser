@@ -2,7 +2,7 @@
 // axum fixture, including the player, game and device-settings frames.
 import assert from 'node:assert/strict';
 
-export async function browserJourney(url, transport) {
+export async function browserJourney(url, transport, startStarter) {
   const {chromium} = await import(process.env.INFUSER_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({executablePath:process.env.INFUSER_CHROMIUM});
   try {
@@ -91,6 +91,21 @@ export async function browserJourney(url, transport) {
     await frame.evaluate(()=>window.unsubscribe());
     await page.locator('#library').evaluate(link=>link.click());
     await page.waitForURL('https://games.example.com/library');
+    // Use the actual generated Web starter with the same CSP and save service.
+    const launchStarter = await startStarter();
+    for (const lights of [0,1]) {
+      const response = await page.goto(await launchStarter());
+      assert.ok(response.headers()['content-security-policy']);
+      const starter = page.frameLocator('#game');
+      await starter.getByText('Laps · 0 · Lights · '+lights,{exact:true}).waitFor();
+      if (!lights) {
+        await starter.getByRole('button',{name:'Light a lantern'}).click();
+        await starter.getByText('Laps · 0 · Lights · 1',{exact:true}).waitFor();
+      }
+      await page.locator('#library').evaluate(link=>link.click());
+      await page.waitForURL('https://games.example.com/library');
+    }
+    console.log('Generated Web starter saved and resumed in a fresh launch.');
     assert.deepEqual(errors,[]);
   } finally {
     await browser.close();

@@ -2,7 +2,7 @@
 
 Audience: game authors and their agents.
 
-**Experimental v1; the overall SDK is still pre-1.0.** Capabilities advertise
+**Presence v1 remains experimental.** Capabilities advertise
 `presence.version = 1` and `presence.joinability` includes `peer_hosted_webrtc`
 and `dedicated_websocket`. Presence is readable by any authenticated game launch.
 Managed server occupancy alone does not mean that a game is joinable: opt into

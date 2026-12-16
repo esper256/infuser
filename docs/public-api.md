@@ -4,10 +4,13 @@ Audience: game authors and API tool authors.
 
 For a new game, start with the [creation guide](create-game.md); for an existing
 game, follow [integration and publishing](agents.md). This page supplies
-**pre-1.0** low-level building blocks for custom tools. Return to the checklist
+low-level building blocks for custom tools outside the game SDK. Return to the checklist
 after looking up the request you need here.
 All bodies/responses are JSON unless noted.
-New integrations should use [versioned SDK/API routes](sdk-versioning.md).
+New Web games should use [SDK 1.0](sdk-versioning.md) on hosts advertising
+`sdk_contract.recommended_target` equal to 1. Only the uploader sees the
+optional `sdk_update` field on their home Library card. It describes the
+displayed build's version and any [upgrade path](sdk-upgrades.md).
 Game routes below use major 1 under `/_infuser/api/v1`; older unversioned routes
 remain available for existing builds.
 Public traffic goes through HTTPS/Caddy; `/v1/*` is still private to the host.

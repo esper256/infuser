@@ -1,19 +1,38 @@
-# SDK compatibility foundation — preview
+# Infuser SDK 1.0
 
-Audience: game authors and their agents.
+A game chooses a behavior target at publish time. Target 1 selects SDK
+major 1 and wire API major 1. Manifest schema 1 and the host build version
+are independent. Installing an Infuser update does not change a game's
+target. Older games keep working without a rebuild. See [starters](sdk-starters.md)
+and [opt-in upgrades](sdk-upgrades.md).
 
-SDK major 1 and game API major 1 now have independent, explicit entry points.
-**This is a 1.0 candidate, not a stable 1.0 release.** Check the installation's
-advertised capabilities before using a feature. Manifest schema 1 describes the
-manifest document format, independently of SDK versions.
+## Support
+
+| Integration | What authors can rely on |
+| --- | --- |
+| Web target 1 | Versioned browser entry point, launch identity and guest isolation, saves, checkpoints, device settings, lifecycle requests, input and environment helpers. Private awards and bests require declarations and an available provider. |
+| Godot 4.6.3 single-player | Web and Linux x86-64 use the same add-on and save schema. The Linux binding uses Play pipe v1. The executable and Web export are exercised together. |
+| Desktop installers | Installed Linux Flatpak and Windows remain preview. A build including Windows must stay on the preview SDK for all exports. |
+| Other adapters | Unity, Rust/wasm, Node, PeerJS and multiplayer-specific bindings keep their existing support levels. No new platform certification. |
+| Existing games | No declaration selects the legacy entry point. A pair of explicit majors without a target keeps preview v1. Both remain accepted. |
+
+Check `GET /api/publisher/capabilities`. A stable host returns
+`sdk_contract.status: "stable"`, `recommended_target: 1` inside that object,
+and the supported target/major pairs. The older `sdk.status` and JavaScript
+`version.status` stay at `preview` for compatibility. Use the launch manifest's
+`sdk.target` to identify the game's behavior. Check capabilities separately
+before calling optional services. An old host missing the contract cannot
+retain target 1. When the active game already has a target, the publisher
+checks `sdk_contract.active_target` and stops before upload if the project
+loses or lowers that target. This protects normal CLI updates. It does not
+restrict an intentional server rollback to a retained build.
 
 For a new Three.js/Vite integration, put this in `infuser.game.json`:
 
 ```json
 {
   "sdk": {
-    "major": 1,
-    "api_major": 1,
+    "target": 1,
     "required_capabilities": ["identity.v1", "saves.v1"]
   }
 }
@@ -99,35 +118,50 @@ Authentication, origins, save ownership, guest isolation, readiness and error
 semantics are unchanged. Context, declared checkpoints, runtime sessions,
 presence and launch intents retain their existing response shapes.
 
-## Target 1 pilot
+## Target 1 publishing
 
-Use a disposable local installation with synthetic players. Standard builds
-continue to publish preview games. They reject target 1. Keep production
-projects at their existing level until the [release checks](sdk-1-plan.md#acceptance-and-release)
-pass. Do not run a pilot binary against production state.
-
-| Cargo features | Publishing and discovery |
-| --- | --- |
-| Default | Original capabilities. No target 1 advertisement. |
-| `sdk-pilot` | Accept target 1 web and Linux Godot builds, retain declarations and enable launch marks. Reports resolve as unavailable. |
-| `sdk-records` | Also enable private awards and personal bests for eligible signed-in players. |
-
-For a pilot web project use the [sample SDK declaration](sdk-1-plan.md#the-publishing-contract).
-Omit the example icon unless the export contains that file. The publisher
+Use the [starter](sdk-starters.md) for a working declaration. Put optional
+records under `sdk.features`. The [Lantern example](../tests/fixtures/sdk-target-1/lantern-sdk.json)
+is a complete `sdk` object with one achievement and one best. Choose permanent
+IDs before promotion. The publisher
 checks host support and compares the stored declaration digest before promotion.
 The server accepts static WebP icons up to 512 × 512 and 64 KiB each. Retained
 icons count against the installation budget with a further 8 MiB limit per game.
 A changed unit, order or rules version needs a new best ID.
 
 Await `Infuser.ready` first. Call `Infuser.lifecycle.mark('interactive')` when
-input is usable. Use the [reporting calls](sdk-1-plan.md#discovery-and-operations)
-after updating the game's own save. Batch restored awards in groups of up to
+input is usable. Report records after updating the game's own save. Optional
+services never gate progress. Check `Infuser.supports('achievements.v1')` or
+`Infuser.supports('bests.v1')` for the current launch.
+
+| Browser call | Result when available |
+| --- | --- |
+| `Infuser.achievements.reportEarned(ids, {source})` | `{status:"recorded", added:[...]}`. Only newly earned IDs appear during play. An empty batch returns `skipped`. |
+| `Infuser.achievements.list()` | `{status:"ok", ids:[...]}` for this player. |
+| `Infuser.bests.report(id, value, {source})` | `{status:"recorded", value}` with the retained minimum or maximum. Use integer units between −2,147,483,647 and 2,147,483,647. |
+
+Use `source: "play"` for a new event and `source: "restore"` when resubmitting
+saved facts. Restore is quiet. The optional helpers return `unavailable`
+when the provider is absent, `rejected` for invalid or denied operations,
+and `retryable` for uncertain results. Never erase progress because a read
+is unavailable. Batch restored awards in groups of up to
 128. Keep each request within 8 KiB and below 120 calls per launch per minute.
 An interrupted request can have committed. Resubmit the same facts on the
 next normal load. Guests can play without either store. A beta uses private
 records that expire on replacement, discard or promotion.
 
-### Reproducing the pilot
+### Release and rollback
+
+Back up the installation before enabling new writes. Keep a compatible
+reader available. The default Cargo build enables `sdk-stable`, including
+record storage. To disable record providers while preserving targets, use
+a binary built with `--no-default-features --features sdk-pilot`. Use
+`--no-default-features` alone only for a pre-target compatibility test.
+Once a target build exists, incompatible hosts refuse the database. Returning
+to such a host requires restoring a matching backup and loses later writes.
+Verify restoration in disposable storage before rollout.
+
+### Replaying the compatibility tests
 
 - Run `bash tests/sdk_changeover.sh` with Node 24. It publishes a JavaScript
   fixture once, restarts the local server with both service configurations,
@@ -145,7 +179,7 @@ records that expire on replacement, discard or promotion.
 - Run [the Linux export pair](developer-testing.md#native-godot) for actual
   Play and browser calls, including a checkpoint round trip, award, best and guest.
 
-### Linux Play pilot
+### Linux Play binding
 
 For a disposable client-only Godot project, copy the whole current
 `addons/infuser` folder, set `sdk.target` to 1 and re-export Linux x86-64
@@ -179,7 +213,7 @@ The [implementation plan](sdk-1-plan.md) tracks the remaining gates. The
 JavaScript replay covers game logic on a local host. It cannot certify a
 playable route, a physical controller or an installed desktop client.
 
-### Web pilot integration
+### Web integration
 
 Register handlers before accepting player input. The player may request
 `pause` and `resume` on visibility changes, `save_now` near a visit cutoff
@@ -219,7 +253,9 @@ Return the current `{pad, index, label}` or a keyboard or mouse `{label}`.
 `input.prompt('jump', {device: 'gamepad', seat: 0})` resolves the current
 mapping every time. Render the optional SVG image source with its
 `accessibleLabel`, falling back to `text` when the image is absent. The
-game decides when to show prompts. The pilot does not draw an overlay.
+game decides when to show prompts.
 
 Run the changeover script with `INFUSER_SDK_BROWSER=1` and the repository's
 Playwright setup to include the Chromium player test under the server's CSP.
+It generates a fresh Web starter, publishes it to the disposable server,
+saves progress and confirms the next launch restores it.

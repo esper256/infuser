@@ -100,7 +100,7 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   if (active && process.env.INFUSER_SDK_BROWSER==='1') {
     const {browserJourney} = await import('./target_browser.mjs');
     const {url} = await json('/api/apps/'+app_id+'/launch',post({}));
-    await browserJourney(url,transport);
+    await browserJourney(url,transport,()=>starterLaunch(json,post,memberHeaders.Host));
     game = await launch();
     assert.deepEqual((await game.saves.load('exit')).data,['save_now','closing']);
     await game.leave();
@@ -108,4 +108,29 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   features['bests.v1'].items[0].rules = 2;
   await stage('changed');
   assert.equal((await call('POST','changed/publish',{})).status,409);
+}
+
+// The test controls the publisher binary and the local transport. No author
+// credentials, external hostname or project directory are accepted.
+async function starterLaunch(json,post,Host) {
+  const {execFileSync}=await import('node:child_process');
+  const {mkdtemp,readFile,readdir,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const root=await mkdtemp(join(tmpdir(),'infuser-starter-'));
+  try {
+    execFileSync(process.env.INFUSER_TEST_PUBLISHER,['sdk','init',root,'--engine','web','--target','1']);
+    const {title,play_modes,sdk,cloud_saves}=JSON.parse(await readFile(join(root,'infuser.game.json')));
+    const {app_id,setup_code}=await json('/api/my-games',post({title}));
+    const {token}=await json('/api/publisher/claim',post({app_id,token:setup_code.slice('infuser_setup_'.length)}));
+    const headers={Host,Authorization:'Bearer '+token,'Content-Type':'application/json'};
+    const base='/api/publisher/apps/'+app_id+'/builds/starter';
+    const manifest={schema_version:1,app_id,title,play_modes,solo_runtime:'client_only',sdk,cloud_saves};
+    await json(base,{method:'PUT',headers,body:JSON.stringify({manifest})});
+    for(const name of await readdir(join(root,'web'))) {
+      await json(base+'/files/'+name,{method:'PUT',headers,body:await readFile(join(root,'web',name))});
+    }
+    await json(base+'/publish',{method:'POST',headers,body:'{}'});
+    return async ()=>(await json('/api/apps/'+app_id+'/launch',post({}))).url;
+  } finally { await rm(root,{recursive:true,force:true}); }
 }

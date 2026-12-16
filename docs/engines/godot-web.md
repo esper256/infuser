@@ -9,6 +9,11 @@ connect once, then apply this recipe. Return to
 [Explicit play modes](../agents.md#explicit-play-modes) and finish that checklist's
 saves, artwork, publishing, and handoff steps.
 
+For new single-player games, follow the [target 1 Godot starter](../sdk-starters.md)
+using Godot 4.6.3 and matching templates. Keep the current project on its
+existing SDK for ordinary updates. The following multiplayer example is
+a separate preview.
+
 This preview supports Godot 4.7.2 standard/GDScript with the Compatibility
 renderer, using single-threaded or threaded web exports. Physical laptop sleep
 and Windows browser testing remain unverified. The [example project](../../examples/godot-web/README.md)
@@ -55,7 +60,7 @@ also upload `name.br` (and optionally `name.gz`) next to the original. Infuser
 keeps that copy as-is and does not regenerate it. Players get it in place of
 the original, and it counts like any other uploaded file. Cross-origin isolation headers stay the same on these responses.
 
-Declare SDK major 1 as in the [example manifest](../../examples/godot-web/infuser.game.json).
+For this preview declare SDK major 1 as in the [example manifest](../../examples/godot-web/infuser.game.json).
 That file is CLI input: `cross_origin_isolation` moves to the top level of an HTTP
 build request, beside `spa`.
 Copy [addons/infuser](../../examples/godot-web/addons/infuser), put the `Infuser`
