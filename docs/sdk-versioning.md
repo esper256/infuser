@@ -109,7 +109,7 @@ pass. Do not run a pilot binary against production state.
 | Cargo features | Publishing and discovery |
 | --- | --- |
 | Default | Original capabilities. No target 1 advertisement. |
-| `sdk-pilot` | Accept target 1 web builds, retain declarations and enable launch marks. Reports resolve as unavailable. |
+| `sdk-pilot` | Accept target 1 web and Linux Godot builds, retain declarations and enable launch marks. Reports resolve as unavailable. |
 | `sdk-records` | Also enable private awards and personal bests for eligible signed-in players. |
 
 For a pilot web project use the [sample SDK declaration](sdk-1-plan.md#the-publishing-contract).
@@ -141,9 +141,36 @@ records that expire on replacement, discard or promotion.
   random names on stdin for two owner-only FIFOs, unlinks both on handshake,
   and exchanges length-prefixed frames independently of logs. It tests a
   1 MiB checkpoint, reversed replies, shutdown and oversized input. This is
-  a transport experiment with a test parent. Infuser Play still uses its
-  preview protocol. Target 1 native publishing stays closed pending a real
-  Play integration, including Windows, disconnect and Flatpak tests.
+  a transport experiment with a test parent.
+- Run [the Linux export pair](developer-testing.md#native-godot) for actual
+  Play and browser calls, including a checkpoint round trip, award, best and guest.
+
+### Linux Play pilot
+
+For a disposable client-only Godot project, copy the whole current
+`addons/infuser` folder, set `sdk.target` to 1 and re-export Linux x86-64
+and Web. Keep project setting overrides enabled. Use the [usual export
+settings](engines/godot-native.md#publish-web-and-infuser-play-together)
+with only `native_linux` and `web_dir`. The publisher checks the host's
+`sdk_contract.native` entry and marks the Linux archive with `sdk_pipe: 1`.
+A previous export without the new adapter cannot perform the handshake.
+A preview project still omits this field and uses the v1 launch file.
+
+Play advertises `X-Infuser-Play-Sdk: pipe.v1` independently of `visits.v1`.
+An old client gets an update notice before it can consume the request.
+Play passes random pipe names and a single-use challenge on stdin. It removes
+the two owner-only FIFO names at handshake. The adapter checks the save
+namespace before sending SDK calls. Each JSON message has a four-byte
+little-endian length, a 2 MiB limit and a request ID. At most four operations
+are in flight. A timeout or cancellation cannot prove a write failed.
+Retain the same pending checkpoint for retry.
+
+Play owns the launch credential, HTTPS validation, heartbeat and exit.
+The game receives a filtered context. Use the same Godot calls for identity,
+checkpoints, presence, intent, launch marks, awards and bests as on Web.
+The pipe has no gameplay transport. Save separation still depends on trusted
+native software. Host-initiated requests and installed Flatpak certification
+remain open. Windows stays on the preview SDK pending separate validation.
 
 The [implementation plan](sdk-1-plan.md) tracks the remaining gates. The
 JavaScript replay covers game logic on a local host. It cannot certify a

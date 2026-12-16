@@ -557,6 +557,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     assert!(!bundle.native_only);
     for platform in ["linux-x86_64", "windows-x86_64"] {
         assert!(build.join(&bundle.platforms[platform].archive).is_file());
+        assert_eq!(bundle.platforms[platform].sdk_pipe, None);
     }
     let config = godot.join("infuser.game.json");
     let mut settings =
@@ -608,6 +609,21 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
             .unwrap()
             .native_only
     );
+    if infuser::sdk_contract::PILOT {
+        let mut pilot = json!({"play_modes":["solo"], "sdk":{"target":1},
+            "native_linux":"linux", "native_windows":"windows"});
+        std::fs::write(&config, serde_json::to_vec(&pilot)?)?;
+        let failed = cli(root, &update, None).await?;
+        assert!(!failed.status.success());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("windows-x86_64"));
+        pilot.as_object_mut().unwrap().remove("native_windows");
+        std::fs::write(&config, serde_json::to_vec(&pilot)?)?;
+        succeeded(cli(root, &update, None).await?)?;
+        let active = content.join(&db.read()?.apps["existing-game"].build);
+        let native = infuser::native::read(&active)?.unwrap();
+        assert_eq!(native.platforms["linux-x86_64"].sdk_pipe, Some(1));
+        assert!(!native.native_only);
+    }
     let tight = root.join("Too big");
     let tight_export = tight.join("export");
     std::fs::create_dir_all(&tight_export)?;

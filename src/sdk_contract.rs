@@ -65,7 +65,7 @@ impl TryFrom<Declaration> for Requirement {
 }
 
 pub fn pilot_contract() -> Value {
-    json!({"status":"pilot","targets":[{"target":1,"major":1,"api_major":1}],
+    json!({"status":"pilot","native":{"linux-x86_64":{"pipe":1}},"targets":[{"target":1,"major":1,"api_major":1}],
         "definitions":["achievements.v1","bests.v1"],"max_definition_bytes":catalog::MAX_BYTES,
         "max_awards":catalog::MAX_AWARDS,"max_bests":catalog::MAX_BESTS})
 }

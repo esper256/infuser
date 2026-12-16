@@ -295,6 +295,11 @@ async fn claim(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Claim>)
         }
         let manifest = bundle(&p, &request.app, &request.build, b)?.ok_or_else(|| fault(422, "desktop build unavailable"))?;
         let artifact = manifest.platforms.get(&body.platform).ok_or_else(|| fault(422, "desktop platform unavailable"))?;
+        let expected = crate::native::sdk_pipe(b.manifest.sdk.as_ref()).map_err(|e|fault(422,&e.to_string()))?;
+        ensure!(artifact.sdk_pipe == expected, fault(422, "Native SDK transport does not match the build target."));
+        if artifact.sdk_pipe.is_some() {
+            ensure!(h.get("x-infuser-play-sdk").is_some_and(|v| v == "pipe.v1"), fault(409, "Update Infuser Play before playing this game."));
+        }
         ensure!(d.launches.values().filter(|l| l.email == device.email && l.live(now())).count() < 32, fault(429, "close an old game first"));
         let launch_id = secret()[..32].to_string();
         let game_token = secret();

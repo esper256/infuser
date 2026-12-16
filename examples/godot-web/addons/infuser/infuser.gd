@@ -10,6 +10,8 @@ var _bridge: JavaScriptObject
 var _callback: JavaScriptObject
 var _pending: Dictionary = {}
 var _sequence := 0
+const PlayPipe = preload("res://addons/infuser/play_pipe.gd")
+var _pipe: PlayPipe
 var _native: Dictionary = {}
 var _native_error := "Open this game through Infuser."
 
@@ -18,6 +20,10 @@ func _ready() -> void:
 		JavaScriptBridge.eval(FileAccess.get_file_as_string("res://addons/infuser/bridge.js"), true)
 		_bridge = JavaScriptBridge.get_interface("InfuserGodot")
 		_callback = JavaScriptBridge.create_callback(_completed)
+	# A pipe launch never falls back to direct HTTPS.
+	elif OS.has_environment("INFUSER_SDK_PIPE"):
+		_pipe = PlayPipe.new()
+		add_child(_pipe)
 	else:
 		var path := OS.get_environment("INFUSER_LAUNCH_FILE")
 		if not path.is_empty() and FileAccess.file_exists(path):
@@ -30,6 +36,8 @@ func _ready() -> void:
 					_native_error = "Infuser couldn't isolate this game's saves. Ask its creator to enable Godot project setting overrides."
 
 func call_api(operation: String, args: Dictionary = {}) -> Dictionary:
+	if _pipe != null:
+		return await _pipe.request(operation, args)
 	if not OS.has_feature("web"):
 		return await _native_api(operation, args)
 	if _bridge == null:
@@ -43,12 +51,16 @@ func call_api(operation: String, args: Dictionary = {}) -> Dictionary:
 
 # Optional target 1 calls never own progress or retry on the game's behalf.
 func _optional(operation: String, args: Dictionary) -> Dictionary:
-	if not OS.has_feature("web") or _bridge == null:
+	if _pipe == null and _bridge == null:
 		return {"status": "unavailable"}
 	var reply := await call_api(operation, args)
 	if reply.ok:
 		return reply.value
-	return {"status": "retryable", "code": "unconfirmed"}
+	if reply.status in [400, 413, 422]:
+		return {"status": "rejected", "code": "invalid_input"}
+	if reply.status in [401, 403]:
+		return {"status": "rejected", "code": "access_denied"}
+	return {"status": "retryable", "code": "rate_limit" if reply.status == 429 else "unconfirmed"}
 
 func mark(phase: String) -> Dictionary:
 	return await _optional("mark", {"phase": phase})

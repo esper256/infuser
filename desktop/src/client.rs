@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+#[path = "sdk_pipe.rs"]
+mod sdk_pipe;
 use crate::install;
 use anyhow::{Context, Result, ensure};
 use directories::{BaseDirs, ProjectDirs};
@@ -269,8 +272,11 @@ pub fn run_with_http(
         "computer connection belongs to a different server"
     );
     events.send(Event::Status("Opening your game…".into())).ok();
+    let claim = http.post(format!("{}/api/native/v1/claim", request.server));
+    #[cfg(target_os = "linux")]
+    let claim = claim.header("X-Infuser-Play-Sdk", "pipe.v1");
     let value = response(
-        http.post(format!("{}/api/native/v1/claim", request.server))
+        claim
             .bearer_auth(&connection.token)
             .header("X-Infuser-Play-Capabilities", "visits.v1")
             .json(&json!({"request_id":request.id,"platform":platform()}))
@@ -295,6 +301,10 @@ pub fn run_with_http(
         platforms: [(platform().to_owned(), launch.artifact.clone())].into(),
     }
     .validate()?;
+    ensure!(
+        launch.artifact.sdk_pipe.is_none() || cfg!(target_os = "linux"),
+        "Unsupported SDK transport."
+    );
     let origin = Url::parse(&launch.game_origin)?;
     let server = Url::parse(&request.server)?;
     ensure!(
@@ -368,11 +378,31 @@ pub fn run_with_http(
     // A cache cleanup failure must not prevent playing an already verified game.
     let _ = crate::run_storage::prune(&game_root, &launch.artifact.sha256);
     drop(cache_lock);
-    let envelope = run.path().join("infuser-launch.json");
-    private_json(
-        &envelope,
-        &json!({"version":1,"game_origin":launch.game_origin,"token":launch.token,"save_namespace":namespace,"guest":launch.guest}),
-    )?;
+    let mut command = Command::new(run.path().join(&launch.artifact.entrypoint));
+    command
+        .current_dir(run.path())
+        .env_remove("INFUSER_LAUNCH_FILE")
+        .env_remove("INFUSER_SDK_PIPE")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "linux")]
+    let pipes = launch
+        .artifact
+        .sdk_pipe
+        .map(|_| sdk_pipe::Pipes::new())
+        .transpose()?;
+    if launch.artifact.sdk_pipe.is_some() {
+        command.env("INFUSER_SDK_PIPE", "1").stdin(Stdio::piped());
+    } else {
+        let envelope = run.path().join("infuser-launch.json");
+        private_json(
+            &envelope,
+            &json!({"version":1,"game_origin":launch.game_origin,"token":launch.token,"save_namespace":namespace,"guest":launch.guest}),
+        )?;
+        command
+            .env("INFUSER_LAUNCH_FILE", &envelope)
+            .stdin(Stdio::null());
+    }
     run.spawning()?;
     if launch.visit.is_some() {
         // Downloading an update can outlast the visit. Recheck before execution.
@@ -388,13 +418,7 @@ pub fn run_with_http(
             anyhow::bail!("This visit is no longer available. Return to your Library.");
         }
     }
-    let child = Command::new(run.path().join(&launch.artifact.entrypoint))
-        .current_dir(run.path())
-        .env("INFUSER_LAUNCH_FILE", &envelope)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    let child = command.spawn();
     let mut child = match child {
         Ok(child) => child,
         Err(error) => {
@@ -406,14 +430,24 @@ pub fn run_with_http(
     // If the process exits immediately, keep the uncertain marker until wait
     // confirms exit; never delete a possibly-running game because inspection failed.
     let _ = run.started(child.id());
+    #[cfg(target_os = "linux")]
+    let broker =
+        pipes.map(|pipes| pipes.start(&mut child, http.clone(), &launch, namespace.clone()));
+    #[cfg(target_os = "linux")]
+    let connection = broker.as_ref().map(|b| b as &dyn ConnectionHealth);
+    #[cfg(not(target_os = "linux"))]
+    let connection = None;
     events.send(Event::Playing).ok();
-    let (exit, visit_ended) = supervise(
+    let (exit, ended) = supervise(
         &mut child,
         &http,
         &launch.game_origin,
         &launch.token,
         launch.visit.is_some(),
+        connection,
     )?;
+    #[cfg(target_os = "linux")]
+    drop(broker);
     let _ = run.finished();
     let _ = http
         .delete(format!("{}/_infuser/api/v1/heartbeat", launch.game_origin))
@@ -441,7 +475,11 @@ pub fn run_with_http(
         }
     }
     ensure!(
-        !visit_ended,
+        ended != End::Connection,
+        "The Infuser Play connection ended. Return to your Library and try again."
+    );
+    ensure!(
+        ended != End::Visit,
         "This visit has ended or its connection was lost. Return to your Library. Your saved progress is kept for the next visit."
     );
     ensure!(
@@ -452,24 +490,47 @@ pub fn run_with_http(
     Ok(())
 }
 
+#[derive(PartialEq, Debug)]
+enum End {
+    Game,
+    Visit,
+    Connection,
+}
+trait ConnectionHealth {
+    fn disconnected(&self) -> bool;
+}
+
 fn supervise(
     child: &mut std::process::Child,
     http: &Client,
     origin: &str,
     token: &str,
     visiting: bool,
-) -> Result<(std::process::ExitStatus, bool)> {
+    connection: Option<&dyn ConnectionHealth>,
+) -> Result<(std::process::ExitStatus, End)> {
+    let mut disconnected = false;
     let mut heartbeat = Instant::now() - Duration::from_secs(25);
     let mut authorized = (Instant::now(), SystemTime::now());
     let elapsed =
         |sent: (Instant, SystemTime)| sent.0.elapsed().max(sent.1.elapsed().unwrap_or_default());
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok((status, false));
+            return Ok((status, End::Game));
+        }
+        // Godot closes descriptors just before exiting. Allow one supervisor
+        // iteration to reap a clean exit without starting another heartbeat.
+        if connection.is_some_and(ConnectionHealth::disconnected) {
+            if !disconnected {
+                disconnected = true;
+                std::thread::sleep(Duration::from_millis(500));
+                continue;
+            }
+            child.kill()?;
+            return Ok((child.wait()?, End::Connection));
         }
         if visiting && elapsed(authorized) >= Duration::from_secs(30) {
             child.kill()?;
-            return Ok((child.wait()?, true));
+            return Ok((child.wait()?, End::Visit));
         }
         if heartbeat.elapsed() >= Duration::from_secs(if visiting { 5 } else { 25 }) {
             heartbeat = Instant::now();
@@ -487,6 +548,16 @@ fn supervise(
                 .bearer_auth(token)
                 .timeout(timeout)
                 .send();
+            if connection.is_some()
+                && response.as_ref().is_ok_and(|r| {
+                    r.headers()
+                        .get("Infuser-Session")
+                        .is_some_and(|v| v == "ended")
+                })
+            {
+                child.kill()?;
+                return Ok((child.wait()?, End::Connection));
+            }
             if visiting {
                 if elapsed(authorized) >= Duration::from_secs(30)
                     || response
@@ -494,7 +565,7 @@ fn supervise(
                         .is_ok_and(|r| matches!(r.status().as_u16(), 401 | 403 | 404 | 410))
                 {
                     child.kill()?;
-                    return Ok((child.wait()?, true));
+                    return Ok((child.wait()?, End::Visit));
                 }
                 if response.is_ok_and(|r| r.status().is_success()) {
                     authorized = sent;
@@ -544,12 +615,19 @@ mod tests {
             .arg("60")
             .spawn()
             .unwrap();
-        let outcome = super::supervise(&mut child, &super::Client::new(), &origin, "fixture", true);
+        let outcome = super::supervise(
+            &mut child,
+            &super::Client::new(),
+            &origin,
+            "fixture",
+            true,
+            None,
+        );
         let _ = child.kill();
         let _ = child.wait();
         server.join().unwrap();
         let (status, ended) = outcome.unwrap();
-        assert!(ended);
+        assert_eq!(ended, super::End::Visit);
         assert!(!status.success());
     }
     #[test]

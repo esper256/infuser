@@ -207,6 +207,7 @@ mod tests {
         zip.write_all(data).unwrap();
         let bytes = zip.finish().unwrap().into_inner();
         let artifact = Artifact {
+            sdk_pipe: None,
             archive: "infuser-native/linux-x86_64.zip".into(),
             sha256: hash(&bytes),
             bytes: bytes.len() as u64,

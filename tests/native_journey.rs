@@ -426,6 +426,7 @@ fn native_archive_boundaries_use_inventory_sizes() {
             platforms: [(
                 platform.into(),
                 Artifact {
+                    sdk_pipe: None,
                     archive: format!("infuser-native/{platform}.zip"),
                     entrypoint: "file-0".into(),
                     bytes: archive_bytes,
