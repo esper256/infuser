@@ -360,6 +360,25 @@ Godot AudioWorklets. The journey checks:
 - Two stale writers preserve both conflicting checkpoints.
 - A rejected save stays visibly unsaved; retry reuses the same commit ID.
 
+To repeat with the [target 1 pilot](sdk-versioning.md#target-1-pilot), stop
+the first server and use the **same** Web export. Change only the fixture's
+manifest in a disposable directory. In one terminal run
+
+```sh
+mkdir -p .local/godot/pilot
+node -e 'const m=require("./examples/godot-web/infuser.game.json")
+m.sdk=require("./tests/fixtures/sdk-target-1/lantern-sdk.json")
+console.log(JSON.stringify(m))' > .local/godot/pilot/infuser.game.json
+cargo run --locked --features sdk-records --example godot_fixture -- \
+  examples/godot-web/export --project .local/godot/pilot
+```
+
+In the other run `INFUSER_GODOT_TARGET=1 node tests/godot_web_journey.mjs`.
+Check for the interactive mark, first lantern, personal best of three and
+quiet restore as well as the original save tests. This local example inserts
+a prepared build directly. The [changeover test](sdk-versioning.md#reproducing-the-pilot)
+exercises publication.
+
 For live TURN, use the operator's `preview-game` command to mint two fresh guest
 launches for this hidden app. Store their URLs in a private JSON file:
 `{"urls":["FIRST_LAUNCH_URL","SECOND_LAUNCH_URL"]}`. Never commit that file.

@@ -42,3 +42,12 @@ multiplayer is web-only.
 Keep the `Infuser` autoload and the `.js` non-resource include filter when copying.
 The JS bridge handles HTTP/cookies and existing cloud helpers; Godot owns peer
 connections, its high-level multiplayer channels and game RPCs.
+
+The [local target 1 journey](../../docs/developer-testing.md#godot-web-example)
+uses the same export with a different test manifest. In the Web pilot, call
+`Infuser.mark("interactive")` once input works. After a confirmed save, use
+`Infuser.report_earned(["first_lantern"])` and
+`Infuser.report_best("lanterns", lanterns)`. Pass `"restore"` as the last
+argument on load. Await either method for its status or continue playing
+immediately. The checkpoint remains authoritative. The preview native binding
+returns unavailable for these optional methods.

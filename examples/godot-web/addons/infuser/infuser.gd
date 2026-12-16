@@ -41,6 +41,27 @@ func call_api(operation: String, args: Dictionary = {}) -> Dictionary:
 	_bridge.call("call", id, operation, JSON.stringify(args), _callback)
 	return await pending.finished
 
+# Optional target 1 calls never own progress or retry on the game's behalf.
+func _optional(operation: String, args: Dictionary) -> Dictionary:
+	if not OS.has_feature("web") or _bridge == null:
+		return {"status": "unavailable"}
+	var reply := await call_api(operation, args)
+	if reply.ok:
+		return reply.value
+	return {"status": "retryable", "code": "unconfirmed"}
+
+func mark(phase: String) -> Dictionary:
+	return await _optional("mark", {"phase": phase})
+
+func earned() -> Dictionary:
+	return await _optional("earned", {})
+
+func report_earned(ids: Array, source: String = "play") -> Dictionary:
+	return await _optional("report_earned", {"ids": ids, "source": source})
+
+func report_best(metric: String, value: int, source: String = "play") -> Dictionary:
+	return await _optional("report_best", {"metric": metric, "value": value, "source": source})
+
 func _completed(args: Array) -> void:
 	var id := int(args[0])
 	if _pending.has(id):
