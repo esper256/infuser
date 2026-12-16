@@ -1,6 +1,17 @@
 extends Node
 ## Copied only into the disposable native acceptance project, never a game SDK.
+var warned := false
+
 func _ready() -> void:
+	Infuser.on_request("save_now", func(reason: String, remaining: int):
+		warned = reason == "visit" and remaining > 0 and remaining <= 3000
+		if OS.has_feature("web"):
+			JavaScriptBridge.eval("window.observeDecision('save_now')", true)
+		return "declined")
+	Infuser.on_request("closing", func(_reason: String, _remaining: int):
+		if OS.has_feature("web"):
+			JavaScriptBridge.eval("window.observeDecision('closing')", true)
+		return "completed")
 	var destination := OS.get_environment("INFUSER_ACCEPTANCE_REPORT")
 	if destination.is_empty() and not OS.has_feature("web"):
 		return
@@ -39,6 +50,10 @@ func _ready() -> void:
 			get_tree().quit(2)
 			return
 		await get_tree().create_timer(0.1).timeout
+	if OS.has_environment("INFUSER_SDK_PIPE"):
+		while not warned and Time.get_ticks_msec() < deadline:
+			await get_tree().process_frame
+		checks.save_request = warned
 	var report := FileAccess.open(destination, FileAccess.WRITE)
 	report.store_string(JSON.stringify({"checks":checks,"before":before,"after":InfuserProgress.best,"previous_local":previous,"guest":InfuserProgress.guest,"user_dir":OS.get_user_data_dir(),"revision":InfuserProgress.revision}))
 	report.close()

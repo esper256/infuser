@@ -169,8 +169,11 @@ Play owns the launch credential, HTTPS validation, heartbeat and exit.
 The game receives a filtered context. Use the same Godot calls for identity,
 checkpoints, presence, intent, launch marks, awards and bests as on Web.
 The pipe has no gameplay transport. Save separation still depends on trusted
-native software. Host-initiated requests and installed Flatpak certification
-remain open. Windows stays on the preview SDK pending separate validation.
+native software. For a visit, Play requests a save near cutoff and a graceful close in the
+last few seconds. Register `Infuser.on_request(kind, handler)` in Godot. The
+handler takes reason and remaining milliseconds and returns the same status
+as the browser handler. A deadline or revocation takes priority over any reply.
+Installed Flatpak certification remains open. Windows stays on the preview SDK pending separate validation.
 
 The [implementation plan](sdk-1-plan.md) tracks the remaining gates. The
 JavaScript replay covers game logic on a local host. It cannot certify a
@@ -198,7 +201,18 @@ const off = Infuser.lifecycle.onRequest('save_now', async ({signal}) => {
 The game supplies both functions and calls `off()` to unregister.
 `environment.current()` reads the viewport, visibility, focus, language and
 browser preferences. `environment.subscribe(fn)` returns an unsubscribe
-function. Mute is unknown on this path. Gain and text scale default to 1.
+function. Await `environment.prepare()` before the first sound. Apply the
+returned mute, gain and text scale, and treat unknown mute as silent until
+the player chooses. `environment.configure({muted, gain, textScale})`
+stores per-game device preferences and reports `persisted`. Godot provides
+`prepare_environment()` and `configure_environment(muted, gain, scale)`.
+The game applies these values to its own mixer and UI.
+
+Call `input.createTracker({onReset})` once. Clear held actions in `onReset`,
+use `sample(pad, seat)` in the existing input loop for fresh button presses
+and `device(seat)` for the last deliberate input. Call `dispose()` on teardown.
+Use `await input.rasterize(prompt)` for a PNG or Godot's
+`Infuser.action_label(action, joypad)` for an InputMap label.
 
 Use `input.bind('jump', ({device, seat}) => resolveJump(device, seat))`.
 Return the current `{pad, index, label}` or a keyboard or mouse `{label}`.

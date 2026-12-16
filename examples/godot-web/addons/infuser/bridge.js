@@ -5,13 +5,34 @@
   // performance.now alone may stop during OS sleep. Fence leases with both
   // clocks, never allowing a backwards wall-clock adjustment to extend them.
   let wall = Date.now(), monotonic = performance.now();
+  const pending = new Map();
+  let next = 0;
   window.InfuserGodot = {
+    async listen(callback) {
+      const api = await sdk;
+      for (const kind of ['pause','resume','save_now','closing']) {
+        api.lifecycle?.onRequest(kind, ({reason,remaining,signal}) => new Promise(resolve => {
+          const id = ++next;
+          pending.set(id, resolve);
+          signal.addEventListener('abort', () => {
+            if (pending.delete(id)) resolve('failed');
+          }, {once:true});
+          callback(id,kind,reason,remaining);
+        }));
+      }
+    },
+    answer(id,status) {
+      pending.get(id)?.(status);
+      pending.delete(id);
+    },
     async call(id, operation, encoded, callback) {
       try {
         const args = JSON.parse(encoded);
         const api = await sdk;
         let value;
         if (operation === 'ready') value = await api.ready;
+        else if (operation === 'environment') value = await api.environment?.prepare();
+        else if (operation === 'configure') value = await api.environment?.configure(args);
         else if (operation === 'mark') value = await api.lifecycle?.mark(args.phase);
         else if (operation === 'earned') value = await api.achievements?.list();
         else if (operation === 'report_earned') value = await api.achievements?.reportEarned(args.ids, {source:args.source});

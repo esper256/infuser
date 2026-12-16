@@ -109,11 +109,56 @@ function glyphFor(device, text) {
   }
   return glyphs.get(key);
 }
+// Sample from the game's existing input loop. A new or refocused pad must
+// release a held button before it can produce an edge.
+function createTracker({onReset = () => {}} = {}) {
+  const pads = new Map();
+  const seats = new Map();
+  const owner = new AbortController();
+  const options = {signal:owner.signal};
+  function reset() {
+    pads.clear();
+    seats.clear();
+    onReset();
+  }
+  for (const name of ['blur','pagehide','gamepaddisconnected','gamepadconnected']) window.addEventListener(name, reset, options);
+  for (const name of ['freeze','resume','visibilitychange']) document.addEventListener(name, reset, options);
+  window.addEventListener('keydown', e => {
+    if (!e.repeat && !e.isComposing) seats.set(0,'keyboard');
+  }, options);
+  window.addEventListener('pointerdown', e => seats.set(0,e.pointerType === 'touch' ? 'touch' : 'mouse'), options);
+  return {
+    device: (seat = 0) => seats.get(seat) ?? null,
+    sample(pad, seat = 0) {
+      if (owner.signal.aborted || document.hidden || !document.hasFocus() || !pad?.connected) return [];
+      const before = pads.get(pad.index);
+      const buttons = Array.from(pad.buttons, button => button.pressed);
+      pads.set(pad.index,{id:pad.id,buttons,seat});
+      if (!before || before.id !== pad.id || before.seat !== seat) return [];
+      const pressed = [];
+      buttons.forEach((value,i) => { if (value && !before.buttons[i]) pressed.push(i); });
+      if (pressed.length) seats.set(seat,'gamepad');
+      return pressed;
+    },
+    dispose() { owner.abort(); reset(); }
+  };
+}
 export const input = Object.freeze({
+  createTracker,
   bind(action, resolveBinding) {
     if (typeof action !== 'string' || !action || typeof resolveBinding !== 'function') throw new TypeError('Expected action and binding resolver');
     bindings.set(action,resolveBinding);
     return () => { if (bindings.get(action) === resolveBinding) bindings.delete(action); };
+  },
+  async rasterize(prompt, size = 64) {
+    if (!prompt?.glyph || !Number.isInteger(size) || size < 16 || size > 512) return null;
+    const image = new Image();
+    image.src = prompt.glyph;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    canvas.getContext('2d').drawImage(image,0,0,size,size);
+    return canvas.toDataURL('image/png');
   },
   prompt(action, {device,seat = 0} = {}) {
     const binding = bindings.get(action)?.({device,seat});
@@ -127,6 +172,33 @@ export const input = Object.freeze({
   }
 });
 
+// Read preferences explicitly before starting audio. These are device settings,
+// independent of voice and chat. Never use them for durable player progress.
+const preferenceKey = 'infuser.environment.v1';
+let preferences = {muted:null,gain:1,textScale:1};
+function applyPreferences(value) {
+  const {muted,gain,textScale} = value;
+  if (typeof muted !== 'boolean' || !Number.isFinite(gain) || gain < 0 || gain > 1 ||
+      !Number.isFinite(textScale) || textScale < 0.5 || textScale > 3) throw new TypeError('Invalid audio or text settings');
+  preferences = {muted,gain,textScale};
+  window.dispatchEvent(new Event('infuser-preferences'));
+}
+let initialPreferences;
+function prepare() {
+  if (!initialPreferences) initialPreferences = (async () => {
+    try {
+      const saved = await device.get(preferenceKey);
+      applyPreferences(saved ?? {...preferences,muted:false});
+    } catch { /* Unknown remains explicit when local storage cannot be read. */ }
+  })();
+  return initialPreferences.then(snapshot);
+}
+async function configure(patch) {
+  await prepare();
+  applyPreferences({...preferences,muted:preferences.muted ?? false,...patch});
+  try { return await device.set(preferenceKey,preferences); }
+  catch { return {persisted:false}; }
+}
 const motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
 const contrast = globalThis.matchMedia?.('(prefers-contrast: more)');
 let suspended = false;
@@ -134,14 +206,14 @@ function snapshot() {
   return {
     visible:globalThis.document ? !document.hidden : null,
     focused:globalThis.document?.hasFocus?.() ?? null,
-    suspended, muted:null, gain:1, textScale:1,
+    suspended, ...preferences,
     locale:globalThis.navigator?.language || null,
     reducedMotion:motion?.matches ?? null, highContrast:contrast?.matches ?? null,
     rect:{x:0,y:0,width:window.innerWidth ?? 0,height:window.innerHeight ?? 0}
   };
 }
 export const environment = Object.freeze({
-  current:snapshot,
+  current:snapshot, prepare, configure,
   subscribe(listener) {
     if (typeof listener !== 'function') throw new TypeError('Expected a change listener');
     let previous = JSON.stringify(snapshot());
@@ -154,7 +226,7 @@ export const environment = Object.freeze({
       previous = key;
       listener(current);
     };
-    for (const name of ['resize','focus','blur','languagechange','infuser-suspension']) window.addEventListener(name,change,{signal});
+    for (const name of ['resize','focus','blur','languagechange','infuser-suspension','infuser-preferences']) window.addEventListener(name,change,{signal});
     document.addEventListener('visibilitychange',change,{signal});
     motion?.addEventListener('change',change,{signal});
     contrast?.addEventListener('change',change,{signal});

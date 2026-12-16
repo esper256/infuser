@@ -30,6 +30,8 @@ export async function browserJourney(url, transport) {
     assert.ok(response.headers()['content-security-policy']);
     const frame = await (await page.waitForSelector('#game')).contentFrame();
     await frame.waitForFunction(()=>window.Infuser?.lifecycle);
+    await frame.locator('body').focus();
+    await frame.evaluate(()=>window.focus());
     const result = await frame.evaluate(async()=>{
       const api = window.Infuser;
       const context = await api.ready;
@@ -51,6 +53,21 @@ export async function browserJourney(url, transport) {
       const image = new Image();
       image.src = first.glyph;
       await image.decode();
+      if (!(await api.input.rasterize(first)).startsWith('data:image/png')) throw Error('missing raster');
+      await api.environment.prepare();
+      await api.environment.configure({muted:true,gain:0.25,textScale:1.25});
+      const settings=api.environment.current();
+      if (!settings.muted || settings.gain!==0.25 || settings.textScale!==1.25) throw Error('environment');
+      const tracker=api.input.createTracker();
+      const button={pressed:true};
+      const sample=()=>tracker.sample({index:0,id:'pad',connected:true,buttons:[button]},1);
+      window.focus();
+      if (sample().length) throw Error('connect press');
+      button.pressed=false; sample(); button.pressed=true;
+      if (sample()[0]!==0 || tracker.device(1)!=='gamepad') throw Error('fresh press');
+      window.dispatchEvent(new Event('blur'));
+      if (sample().length || tracker.device(1)) throw Error('blur');
+      tracker.dispose();
       index = 1;
       const second = api.input.prompt('jump',{device:'gamepad'});
       pad.mapping = '';

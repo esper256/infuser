@@ -13,7 +13,7 @@ use std::{
     process::Child,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -35,7 +35,57 @@ const OPS: &[&str] = &[
     "report_best",
 ];
 
+// Visit expiry comes from the authenticated heartbeat. Advisory requests
+// cannot extend the lease. A new expiry starts a new sequence.
+#[derive(Default)]
+struct VisitRequests {
+    expiry: u64,
+    saved: bool,
+    closing: bool,
+    id: u64,
+    pending: Option<(u64, u64)>,
+}
+impl VisitRequests {
+    fn next(&mut self, expiry: u64, now: u64) -> Option<Value> {
+        if expiry != self.expiry {
+            *self = Self {
+                expiry,
+                id: self.id,
+                ..Self::default()
+            };
+        }
+        let left = expiry.saturating_mul(1000).saturating_sub(now);
+        if self.pending.is_some_and(|(_, end)| end > now) || left == 0 || left > 60000 {
+            return None;
+        }
+        let (kind, budget) = if !self.saved && left > 1500 {
+            self.saved = true;
+            ("save_now", 3000.min(left - 1000))
+        } else if !self.closing && left <= 4000 {
+            self.closing = true;
+            ("closing", 750.min(left))
+        } else {
+            return None;
+        };
+        self.id += 1;
+        self.pending = Some((self.id, now + budget));
+        Some(
+            json!({"op":"request","kind":kind,"reason":"visit","id":self.id,"deadline":now+budget}),
+        )
+    }
+    fn acknowledge(&mut self, id: u64, status: Option<&str>) {
+        if matches!(
+            status,
+            Some("completed" | "declined" | "unsupported" | "failed")
+        ) && self.pending.is_some_and(|(current, _)| id == current)
+        {
+            self.pending = None;
+        }
+    }
+}
+
 pub(super) struct Pipes {
+    expiry: Arc<AtomicU64>,
     name: String,
     paths: [tempfile::TempPath; 2],
     rx: File,
@@ -75,6 +125,7 @@ impl Pipes {
         let (incoming, tx) = fifo(&name, "in", OFlags::RDWR)?;
         Ok(Self {
             name,
+            expiry: Arc::default(),
             paths: [outgoing, incoming],
             rx,
             tx,
@@ -91,6 +142,7 @@ impl Pipes {
         let mut input = child.stdin.take().expect("piped SDK input");
         let origin = launch.game_origin.clone();
         let token = launch.token.clone();
+        let expiry = self.expiry.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         let worker = thread::spawn(move || -> Result<()> {
@@ -100,7 +152,11 @@ impl Pipes {
             drop(input);
             self.serve(http, origin, token, namespace, secret, &stopped)
         });
-        Broker { stop, worker }
+        Broker {
+            stop,
+            worker,
+            expiry,
+        }
     }
 
     fn serve(
@@ -112,6 +168,7 @@ impl Pipes {
         secret: String,
         stopped: &AtomicBool,
     ) -> Result<()> {
+        let mut visits = VisitRequests::default();
         let mut paths = Some(self.paths);
         let mut rx = self.rx;
         let mut tx = self.tx;
@@ -159,6 +216,15 @@ impl Pipes {
                 }
                 continue;
             }
+            if paths.is_none() && self.expiry.load(Ordering::Relaxed) > 0 {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_millis() as u64;
+                if let Some(message) = visits.next(self.expiry.load(Ordering::Relaxed), now) {
+                    frame(&mut outgoing, &message)?;
+                    continue;
+                }
+            }
             // Wake immediately on input or EOF and avoid spinning between SDK calls.
             if !wait_for(&rx, PollFlags::IN, if calls.is_empty() { 250 } else { 5 })? {
                 continue;
@@ -189,6 +255,10 @@ impl Pipes {
                         &mut outgoing,
                         &json!({"version":1,"id":0,"namespace":namespace,"ops":OPS,"max_pending":MAX_PENDING}),
                     )?;
+                    continue;
+                }
+                if op == "result" {
+                    visits.acknowledge(id, msg["status"].as_str());
                     continue;
                 }
                 if op == "cancel" {
@@ -243,10 +313,14 @@ struct Call {
 }
 
 pub(super) struct Broker {
+    expiry: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     worker: JoinHandle<Result<()>>,
 }
 impl super::ConnectionHealth for Broker {
+    fn visit_expiry(&self, seconds: u64) {
+        self.expiry.store(seconds, Ordering::Relaxed);
+    }
     fn disconnected(&self) -> bool {
         self.worker.is_finished()
     }
@@ -408,6 +482,24 @@ fn answer(request: reqwest::blocking::RequestBuilder, context: bool) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cutoff_requests_are_bounded_and_never_extend_a_visit() {
+        let mut requests = VisitRequests::default();
+        assert!(requests.next(120, 0).is_none());
+        let save = requests.next(120, 117000).unwrap();
+        assert_eq!(save["kind"], "save_now");
+        assert_eq!(save["deadline"], 119000);
+        requests.acknowledge(2, Some("completed"));
+        assert!(requests.next(120, 117010).is_none());
+        requests.acknowledge(1, Some("failed"));
+        assert_eq!(requests.next(120, 117020).unwrap()["kind"], "closing");
+        assert!(requests.next(120, 119900).is_none());
+        assert!(requests.next(120, 120000).is_none());
+        assert_eq!(requests.next(180, 120000).unwrap()["id"], 3);
+        assert!(requests.next(180, 130000).is_none());
+        assert_eq!(requests.next(180, 179800).unwrap()["deadline"], 180000);
+    }
 
     #[test]
     fn bounded_frames_survive_split_header_and_payload() {

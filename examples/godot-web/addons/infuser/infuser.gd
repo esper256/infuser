@@ -8,6 +8,28 @@ class Pending:
 
 var _bridge: JavaScriptObject
 var _callback: JavaScriptObject
+var _requests: JavaScriptObject
+var _handlers := {}
+
+func on_request(kind: String, handler: Callable) -> Callable:
+	if kind not in ["pause", "resume", "save_now", "closing"] or not handler.is_valid():
+		return Callable()
+	_handlers[kind] = handler
+	return func():
+		if _handlers.get(kind) == handler:
+			_handlers.erase(kind)
+
+func _handle(kind: String, reason: String, remaining: int) -> String:
+	var handler: Callable = _handlers.get(kind, Callable())
+	if not handler.is_valid():
+		return "unsupported"
+	var status: Variant = await handler.call(reason, remaining)
+	return status if status in ["completed", "declined", "unsupported", "failed"] else "failed"
+
+func _host_request(args: Array) -> void:
+	var status := await _handle(str(args[1]), str(args[2]), int(args[3]))
+	_bridge.call("answer", args[0], status)
+
 var _pending: Dictionary = {}
 var _sequence := 0
 const PlayPipe = preload("res://addons/infuser/play_pipe.gd")
@@ -20,9 +42,12 @@ func _ready() -> void:
 		JavaScriptBridge.eval(FileAccess.get_file_as_string("res://addons/infuser/bridge.js"), true)
 		_bridge = JavaScriptBridge.get_interface("InfuserGodot")
 		_callback = JavaScriptBridge.create_callback(_completed)
+		_requests = JavaScriptBridge.create_callback(_host_request)
+		_bridge.call("listen", _requests)
 	# A pipe launch never falls back to direct HTTPS.
 	elif OS.has_environment("INFUSER_SDK_PIPE"):
 		_pipe = PlayPipe.new()
+		_pipe.handle = _handle
 		add_child(_pipe)
 	else:
 		var path := OS.get_environment("INFUSER_LAUNCH_FILE")
@@ -167,3 +192,58 @@ func decode_binary(file: Variant) -> Dictionary:
 	if Marshalls.raw_to_base64(bytes) != encoded:
 		return {"ok": false, "error": "Invalid binary save. Keep the existing local file."}
 	return {"ok": true, "value": bytes}
+
+## Read the current action map after every rebind. Prefer the engine's label
+## when a device does not have a known face-button mapping.
+func action_label(action: StringName, joypad: int = -1) -> String:
+	for event in InputMap.action_get_events(action):
+		if joypad < 0 and (event is InputEventKey or event is InputEventMouseButton):
+			return event.as_text()
+		if joypad >= 0 and event is InputEventJoypadButton and event.device in [-1, joypad]:
+			var index: int = event.button_index
+			if Input.is_joy_known(joypad) and index >= 0 and index < 4:
+				var id := Input.get_joy_name(joypad).to_lower()
+				if "dualshock" in id or "dualsense" in id or "playstation" in id or "ps5" in id or "ps4" in id:
+					return ["×","○","□","△"][index]
+				if "nintendo" in id or "switch" in id:
+					return ["B","A","Y","X"][index]
+				if "xbox" in id:
+					return ["A","B","X","Y"][index]
+				return ["South","East","West","North"][index]
+			return event.as_text()
+	return ""
+
+## Call after ready and before starting audio. Native settings live only in
+## the isolated user directory. The web player owns web device preferences.
+var _prefs := {"muted":false, "gain":1.0, "textScale":1.0}
+const SETTINGS := "user://infuser-preferences.json"
+
+func prepare_environment() -> Dictionary:
+	if _bridge != null:
+		var result := await call_api("environment")
+		if result.ok and result.value.has("gain"):
+			return result.value
+	elif _pipe != null and not _pipe.ops.is_empty() and FileAccess.file_exists(SETTINGS):
+		var value: Variant = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS))
+		if value is Dictionary and value.get("muted") is bool and value.get("gain") is float and value.get("textScale") is float:
+			_prefs = {"muted":value.muted, "gain":clampf(value.gain,0,1), "textScale":clampf(value.textScale,0.5,3)}
+	var size := get_viewport().get_visible_rect().size
+	var current := _prefs.duplicate()
+	current.merge({"visible":get_window().visible, "focused":get_window().has_focus(), "locale":OS.get_locale().replace("_","-"), "rect":{"x":0,"y":0,"width":size.x,"height":size.y}, "reducedMotion":null, "highContrast":null, "suspended":get_tree().paused})
+	return current
+
+func configure_environment(muted: bool, gain: float, text_scale: float) -> bool:
+	if not is_finite(gain) or not is_finite(text_scale):
+		return false
+	_prefs = {"muted":muted, "gain":clampf(gain,0,1), "textScale":clampf(text_scale,0.5,3)}
+	if _bridge != null:
+		var result := await call_api("configure", _prefs)
+		return result.ok and result.value.get("persisted", false)
+	if _pipe == null or _pipe.ops.is_empty() or _pipe.closed:
+		return false
+	var file := FileAccess.open(SETTINGS, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(JSON.stringify(_prefs))
+	file.flush()
+	return file.get_error() == OK
