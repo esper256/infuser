@@ -1045,6 +1045,7 @@ pub fn router(platform: Platform) -> Router {
         .route("/_infuser/peers.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript")],include_str!("../sdk/peers.js")) }))
         .route("/_infuser/client-updates.js",get(|h: HeaderMap| async move { conditional::static_asset(&h, "text/javascript", include_bytes!("../web/client-updates.js")) }))
         .route("/_infuser/play", get(player))
+        .route("/_infuser/sdk-requests.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript")],include_str!("../web/sdk-requests.js")) }))
         .route("/_infuser/player.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript")],include_str!("../web/game-player.js")) }))
         .route("/_infuser/player.css", get(|| async { ([(header::CONTENT_TYPE,"text/css")],include_str!("../web/game-player.css")) }))
         .route("/_infuser/proxy-auth", get(proxy_auth))

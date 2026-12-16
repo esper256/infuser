@@ -47,6 +47,9 @@ jobs:
         run: cargo test --locked
       - name: Replay frozen game through SDK upgrade and rollback
         if: matrix.check == 'fast-tests'
+        env:
+          INFUSER_SDK_BROWSER: '1'
+          INFUSER_PLAYWRIGHT: ${{ github.workspace }}/services/peerjs/node_modules/playwright/index.mjs
         run: bash tests/sdk_changeover.sh
       - name: Fast SDK and theme journeys
         if: ${{ !cancelled() && matrix.check == 'fast-tests' }}

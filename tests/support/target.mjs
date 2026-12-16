@@ -94,6 +94,14 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   assert.deepEqual((await game.saves.load('progress')).data.medals,['forest_win']);
   if (active) assert.deepEqual((await list()).ids,['forest_win','start']);
   await game.leave();
+  if (active && process.env.INFUSER_SDK_BROWSER==='1') {
+    const {browserJourney} = await import('./target_browser.mjs');
+    const {url} = await json('/api/apps/'+app_id+'/launch',post({}));
+    await browserJourney(url,transport);
+    game = await launch();
+    assert.deepEqual((await game.saves.load('exit')).data,['save_now','closing']);
+    await game.leave();
+  }
   features['bests.v1'].items[0].rules = 2;
   await stage('changed');
   assert.equal((await call('POST','changed/publish',{})).status,409);

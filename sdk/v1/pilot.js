@@ -1,5 +1,9 @@
 // Appended to v1.js only by pilot hosts. No new eager imports for older games.
 let discovery;
+const inFlight = new Set();
+sessionDenials.addEventListener('denied', () => {
+  for (const controller of inFlight) controller.abort();
+});
 ready.then(context => { discovery = context.capabilities?.sdk; }, () => {});
 export function supports(name) {
   return !stopped && discovery?.capabilities?.includes(name) === true;
@@ -7,8 +11,11 @@ export function supports(name) {
 async function optionalCall(feature, path, body) {
   if (stopped) return {status:'rejected',code:'session_ended'};
   if (!supports(feature)) return {status:'unavailable'};
+  const controller = new AbortController();
+  inFlight.add(controller);
+  const timeout = setTimeout(() => controller.abort(),5000);
   try {
-    const options = {signal:AbortSignal.timeout(5000), redirect:'error'};
+    const options = {signal:controller.signal, redirect:'error'};
     if (body) Object.assign(options, {
       method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
     });
@@ -19,6 +26,9 @@ async function optionalCall(feature, path, body) {
     if ([401,403].includes(error.status)) return {status:'rejected',code:'access_denied'};
     if ([400,413,422].includes(error.status)) return {status:'rejected',code:'invalid_input'};
     return {status:'retryable',code:error.status === 429 ? 'rate_limit' : 'unconfirmed'};
+  } finally {
+    clearTimeout(timeout);
+    inFlight.delete(controller);
   }
 }
 export const achievements = Object.freeze({
@@ -35,10 +45,122 @@ export const bests = Object.freeze({
     return optionalCall('bests.v1', 'bests/v1/' + encodeURIComponent(id), {value, rules, source});
   }
 });
+const handlers = new Map();
+const actions = ['pause','resume','save_now','closing'];
+ready.then(context => {
+  const launch = context.diagnostic_launch;
+  if (!launch || !window.parent || window.parent === window || context.manifest?.sdk?.target !== 1) return;
+  let latest = 0;
+  window.addEventListener('message', async event => {
+    if (stopped || event.source !== window.parent || event.origin !== location.origin) return;
+    const data = event.data;
+    if (data?.type !== 'infuser-request' || data.launch !== launch ||
+        !Number.isSafeInteger(data.id) || data.id <= latest || !actions.includes(data.kind) ||
+        !['visibility','library','update','visit'].includes(data.reason)) return;
+    if (!Number.isSafeInteger(data.deadline)) return;
+    const remaining = data.deadline - Date.now();
+    if (!Number.isFinite(remaining) || remaining <= 0 || remaining > 5000) return;
+    latest = data.id;
+    const handler = handlers.get(data.kind);
+    let status = 'unsupported';
+    if (handler) {
+      const signal = AbortSignal.timeout(remaining);
+      try {
+        status = await handler({reason:data.reason, remaining, signal});
+        if (!['completed','declined','unsupported','failed'].includes(status)) status = 'failed';
+      } catch { status = 'failed'; }
+      if (signal.aborted || stopped || Date.now() >= data.deadline) return;
+    }
+    window.parent.postMessage({type:'infuser-request-result',launch,id:data.id,status},location.origin);
+  });
+  window.parent.postMessage({type:'infuser-requests-ready',launch},location.origin);
+}, () => {});
 export const lifecycle = Object.freeze({
+  onRequest(kind, handler) {
+    if (!actions.includes(kind) || typeof handler !== 'function') throw new TypeError('Invalid lifecycle handler');
+    handlers.set(kind, handler);
+    return () => { if (handlers.get(kind) === handler) handlers.delete(kind); };
+  },
   async mark(phase) {
     if (!['interactive','gameplay'].includes(phase)) return {status:'rejected',code:'invalid_input'};
     return optionalCall('lifecycle.v1', 'lifecycle/v1/' + phase, {});
   }
 });
 Object.assign(Infuser, {supports, achievements, bests, lifecycle});
+
+// Read the game's actual binding on every request, including after a remap.
+// A glyph is an image source. The game owns presentation and input handling.
+const bindings = new Map();
+const faceNames = new Map([['×','Cross'],['○','Circle'],['□','Square'],['△','Triangle']]);
+const glyphs = new Map();
+function glyphFor(device, text) {
+  if (!/^[a-zA-Z0-9×○□△]{1,5}$/.test(text)) return null;
+  const key = device + '/' + text;
+  if (!glyphs.has(key)) {
+    const rim = device === 'gamepad' ? '<circle cx="32" cy="32" r="28"/>' :
+      '<rect x="3" y="9" width="58" height="46" rx="10"/>';
+    const size = Math.min(36, Math.floor(70 / text.length));
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">' +
+      '<g stroke="#ffffff" stroke-width="4" fill="#192630">' + rim + '</g>' +
+      '<text x="32" y="33" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" ' +
+      'font-weight="bold" font-size="' + size + '" fill="#ffffff">' + text + '</text></svg>';
+    if (glyphs.size >= 128) glyphs.clear();
+    glyphs.set(key,'data:image/svg+xml,' + encodeURIComponent(svg));
+  }
+  return glyphs.get(key);
+}
+export const input = Object.freeze({
+  bind(action, resolveBinding) {
+    if (typeof action !== 'string' || !action || typeof resolveBinding !== 'function') throw new TypeError('Expected action and binding resolver');
+    bindings.set(action,resolveBinding);
+    return () => { if (bindings.get(action) === resolveBinding) bindings.delete(action); };
+  },
+  prompt(action, {device,seat = 0} = {}) {
+    const binding = bindings.get(action)?.({device,seat});
+    if (!binding) return null;
+    const face = device === 'gamepad' ? gamepads.faceButton(binding.pad,binding.index) : null;
+    const text = face || binding.label;
+    if (typeof text !== 'string' || !text) return null;
+    const accessibleLabel = face ? (faceNames.get(face) || face) + ' button' : (binding.accessibleLabel || text);
+    const glyph = face || ['keyboard','mouse'].includes(device) ? glyphFor(device,text) : null;
+    return {glyph, text, accessibleLabel};
+  }
+});
+
+const motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+const contrast = globalThis.matchMedia?.('(prefers-contrast: more)');
+let suspended = false;
+function snapshot() {
+  return {
+    visible:globalThis.document ? !document.hidden : null,
+    focused:globalThis.document?.hasFocus?.() ?? null,
+    suspended, muted:null, gain:1, textScale:1,
+    locale:globalThis.navigator?.language || null,
+    reducedMotion:motion?.matches ?? null, highContrast:contrast?.matches ?? null,
+    rect:{x:0,y:0,width:window.innerWidth ?? 0,height:window.innerHeight ?? 0}
+  };
+}
+export const environment = Object.freeze({
+  current:snapshot,
+  subscribe(listener) {
+    if (typeof listener !== 'function') throw new TypeError('Expected a change listener');
+    let previous = JSON.stringify(snapshot());
+    const owner = new AbortController();
+    const {signal} = owner;
+    const change = () => {
+      const current = snapshot();
+      const key = JSON.stringify(current);
+      if (key === previous) return;
+      previous = key;
+      listener(current);
+    };
+    for (const name of ['resize','focus','blur','languagechange','infuser-suspension']) window.addEventListener(name,change,{signal});
+    document.addEventListener('visibilitychange',change,{signal});
+    motion?.addEventListener('change',change,{signal});
+    contrast?.addEventListener('change',change,{signal});
+    return () => owner.abort();
+  }
+});
+globalThis.document?.addEventListener('freeze', () => { suspended = true; window.dispatchEvent(new Event('infuser-suspension')); });
+globalThis.document?.addEventListener('resume', () => { suspended = false; window.dispatchEvent(new Event('infuser-suspension')); });
+Object.assign(Infuser, {environment,input});

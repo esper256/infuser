@@ -440,6 +440,17 @@ try{
   const deviceUrl=deviceRelayUrl(session);
   const deviceSettled=deviceUrl?openDeviceRelay(deviceUrl):Promise.resolve(null);
 
+  let requests;
+  if(session.manifest?.sdk?.target===1 && session.diagnostic_launch){
+    try{
+      const {connectRequests}=await import('/_infuser/sdk-requests.js');
+      requests=connectRequests(game,session.diagnostic_launch);
+    }catch{/* An unavailable optional bridge cannot prevent play. */}
+  }
+  async function prepareExit(reason){
+    await requests.request('save_now',reason,3000);
+    if(!sessionEnded)await requests.request('closing',reason,750);
+  }
   const muteChat=document.getElementById('chat-mute');
   let chatFrame;
   function startChatOverlay(){
@@ -472,7 +483,16 @@ try{
   gameOrientation = session.manifest.orientation === 'portrait' ? 'portrait' : 'landscape';
   syncOrientation();
   title.textContent=session.manifest.title;document.title=session.manifest.title+' · Infuser';
-  document.getElementById('library').href=session.library_url;
+  const libraryLink=document.getElementById('library');
+  libraryLink.href=session.library_url;
+  if(requests)libraryLink.addEventListener('click',async event=>{
+    if(sessionEnded||event.button||event.ctrlKey||event.altKey||event.shiftKey||event.metaKey)return;
+    event.preventDefault();
+    if(reloading)return;
+    reloading=true;
+    await prepareExit('library');
+    location.assign(session.library_url);
+  });
   document.getElementById('guest').hidden=!session.guest;
   const pathLabel=document.getElementById('path');
   const showPath=label=>{
@@ -559,7 +579,7 @@ try{
   function endSession({status:httpStatus, reason, message}){
     const linkReason=reason?denialLinkReasons.get(reason):heartbeatEndReasons.get(httpStatus);
     if(sessionEnded)return;
-    sessionEnded=true;tabNotice.hidden=true;
+    sessionEnded=true;requests?.close();tabNotice.hidden=true;
     chatFrame?.remove();muteChat.hidden=true;
     deviceFrame?.remove();deviceFrame=null;relayLive=false;
     diagnostics?.link('launch').set('ended',linkReason,{status:httpStatus});
@@ -588,7 +608,9 @@ try{
     if(!state || reloading)return;
     const action=clientUpdateAction(stamp,state);
     if(action==='reload'){
-      reloading=true;diagnostics?.markUpdate();location.reload();
+      reloading=true;diagnostics?.markUpdate();
+      if(requests)void prepareExit('update').then(()=>{if(!sessionEnded)location.reload();});
+      else location.reload();
     }else if(platformUpdate!==(action==='available')){
       platformUpdate=action==='available';updateNotice();
     }
@@ -625,7 +647,7 @@ try{
     syncResolutionButton();
     game.hidden=false;fitViewport();game.src='/'+location.search;
   if(session.visit){
-    let checking=false;
+    let checking=false,saveRequested=false;
     async function check(){
       if(sessionEnded||checking)return;checking=true;
       try{
@@ -639,6 +661,9 @@ try{
           const state=await r.json();if(sessionEnded)return;
           if(state.visit){
             const left=Math.ceil((state.visit.expires_at-Date.now()/1000)/60);
+            if(requests && !saveRequested && left<=1 && state.visit.expires_at*1000-Date.now()>4000){
+              saveRequested=true;void requests.request('save_now','visit',3000);
+            }
             visitMessage=left<=5?`Visit ends in ${Math.max(0,left)} min. Save your progress.`:'';
             message('');
           }

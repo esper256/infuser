@@ -12,7 +12,7 @@ globalThis.clearInterval=id=>timers.delete(id);
 function transport(path,{method='GET',headers={},body}={}){
  return new Promise((resolve,reject)=>{
   const request=http.request(endpoint+path,{method,headers},response=>{
-   const chunks=[];response.on('data',chunk=>chunks.push(chunk));response.on('end',()=>resolve(new Response(Buffer.concat(chunks),{status:response.statusCode,headers:response.headers})));
+   const chunks=[];response.on('data',chunk=>chunks.push(chunk));response.on('end',()=>resolve(new Response([204,304].includes(response.statusCode)?null:Buffer.concat(chunks),{status:response.statusCode,headers:response.headers})));
   });request.on('error',reject);request.end(body);
  });
 }

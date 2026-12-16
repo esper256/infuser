@@ -148,3 +148,37 @@ records that expire on replacement, discard or promotion.
 The [implementation plan](sdk-1-plan.md) tracks the remaining gates. The
 JavaScript replay covers game logic on a local host. It cannot certify a
 playable route, a physical controller or an installed desktop client.
+
+### Web pilot integration
+
+Register handlers before accepting player input. The player may request
+`pause` and `resume` on visibility changes, `save_now` near a visit cutoff
+and `save_now` followed by `closing` before an in-player return to the Library
+or planned reload. Each handler receives `reason`, milliseconds `remaining`
+and an abort `signal`. Return `completed`, `declined`, `unsupported` or `failed`.
+Only return `completed` for a confirmed save. A game already paused by the
+player should decline a pause request. No request is guaranteed on tab close,
+crash or revocation.
+
+```js
+const off = Infuser.lifecycle.onRequest('save_now', async ({signal}) => {
+  if (!canSaveSafely()) return 'declined';
+  const result = await commitCurrentCheckpoint(signal);
+  return result.status === 'saved' ? 'completed' : 'failed';
+});
+```
+
+The game supplies both functions and calls `off()` to unregister.
+`environment.current()` reads the viewport, visibility, focus, language and
+browser preferences. `environment.subscribe(fn)` returns an unsubscribe
+function. Mute is unknown on this path. Gain and text scale default to 1.
+
+Use `input.bind('jump', ({device, seat}) => resolveJump(device, seat))`.
+Return the current `{pad, index, label}` or a keyboard or mouse `{label}`.
+`input.prompt('jump', {device: 'gamepad', seat: 0})` resolves the current
+mapping every time. Render the optional SVG image source with its
+`accessibleLabel`, falling back to `text` when the image is absent. The
+game decides when to show prompts. The pilot does not draw an overlay.
+
+Run the changeover script with `INFUSER_SDK_BROWSER=1` and the repository's
+Playwright setup to include the Chromium player test under the server's CSP.

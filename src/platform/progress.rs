@@ -178,55 +178,62 @@ impl Database {
             allowed == 1,
             fault(429, "Too many SDK calls. Retry in a minute.")
         );
-        if let Operation::Mark(phase) = op {
-            ensure!(
-                matches!(phase.as_str(), "interactive" | "gameplay"),
-                fault(422, "Unknown launch phase.")
-            );
-            tx.execute(
-                "INSERT OR IGNORE INTO sdk_milestones VALUES(?1,?2,?3)",
-                params![id, phase, now()],
-            )?;
-            tx.commit()?;
-            return Ok(json!({"status":"accepted"}));
-        }
-        if l.guest || !cfg!(feature = "sdk-records") {
-            return Ok(json!({"status":"unavailable"}));
-        }
-        let beta = if d.launch_is_beta(&l) {
-            ensure!(
-                d.held_build(&l.app) == Some(&l.build) && d.beta_owner(&l.app, &l.email),
-                fault(403, "This beta ended.")
-            );
-            l.build.as_str()
-        } else {
-            ""
-        };
-        let player = d.player_id(&l.email);
-        let scope = params![l.app, l.runtime_id(), beta, player];
-        let f = &sdk.features;
-        let value = match op {
-            Operation::Mark(_) => unreachable!(),
-            Operation::Earned | Operation::Report(..) if f.awards.is_none() => {
-                return Err(fault(422, "No achievement catalog."));
-            }
-            Operation::Earned => {
-                let mut q=tx.prepare("SELECT id FROM sdk_progress WHERE app=?1 AND deployment=?2 AND beta=?3 AND player=?4 AND kind='award' ORDER BY id")?;
-                let ids = q
-                    .query_map(scope, |r| r.get::<_, String>(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                json!({"status":"ok","ids":ids})
-            }
-            Operation::Report(ids, source) => {
+        // Keep the rate charge even if an invalid batch rolls back.
+        tx.execute_batch("SAVEPOINT sdk_call")?;
+        let result = (|| -> Result<Value> {
+            if let Operation::Mark(phase) = op {
                 ensure!(
-                    ids.len() <= crate::sdk_contract::catalog::MAX_AWARDS,
-                    fault(422, "Too many achievements.")
+                    matches!(phase.as_str(), "interactive" | "gameplay"),
+                    fault(422, "Unknown launch phase.")
                 );
-                let mut added = Vec::new();
-                for key in ids {
-                    let current = f.awards().iter().any(|a| a.id == key);
-                    ensure!(current || (matches!(source,Source::Restore) && tx.query_row("SELECT EXISTS(SELECT 1 FROM sdk_catalog WHERE app=?1 AND kind='award' AND id=?2)",params![l.app,key],|r|r.get::<_,bool>(0))?),fault(422,"Unknown achievement."));
-                    let inserted = tx.execute(
+                tx.execute(
+                    "INSERT OR IGNORE INTO sdk_milestones VALUES(?1,?2,?3)",
+                    params![id, phase, now()],
+                )?;
+                return Ok(json!({"status":"accepted"}));
+            }
+            if l.guest || !cfg!(feature = "sdk-records") {
+                return Ok(json!({"status":"unavailable"}));
+            }
+            let beta = if d.launch_is_beta(&l) {
+                ensure!(
+                    d.held_build(&l.app) == Some(&l.build) && d.beta_owner(&l.app, &l.email),
+                    fault(403, "This beta ended.")
+                );
+                l.build.as_str()
+            } else {
+                ""
+            };
+            let player = d.player_id(&l.email);
+            let scope = params![l.app, l.runtime_id(), beta, player];
+            let f = &sdk.features;
+            let value = match op {
+                Operation::Mark(_) => unreachable!(),
+                Operation::Earned | Operation::Report(..) if f.awards.is_none() => {
+                    return Err(fault(422, "No achievement catalog."));
+                }
+                Operation::Earned => {
+                    let mut q=tx.prepare("SELECT id FROM sdk_progress WHERE app=?1 AND deployment=?2 AND beta=?3 AND player=?4 AND kind='award' ORDER BY id")?;
+                    let ids = q
+                        .query_map(scope, |r| r.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    json!({"status":"ok","ids":ids})
+                }
+                Operation::Report(ids, source) => {
+                    ensure!(
+                        ids.len() <= crate::sdk_contract::catalog::MAX_AWARDS,
+                        fault(422, "Too many achievements.")
+                    );
+                    let mut added = Vec::new();
+                    for key in ids {
+                        let current = f.awards().iter().any(|a| a.id == key);
+                        if !current {
+                            let retired=matches!(source,Source::Restore) && tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM sdk_catalog WHERE app=?1 AND kind='award' AND id=?2)",
+                            params![l.app,key], |r|r.get::<_,bool>(0))?;
+                            ensure!(retired, fault(422, "Unknown achievement."));
+                        }
+                        let inserted = tx.execute(
                         "INSERT OR IGNORE INTO sdk_progress VALUES(?1,?2,?3,?4,'award',?5,1,?6,?7)",
                         params![
                             l.app,
@@ -238,32 +245,39 @@ impl Database {
                             source.label()
                         ],
                     )?;
-                    if inserted == 1 && matches!(source, Source::Play) {
-                        added.push(key);
+                        if inserted == 1 && matches!(source, Source::Play) {
+                            added.push(key);
+                        }
                     }
+                    json!({"status":"recorded","added":added})
                 }
-                json!({"status":"recorded","added":added})
-            }
-            Operation::Best(key, value, rules, source) => {
-                let best = f
-                    .bests()
-                    .iter()
-                    .find(|b| b.id == key)
-                    .ok_or_else(|| fault(422, "Unknown best."))?;
-                ensure!(
-                    best.rules == rules
-                        && value.unsigned_abs() <= crate::sdk_contract::catalog::MAX_VALUE as u64,
-                    fault(422, "Invalid best value or rules.")
-                );
-                tx.execute("INSERT INTO sdk_progress VALUES(?1,?2,?3,?4,'best',?5,?6,?7,?8)
+                Operation::Best(key, value, rules, source) => {
+                    let best = f
+                        .bests()
+                        .iter()
+                        .find(|b| b.id == key)
+                        .ok_or_else(|| fault(422, "Unknown best."))?;
+                    ensure!(
+                        best.rules == rules
+                            && value.unsigned_abs()
+                                <= crate::sdk_contract::catalog::MAX_VALUE as u64,
+                        fault(422, "Invalid best value or rules.")
+                    );
+                    tx.execute("INSERT INTO sdk_progress VALUES(?1,?2,?3,?4,'best',?5,?6,?7,?8)
                     ON CONFLICT DO UPDATE SET value=excluded.value, recorded=excluded.recorded, source=excluded.source
                     WHERE CASE WHEN ?9 THEN excluded.value < value ELSE excluded.value > value END",
                     params![l.app,l.runtime_id(),beta,player,key,value,now(),source.label(),best.order==Order::Min])?;
-                let result:i64=tx.query_row("SELECT value FROM sdk_progress WHERE app=?1 AND deployment=?2 AND beta=?3 AND player=?4 AND kind='best' AND id=?5",params![l.app,l.runtime_id(),beta,player,key],|r|r.get(0))?;
-                json!({"status":"recorded","value":result})
-            }
-        };
+                    let result:i64=tx.query_row("SELECT value FROM sdk_progress WHERE app=?1 AND deployment=?2 AND beta=?3 AND player=?4 AND kind='best' AND id=?5",params![l.app,l.runtime_id(),beta,player,key],|r|r.get(0))?;
+                    json!({"status":"recorded","value":result})
+                }
+            };
+            Ok(value)
+        })();
+        if result.is_err() {
+            tx.execute_batch("ROLLBACK TO sdk_call")?;
+        }
+        tx.execute_batch("RELEASE sdk_call")?;
         tx.commit()?;
-        Ok(value)
+        result
     }
 }
