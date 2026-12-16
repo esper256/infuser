@@ -494,6 +494,39 @@ function openGameDetail(game,reaction){
     target.focus({preventScroll:true});target.scrollIntoView({block:'nearest'});
   }
 }
+function sdkUpdate(game,wasOpen){
+  const update=game.sdk_update;
+  if(update.status==='current')return el('p','SDK '+update.current+' · Up to date','sdk-update');
+  const details=el('details',undefined,'sdk-update');
+  details.open=wasOpen;
+  const deferred=update.status==='deferred';
+  details.append(el('summary',deferred?'SDK '+update.from+' · Update deferred':
+    'SDK update available · '+update.from+' → '+update.current));
+  if(deferred){details.append(el('p',update.reason));return details;}
+  const changes=el('ul');
+  for(const change of update.changes)changes.append(el('li',change));
+  const guide=el('a','Upgrade guide');
+  guide.href='https://github.com/esper256/infuser/blob/main/docs/sdk-upgrades.md#'+update.guide;
+  guide.target='_blank';guide.rel='noopener noreferrer';
+  const copy=el('button','Copy upgrade prompt');copy.type='button';
+  const status=el('p');status.setAttribute('role','status');
+  const fallback=el('textarea');fallback.readOnly=true;fallback.hidden=true;
+  fallback.setAttribute('aria-label','SDK upgrade prompt');
+  copy.onclick=async()=>{
+    const formats=[...(game.native_only?[]:['Web']),...(game.native_platforms||[])];
+    const prompt=[
+      'Upgrade Infuser game '+game.id+' on '+location.origin+' from '+update.from+' to SDK '+update.current+' (target '+update.target+').',
+      'Read '+guide.href+' and docs/agents.md in esper256/infuser first. Verify the active build and local declaration match before editing.',
+      ...update.changes,
+      'Keep the app ID, all formats ('+formats.join(', ')+'), save identifiers and existing progress. Preserve any private beta work. Never paste or commit credentials.',
+      'Use sdk init for a proposed diff, then sdk check on the built exports. Test an old save, failed load, conflict recovery, controls and launch on every format. Report gaps and ask before publishing or promoting.'
+    ].join('\n');
+    try{await navigator.clipboard.writeText(prompt);status.textContent='Copied. Paste into your game agent’s chat.';}
+    catch{fallback.value=prompt;fallback.hidden=false;fallback.focus();fallback.select();status.textContent='Copy the selected prompt.';}
+  };
+  details.append(changes,guide,copy,status,fallback);
+  return details;
+}
 function renderGameDetail(){
   if(!detailGameId)return;
   const game=library?.apps.find(g=>g.id===detailGameId),dialog=$('game-detail');
@@ -607,6 +640,7 @@ function renderGameDetail(){
     }
     info.append(metaList);
   }
+  if(game.sdk_update&&!me.inspecting)info.append(sdkUpdate(game,!!dialog.querySelector('.sdk-update[open]')));
   if(Number.isFinite(game.updated)&&game.updated>0){const time=el('time','Updated '+new Date(game.updated*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}),'game-updated');time.dateTime=new Date(game.updated*1000).toISOString();info.append(time);}
   const feedback=el('section',undefined,'game-feedback');feedback.id='game-feedback';feedback.tabIndex=-1;feedback.setAttribute('aria-labelledby','game-feedback-title');
   const heading=el('h3','Feedback');heading.id='game-feedback-title';feedback.append(heading);

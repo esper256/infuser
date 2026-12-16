@@ -96,6 +96,21 @@ try {
  async function open(){await card().locator('.game-open').click();await dialog.waitFor();}
  async function popup(action){const opening=page.waitForEvent('popup');await action();const tab=await opening;await tab.waitForURL('**/game-fixture');await tab.close();}
  await open();assert.equal(await dialog.locator('.detail-input-methods').count(),0);
+ assert.equal(await dialog.locator('.sdk-update').count(),0);
+ game.sdk_update={status:'available',from:'Legacy',current:'1.0',target:1,guide:'legacy-to-10',changes:['Check the old save.']};
+ await page.evaluate(()=>refreshTestLibrary());
+ assert.equal(await card().locator('.sdk-update').count(),0);
+ await dialog.getByText('SDK update available · Legacy → 1.0').click();
+ await dialog.getByRole('button',{name:'Copy upgrade prompt'}).click();
+ const migration=await page.evaluate(()=>navigator.clipboard.readText());
+ assert.match(migration,/firefly-drift .*from Legacy to SDK 1\.0/);
+ assert.match(migration,/sdk-upgrades\.md#legacy-to-10/);
+ assert.match(migration,/Check the old save/);
+ assert(!migration.includes(game.description));
+ game.sdk_update={status:'current',current:'1.0'};await page.evaluate(()=>refreshTestLibrary());
+ assert.match(await dialog.locator('.sdk-update').textContent(),/Up to date/);
+ assert.equal(await dialog.getByRole('button',{name:'Copy upgrade prompt'}).count(),0);
+ delete game.sdk_update;
  game.input_methods=['keyboard_mouse','gamepad'];await page.evaluate(()=>refreshTestLibrary());
  assert.equal(await dialog.locator('.detail-input-methods').textContent(),'Playable with Keyboard + mouse · Gamepad');
  assert.equal(await dialog.locator('.detail-input-methods svg[aria-hidden=true]').count(),2);

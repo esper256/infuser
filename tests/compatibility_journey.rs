@@ -661,5 +661,22 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     assert_eq!(games.len(), 1);
     assert_eq!(games[0]["title"], "Lantern Woods");
     assert_eq!(games[0]["build"], "update");
+    if infuser::sdk_contract::PILOT {
+        let update = &games[0]["sdk_update"];
+        assert_eq!(update["from"], "Preview v1");
+        assert_eq!(update["status"], "available");
+        assert_eq!(update["current"], "1.0");
+        assert_eq!(update["guide"], "preview-v1-to-10");
+    } else {
+        assert!(games[0].get("sdk_update").is_none());
+    }
+    let other = value(member("admin", Method::GET, "/api/library")).await?;
+    let card = other["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|game| game["id"] == app)
+        .unwrap();
+    assert!(card.get("sdk_update").is_none());
     Ok(())
 }
