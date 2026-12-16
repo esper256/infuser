@@ -137,6 +137,7 @@ fn migration_preview_uses_the_published_guide_without_changing_the_project() {
         ("{}", "legacy-to-10"),
         (r#"{"sdk":{"major":1,"api_major":1}}"#, "preview-v1-to-10"),
         (r#"{"native_windows":"windows"}"#, "Keep all exports"),
+        (r#"{"native_linux":"linux"}"#, "Keep all exports"),
     ] {
         std::fs::write(&config, source).unwrap();
         let output = run(

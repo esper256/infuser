@@ -23,6 +23,11 @@ export async function changeover({open,memberHeaders,json},phase) {
   const {app_id,sha} = JSON.parse(await readFile(file));
   const {sdk,context} = await open(false,'current',null,app_id);
   assert.equal(context.build_id,'frozen');
+  if (phase === 'pause' || phase === 'rollback') {
+    assert(!sdk.supports('achievements.v1'));
+    const direct = await fetch('/_infuser/api/v1/achievements/v1/earned');
+    assert.deepEqual(await direct.json(),{status:'unavailable'});
+  }
   const response = await fetch('/race.js');
   assert.equal(response.status,200);
   const game = Buffer.from(await response.arrayBuffer());

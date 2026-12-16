@@ -66,7 +66,7 @@ impl TryFrom<Declaration> for Requirement {
 }
 
 /// A preview major isn't a behavior target, even when both numbers are 1.
-pub fn migration(sdk: Option<&Requirement>, windows: bool, unity: bool) -> Value {
+pub fn migration(sdk: Option<&Requirement>, native: bool, unity: bool) -> Value {
     static CATALOG: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
         serde_json::from_str(include_str!("../sdk/migrations.json")).expect("SDK migration catalog")
     });
@@ -80,10 +80,10 @@ pub fn migration(sdk: Option<&Requirement>, windows: bool, unity: bool) -> Value
     let mut route = CATALOG["sources"][if sdk.is_some() { "preview" } else { "legacy" }].clone();
     route["current"] = current.clone();
     route["target"] = CATALOG["target"].clone();
-    if windows || unity {
+    if native || unity {
         route["status"] = json!("deferred");
-        route["reason"] = json!(if windows {
-            "Keep all exports on the existing SDK until Windows supports target 1."
+        route["reason"] = json!(if native {
+            "Keep all exports on the existing SDK until installed Infuser Play is verified for your platforms."
         } else {
             "Keep the current SDK until the Unity adapter is verified."
         });
@@ -93,11 +93,11 @@ pub fn migration(sdk: Option<&Requirement>, windows: bool, unity: bool) -> Value
     route
 }
 
-pub fn target_contract() -> Value {
-    let mut contract = json!({"status":"pilot","native":{"linux-x86_64":{"pipe":1}},"targets":[{"target":1,"major":1,"api_major":1}],
+pub fn target_contract(recommend: bool) -> Value {
+    let mut contract = json!({"status":"pilot","native":{"linux-x86_64":{"pipe":1,"status":"preview"}},"targets":[{"target":1,"major":1,"api_major":1}],
         "definitions":["achievements.v1","bests.v1"],"max_definition_bytes":catalog::MAX_BYTES,
         "max_awards":catalog::MAX_AWARDS,"max_bests":catalog::MAX_BESTS});
-    if STABLE {
+    if STABLE && recommend {
         contract["status"] = json!("stable");
         contract["recommended_target"] = json!(1);
     }
@@ -113,7 +113,7 @@ impl Requirement {
                     .is_some_and(|targets| targets.iter().any(|v| v["target"] == target
                         && v["major"] == self.major
                         && v["api_major"] == self.api_major)),
-                "host cannot retain SDK target {target}. Upgrade Infuser before publishing."
+                "host cannot retain SDK target {target}. Check the host version and its rollout settings before publishing."
             );
             for name in serde_json::to_value(&self.features)?
                 .as_object()

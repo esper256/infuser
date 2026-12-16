@@ -608,7 +608,7 @@ pub async fn run(args: &[String]) -> Result<()> {
             for (platform, _) in &native_dirs {
                 ensure!(
                     capabilities["sdk_contract"]["native"][platform]["pipe"] == version,
-                    "This host cannot launch target 1 on {platform}. Publish the Web export or keep the preview SDK."
+                    "This host cannot launch target 1 on {platform}. Keep all exports on the preview SDK."
                 );
             }
         }

@@ -1,5 +1,6 @@
 extends Node
-## Infuser Play Linux pilot. No credentials, HTTP or game traffic in this adapter.
+## Infuser Play Linux pipe v1. No credentials, HTTP or game traffic in this adapter.
+const ADAPTER_REVISION := "godot-1.0.1"
 const LIMIT := 2 * 1024 * 1024
 const UNKNOWN := {"ok": false, "status": 0, "error": "Could not confirm the request. Keep the same pending save."}
 signal negotiated
@@ -34,7 +35,7 @@ func _ready() -> void:
 		return
 	incoming = FileAccess.open("pipe://" + parts[0] + "-in", FileAccess.READ_WRITE)
 	outgoing = FileAccess.open("pipe://" + parts[0] + "-out", FileAccess.READ_WRITE)
-	if not incoming or not outgoing or not _queue({"version": 1, "id": 0, "op": "hello", "secret": parts[1]}):
+	if not incoming or not outgoing or not _queue({"version": 1, "id": 0, "op": "hello", "adapter": ADAPTER_REVISION, "secret": parts[1]}):
 		_close()
 
 func request(op: String, args: Dictionary) -> Dictionary:
@@ -92,13 +93,15 @@ var handle: Callable
 var last_request := 0
 
 func _respond(msg: Dictionary, id: int) -> void:
-	if id <= last_request or msg.get("kind") not in ["save_now", "closing"] or msg.get("reason") != "visit":
+	if id <= last_request or not msg.get("kind") is String or not msg.get("reason") is String:
 		return
 	var remaining := int(msg.get("deadline", 0)) - int(Time.get_unix_time_from_system() * 1000)
 	if remaining <= 0 or remaining > 5000:
 		return
 	last_request = id
-	var status: String = await handle.call(msg.kind, msg.reason, remaining)
+	var status := "unsupported"
+	if msg.kind in ["pause", "resume", "save_now", "closing"] and handle.is_valid():
+		status = await handle.call(msg.kind, msg.reason, remaining)
 	if not closed and Time.get_unix_time_from_system() * 1000 < msg.deadline:
 		_queue({"op":"result", "id":id, "status":status})
 

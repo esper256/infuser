@@ -3,7 +3,7 @@
 Use a publisher that has `sdk init`. Run these in a parent directory and choose
 one implementation. Both starters play Lantern Sprint. They use the same
 checkpoint, achievement and personal best IDs so you can follow one save from
-the browser to Godot. Replace the sample title and definitions before the
+the browser to Godot Web. Desktop delivery remains in preview. Replace the sample title and definitions before the
 first publish of your own game.
 
 ```sh

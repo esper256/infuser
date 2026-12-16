@@ -15,7 +15,8 @@ saves, artwork, publishing, and handoff steps.
 
 ## First publish
 
-For new integrations on SDK 1.0 hosts, declare `"sdk":{"target":1,
+For new integrations when the host advertises `sdk_contract.recommended_target: 1`,
+declare `"sdk":{"target":1,
 "required_capabilities":["identity.v1","saves.v1"]}` in `infuser.game.json`.
 Read the [versioning contract](../sdk-versioning.md) before choosing required capabilities.
 Existing integrations may retain their legacy SDK until deliberately migrated.

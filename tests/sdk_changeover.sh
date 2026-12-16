@@ -9,6 +9,7 @@ run_host() {
 }
 run_host publish sdk-pilot
 run_host upgrade sdk-stable
+run_host pause sdk-stable
 run_host rollback sdk-pilot
 run_host reenable sdk-stable
 run_host refuse ''

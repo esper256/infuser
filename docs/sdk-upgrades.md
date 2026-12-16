@@ -37,8 +37,8 @@ Do not add achievements, new permissions or a save migration just to upgrade.
 
 1. Confirm the intended installation supports target 1. Compare the existing
    project against the published build and keep every launch format. For
-   Godot, update the complete add-on together. Linux target 1 requires the
-   Play pipe and a compatible player. Keep Windows and Unity projects on
+   Godot, update the complete add-on together. Keep Linux desktop,
+   Windows and Unity projects on
    their existing path until those adapters are verified. Never drop an
    export to pass admission.
 2. Mark interactive when the player can act, including a recovery choice.

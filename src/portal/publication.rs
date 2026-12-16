@@ -491,8 +491,12 @@ async fn stage(
 pub(super) async fn capabilities(State(p): State<Platform>, h: HeaderMap) -> Answer {
     let app = p.publisher(&h, None, "publish")?;
     let mut result = json!({"sessions":crate::dedicated::capabilities(),"diagnostic_events":{"version":1,"retention_hours":48},"server_diagnostics":crate::docker::diagnostics_capabilities(),"server_packaging":server_builds::capabilities(&p),"game_metadata":{"input_methods":metadata::INPUT_METHODS,"engines":metadata::ENGINES,"title_locked":true,"duplicate_titles":{"version":1,"confirm":"allow_duplicate_title","normalization":"trim-lowercase"},"orientations":["landscape","portrait"],"resolutions":["hd","native","game_managed"],"version":1,"title_max_chars":80,"description_max_chars":2000,"art_prompt_max_chars":4000,"author_model_max_chars":metadata::AUTHOR_MODEL_MAX_CHARS,"author_models":{"max_items":metadata::AUTHOR_MODELS_MAX,"max_chars":metadata::AUTHOR_MODEL_MAX_CHARS},"effort_level_max_chars":40,"estimated_prompts_max":1_000_000,"card_art_override":true},"native_delivery":{"version":1,"status":"preview","engine":"godot","platforms":infuser_native_protocol::PLATFORMS},"card_art":crate::card_art::capabilities(),"supported_engines":crate::publisher::supported_engines(),"sdk":crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some()),"schema_version":1,"app_id":app,"architecture":std::env::consts::ARCH,"client_types":["web"],"play_modes":["solo","multiplayer"],"multiplayer":{"peer_hosted":p.relay.is_some(),"relayed":false,"dedicated":true,"persistent_world":true},"session_policy":"one_per_app","runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"file_reuse":{"version":1},"max_file_bytes":limits::FILE_BYTES,"max_build_bytes":limits::BUILD_BYTES,"cloud_saves":true,"unpublished_beta":{"version":1},"device_settings":crate::sdk_contract::device_settings(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"guest_mode":true,"sdk_path":"/_infuser/sdk.js"});
+    let settings = &p.config().controller;
+    if settings.accepts_target_1() {
+        result["sdk_contract"] =
+            crate::sdk_contract::target_contract(settings.recommends_target_1());
+    }
     if crate::sdk_contract::PILOT {
-        result["sdk_contract"] = crate::sdk_contract::target_contract();
         let catalog = p.db.catalog()?;
         if let Some(target) = catalog
             .apps
@@ -552,8 +556,11 @@ pub(super) async fn create_build(
     }
     if let Some(sdk) = &body.manifest.sdk {
         ensure!(
-            sdk.target.is_none() || crate::sdk_contract::PILOT,
-            fault(422, "This host does not support SDK target 1")
+            sdk.target.is_none() || p.config().controller.accepts_target_1(),
+            fault(
+                422,
+                "New SDK target 1 publications are disabled on this host."
+            )
         );
         sdk.admit(&crate::sdk_contract::with_peerjs(
             p.relay.is_some(),
@@ -983,6 +990,9 @@ pub(super) struct Promotion {
     /// Hold the build for the uploading member instead of publishing it.
     #[serde(default)]
     beta: bool,
+    /// Only an explicit rollback can move the active game to an older SDK.
+    #[serde(default)]
+    allow_sdk_downgrade: bool,
 }
 pub(super) async fn publish(
     State(p): State<Platform>,
@@ -1043,7 +1053,8 @@ pub(super) async fn publish(
     let state = if let Some(owner) = beta_owner {
         p.hold_beta(&app, &build, &owner)?
     } else {
-        p.promote(&app, &build, listed,&icons)?
+        let allow_downgrade = body.as_ref().is_some_and(|b| b.allow_sdk_downgrade);
+        p.promote(&app, &build, listed, allow_downgrade, &icons)?
     };
     publish.succeed();
     let slug = p.db.catalog()?.game_urls[&app].slug.clone();
@@ -1073,6 +1084,13 @@ impl Platform {
             fault(422, "web build needs index.html")
         );
         if let Some(sdk) = &b.manifest.sdk {
+            ensure!(
+                sdk.target.is_none() || self.config().controller.accepts_target_1(),
+                fault(
+                    422,
+                    "New SDK target 1 publications are disabled on this host."
+                )
+            );
             sdk.admit(&crate::sdk_contract::with_peerjs(
                 self.relay.is_some(),
                 self.config().controller.peerjs_port.is_some(),
@@ -1309,6 +1327,7 @@ impl Platform {
         app: &str,
         build: &str,
         listed: bool,
+        allow_sdk_downgrade: bool,
         icons: &BTreeMap<String, Vec<u8>>,
     ) -> Result<&'static str> {
         let key = build_key(app, build);
@@ -1318,6 +1337,16 @@ impl Platform {
                 .get(&key)
                 .ok_or_else(|| fault(404, "unknown build"))?
                 .clone();
+            // Recheck the live target in the activation transaction, including
+            // queued promotions. A beta by itself cannot replace the live game.
+            let active_target = d.apps.get(app)
+                .and_then(|active|d.builds.get(&build_key(app,&active.build)))
+                .and_then(|active|active.manifest.sdk.as_ref()?.target);
+            let next_target = b.manifest.sdk.as_ref().and_then(|sdk|sdk.target);
+            ensure!(
+                next_target >= active_target || allow_sdk_downgrade,
+                fault(409, "Restore the active SDK target or explicitly confirm a rollback with allow_sdk_downgrade.")
+            );
             let promoted_at = b.created;
             anyhow::ensure!(
                 d.server_builds.get(&key).is_none_or(|j| j.state
@@ -1355,6 +1384,7 @@ impl Platform {
                         build: build.into(),
                         listed,
                         queued_at: now(),
+                        allow_sdk_downgrade,
                     },
                 );
                 platform::storage_lifecycle::touch(tx, &key, now())?;
@@ -1508,7 +1538,17 @@ impl Platform {
     pub fn activate_pending(&self) -> Result<()> {
         let pending = self.db.read()?.pending_promotions;
         for (app, promotion) in pending {
-            if self.db.read()?.deployments.contains_key(&app) {
+            let catalog = self.db.catalog()?;
+            // A rollout pause holds queued target updates without repeatedly
+            // reporting validation failures. Existing games can keep running.
+            if catalog.deployments.contains_key(&app)
+                || (!self.config().controller.accepts_target_1()
+                    && catalog
+                        .builds
+                        .get(&build_key(&app, &promotion.build))
+                        .and_then(|b| b.manifest.sdk.as_ref()?.target)
+                        .is_some())
+            {
                 continue;
             }
             let Ok(_app) = self.app_lock(&app).try_lock_owned() else {
@@ -1539,11 +1579,20 @@ impl Platform {
                 .read()?
                 .pending_promotions
                 .get(&app)
-                .is_none_or(|p| p.build != promotion.build)
+                .is_none_or(|p| {
+                    p.build != promotion.build
+                        || p.allow_sdk_downgrade != promotion.allow_sdk_downgrade
+                })
             {
                 continue;
             }
-            match self.promote(&app, &promotion.build, promotion.listed, &icons) {
+            match self.promote(
+                &app,
+                &promotion.build,
+                promotion.listed,
+                promotion.allow_sdk_downgrade,
+                &icons,
+            ) {
                 Ok("published") => {
                     tracing::info!(app, build = promotion.build, "Activated queued game update")
                 }

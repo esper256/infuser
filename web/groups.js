@@ -45,6 +45,14 @@ export function initGroups({me,api,onRename}) {
     healthBody.replaceChildren(el('p','Checking…'));
     try {
       const status=await api('/api/operator/health');healthBody.replaceChildren();
+      if(status.sdk_starts?.length){
+        const details=el('details');
+        details.append(el('summary','SDK 1.0 game starts'));
+        for(const {build,interactive,launches} of status.sdk_starts){
+          details.append(el('p',build+' · '+interactive+' of '+launches+' launches reported interactive'));
+        }
+        healthBody.append(details);
+      }
       if(!status.configured){healthBody.append(el('p','Host monitoring is not configured.'));return;}
       healthBody.append(el('p',status.stale?'Monitoring data is stale. Check the host health timer.':'Checked '+new Date(status.report.at*1000).toLocaleString()));
       if(!status.report.backup_configured)healthBody.append(el('p','Backup monitoring is not configured.'));

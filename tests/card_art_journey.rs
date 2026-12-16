@@ -361,6 +361,7 @@ async fn card_art_preserves_builds_and_supports_independent_presentation_updates
                 build: "without-art".into(),
                 listed: true,
                 queued_at: 1,
+                allow_sdk_downgrade: false,
             },
         );
         Ok(())

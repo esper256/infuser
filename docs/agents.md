@@ -100,7 +100,7 @@ capabilities before using them.
 
 ### Choose the SDK before editing
 
-For a new Web game or supported Godot integration, use **SDK 1.0** when
+For a new browser game, including single-player Godot Web, use **SDK 1.0** when
 `GET /api/publisher/capabilities` reports `sdk_contract.recommended_target: 1`.
 Start with [the starter and check commands](sdk-starters.md). In an existing
 project integrate the same calls without overwriting gameplay or artwork.
@@ -112,9 +112,10 @@ and repeat with `--credentials .local/GAME.credentials.json` in place of
 `--offline` after building. Test actual play before claiming support.
 
 Check [versions and supported formats](sdk-versioning.md#support) first.
-If the host lacks the recommendation, ask about upgrading the host before
-starting a new target 1 game. Keep preview paths on preview, including games
-shipping **any** Windows native export. Never drop a format to pass a check.
+Without the recommendation use preview v1 (`"sdk":{"major":1,"api_major":1}`)
+unless the operator requested a pilot. Keep all exports on preview for a
+game shipping any native Infuser Play build, including Linux. Never drop a
+format to pass a check.
 Routine updates keep the original declaration, including its absence. For
 a requested upgrade, follow the [guide for the game's source version](sdk-upgrades.md).
 

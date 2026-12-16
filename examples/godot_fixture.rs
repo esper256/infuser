@@ -75,6 +75,8 @@ async fn main() -> Result<()> {
         "[controller]\nstate_dir={:?}\nauth_url={auth_url:?}\ndisk_reserve_mb=64",
         state.display().to_string()
     ))?;
+    cfg.controller.sdk_target_1 = infuser::config::TargetRollout::Accept;
+    cfg.controller.sdk_records = true;
     if let Some(index) = args.iter().position(|a| a == "--domain") {
         cfg.controller.domain = args.get(index + 1).context("domain missing")?.clone();
     }

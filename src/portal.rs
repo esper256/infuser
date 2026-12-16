@@ -1896,7 +1896,7 @@ async fn context(State(p): State<Platform>, h: HeaderMap) -> Answer {
         sdk.remove("features");
     }
     Ok(reply(
-        json!({"chat_launch":(!l.guest && !d.members[&l.email].limited_communication).then_some(&id),"diagnostic_launch":telemetry::launch_ref(&id),"app_id":l.app,"deployment_id":l.runtime_id(),"visit":l.visit.as_ref().and_then(|id|d.visits.get(id)).map(|v|json!({"expires_at":v.expires,"authorization_seconds":30})),"build_id":l.build,"library_url":format!("https://{}/library",p.domain()),"guest":l.guest,"player_id":player,"name":if l.guest {"Guest"}else{&d.members[&l.email].name},"player_ticket":game_token(&h),"network_path":p.network_label(&id,&l),"manifest":manifest,"graphics_resolution":graphics_resolution,"capabilities":{"sessions":crate::dedicated::capabilities(),"sdk":sdk_progress::context(&b.manifest,l.guest,crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some())),"runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"device_settings":crate::sdk_contract::device_settings()},"runtime":p.refresh(&id)?}),
+        json!({"chat_launch":(!l.guest && !d.members[&l.email].limited_communication).then_some(&id),"diagnostic_launch":telemetry::launch_ref(&id),"app_id":l.app,"deployment_id":l.runtime_id(),"visit":l.visit.as_ref().and_then(|id|d.visits.get(id)).map(|v|json!({"expires_at":v.expires,"authorization_seconds":30})),"build_id":l.build,"library_url":format!("https://{}/library",p.domain()),"guest":l.guest,"player_id":player,"name":if l.guest {"Guest"}else{&d.members[&l.email].name},"player_ticket":game_token(&h),"network_path":p.network_label(&id,&l),"manifest":manifest,"graphics_resolution":graphics_resolution,"capabilities":{"sessions":crate::dedicated::capabilities(),"sdk":sdk_progress::context(&b.manifest,l.guest,p.config().controller.sdk_records_enabled(),crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some())),"runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"device_settings":crate::sdk_contract::device_settings()},"runtime":p.refresh(&id)?}),
     ))
 }
 fn client_ip(h: &HeaderMap) -> Option<IpAddr> {
@@ -2662,7 +2662,7 @@ fn setup_response(
         "supported_engines": crate::publisher::supported_engines(),
         "tag_catalog": crate::tags::catalog_in_group(catalog, false, catalog.groups.member(email)),
     });
-    if crate::sdk_contract::STABLE {
+    if p.config().controller.recommends_target_1() {
         setup["recommended_sdk_target"] = json!(1);
     }
     reply(setup)

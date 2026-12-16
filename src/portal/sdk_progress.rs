@@ -20,7 +20,12 @@ fn run(p: Platform, h: HeaderMap, op: Operation) -> Answer {
     }
     let token = game_token(&h)
         .ok_or_else(|| platform::denied(None, 401, platform::LaunchEnd::MissingToken))?;
-    Ok(reply(p.db.progress(&hash(token), host(&h), op)?))
+    Ok(reply(p.db.progress(
+        &hash(token),
+        host(&h),
+        op,
+        p.config().controller.sdk_records_enabled(),
+    )?))
 }
 
 async fn list(State(p): State<Platform>, h: HeaderMap) -> Answer {
@@ -59,14 +64,14 @@ async fn best(
 }
 
 // The client knows its own award IDs. No spoiler labels or paths in context.
-pub(super) fn context(manifest: &Manifest, guest: bool, mut caps: Value) -> Value {
+pub(super) fn context(manifest: &Manifest, guest: bool, records: bool, mut caps: Value) -> Value {
     let Some(sdk) = manifest.sdk.as_ref().filter(|s| s.target == Some(1)) else {
         return caps;
     };
     let f = &sdk.features;
     let available = caps["capabilities"].as_array_mut().unwrap();
     available.push(json!("lifecycle.v1"));
-    if cfg!(feature = "sdk-records") && !guest {
+    if records && !guest {
         if f.awards.is_some() {
             available.push(json!("achievements.v1"));
         }

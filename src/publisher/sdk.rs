@@ -76,7 +76,7 @@ fn init(project: &Path, args: &[String]) -> Result<()> {
             .transpose()?;
         let route = crate::sdk_contract::migration(
             declaration.as_ref(),
-            settings.get("native_windows").is_some(),
+            settings.get("native_windows").is_some() || settings.get("native_linux").is_some(),
             project.join("ProjectSettings/ProjectVersion.txt").exists(),
         );
         println!("Existing project unchanged.");
@@ -207,6 +207,9 @@ pub async fn command(args: &[String]) -> Result<()> {
             ensure!(
                 key == "native_linux",
                 "Windows target 1 is not certified. Preserve every platform on preview until it is supported."
+            );
+            eprintln!(
+                "Linux target 1 is experimental. The installed Flatpak has not been verified. Keep production desktop exports on preview."
             );
             if let Some(caps) = &caps {
                 ensure!(

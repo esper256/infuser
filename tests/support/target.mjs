@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 // Run the same game with a preview host, a dormant provider and a live one.
 export async function pilot({mode,open,transport,memberHeaders,json}) {
   const post = data => ({method:'POST',headers:memberHeaders,body:JSON.stringify(data)});
-  const {app_id,setup_code} = await json('/api/my-games',post({title:'Pilot Race'}));
+  const {app_id,setup_code,recommended_sdk_target} = await json('/api/my-games',post({title:'Pilot Race'}));
   const {token} = await json('/api/publisher/claim',post({app_id,token:setup_code.slice('infuser_setup_'.length)}));
   const headers = {Host:memberHeaders.Host, Authorization:'Bearer '+token, 'Content-Type':'application/json'};
   const base = '/api/publisher/apps/'+app_id+'/builds/';
@@ -22,12 +22,20 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   const manifest = {schema_version:1,app_id,title:'Pilot Race',play_modes:['solo'],solo_runtime:'client_only',
     sdk:{target:1,features}};
   const caps = await json('/api/publisher/capabilities',{headers});
+  assert.equal(recommended_sdk_target,caps.sdk_contract?.recommended_target);
   if (mode === 'preview') {
     assert.ok(!('sdk_contract' in caps));
     assert.equal((await call('PUT','one',{manifest})).status,422);
     return;
   }
   assert.equal(caps.sdk_contract.targets[0].target,1);
+  assert.equal(caps.sdk_contract.native['linux-x86_64'].status,'preview');
+  if(mode==='dormant')assert.equal(caps.sdk_contract.recommended_target,undefined);
+  // Retain a preview build to exercise deliberate and accidental downgrades.
+  const preview = {...manifest,sdk:{major:1,api_major:1}};
+  await ok('PUT','previous',{manifest:preview});
+  await ok('PUT','previous/files/index.html','<!doctype html>Preview');
+
   async function stage(id) {
     await ok('PUT',id,{manifest});
     await ok('PUT',id+'/files/index.html','<!doctype html><script type=module src="/_infuser/sdk/v1.js"></script>');
@@ -47,17 +55,21 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
     assert.equal((await sdk.lifecycle.mark('interactive')).status,'accepted');
     return sdk.Infuser;
   };
+  const starts=async()=>(await json('/api/operator/health',{headers:memberHeaders})).sdk_starts;
   let game = await launch();
+  assert.deepEqual(await starts(),[],'private beta launches are excluded');
   const active = mode==='active';
   const play = () => game.achievements.reportEarned(['forest_win']);
   assert.equal((await play()).status,active?'recorded':'unavailable');
   await game.leave();
   await ok('POST','one/publish',{});
   const library = await json('/api/library',{headers:memberHeaders});
-  assert.deepEqual(library.apps.find(game=>game.id===app_id).sdk_update,
-    {status:'current',from:'1.0',current:'1.0'});
+  const card=library.apps.find(game=>game.id===app_id);
+  assert.deepEqual(card.sdk_update,caps.sdk_contract.recommended_target===1
+    ? {status:'current',from:'1.0',current:'1.0'} : undefined);
   assert.deepEqual((await ok('GET','one')).sdk_contract,receipt);
   game = await launch();
+  assert.deepEqual(await starts(),[{build:app_id+'/one',launches:1,interactive:1}],'duplicate marks count once');
   const list = () => game.achievements.list();
   assert.deepEqual(await list(),active?{status:'ok',ids:[]}:{status:'unavailable'});
   assert.deepEqual(await game.achievements.reportEarned([]),{status:'skipped'});
@@ -108,6 +120,18 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   features['bests.v1'].items[0].rules = 2;
   await stage('changed');
   assert.equal((await call('POST','changed/publish',{})).status,409);
+  const legacy={...manifest};delete legacy.sdk;
+  await ok('PUT','legacy',{manifest:legacy});
+  await ok('PUT','legacy/files/index.html','<!doctype html>Legacy');
+  for (const id of ['previous','legacy']) {
+    const rejected=await call('POST',id+'/publish',{});
+    assert.equal(rejected.status,409);
+    assert.match((await rejected.json()).error,/allow_sdk_downgrade/);
+  }
+  const activeBuild=async()=>(await json('/api/library',{headers:memberHeaders})).apps.find(g=>g.id===app_id).build;
+  assert.equal(await activeBuild(),'one');
+  await ok('POST','previous/publish',{allow_sdk_downgrade:true});
+  assert.equal(await activeBuild(),'previous');
 }
 
 // The test controls the publisher binary and the local transport. No author

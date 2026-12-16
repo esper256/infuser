@@ -5,6 +5,15 @@ Audience: server operators.
 Infuser can download and install published releases automatically. The updater
 runs on your server; no external service needs SSH access or your Google credentials.
 
+## SDK 1.0 rollout
+
+Merging to main can reach auto-updating hosts within minutes. This release
+installs compatible readers and creates the SDK tables. Existing configuration
+leaves new target 1 publications, recommendations and records off. Review
+[the rollout and recovery procedure](sdk-versioning.md#release-and-rollback)
+before enabling any of them. Once a target 1 draft is stored, an older
+release without target readers cannot open that database.
+
 ## What is updated
 
 The server and Windows/Linux Infuser Play assets are published together after

@@ -1,4 +1,4 @@
-// Experimental Godot web adapter. Only HTTP/session/save plumbing lives here;
+// Infuser SDK 1.0 Godot Web adapter. Only HTTP/session/save plumbing lives here;
 // Godot owns WebRTCMultiplayerPeer, RPCs, and all game state.
 (() => {
   const sdk = import('/_infuser/sdk/v1.js');

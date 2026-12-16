@@ -1,5 +1,5 @@
 extends Node
-## Preview web/native adapter. Keep this node alive for the launch.
+## Infuser SDK 1.0 Web and native adapter. Keep this node alive for the launch.
 ## Results are {ok, value} or {ok:false, error, status}; never treat errors as empty saves.
 
 class Pending:

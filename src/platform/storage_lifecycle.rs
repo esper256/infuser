@@ -490,6 +490,7 @@ mod tests {
                     build: "two".into(),
                     listed: true,
                     queued_at: time,
+                    allow_sdk_downgrade: false,
                 },
             );
             touch(tx, "game/two", time)?;

@@ -24,7 +24,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 35
     env:
       INFUSER_BUILD_SHA: ${{ github.sha }}
     steps:
@@ -39,6 +39,15 @@ jobs:
           package-manager-cache: false
       - name: Fast journeys
         run: cargo test --locked
+      - name: Verify SDK upgrade, runtime pause, rollback and downgrade refusal
+        if: matrix.arch == 'amd64'
+        env:
+          INFUSER_SDK_BROWSER: '1'
+          INFUSER_PLAYWRIGHT: ${{ github.workspace }}/services/peerjs/node_modules/playwright/index.mjs
+        run: |
+          npm ci --prefix services/peerjs
+          services/peerjs/node_modules/.bin/playwright install --with-deps chromium
+          bash tests/sdk_changeover.sh
       - name: Fast SDK journeys
         run: |
           mapfile -t tests < <(rg --files tests -g '*_sdk.mjs' -g '*theme*.mjs' -g '*theme*.js' -g 'voice_chimes.mjs' -g 'voice_audio.mjs')

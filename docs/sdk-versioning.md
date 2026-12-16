@@ -11,12 +11,12 @@ and [opt-in upgrades](sdk-upgrades.md).
 | Integration | What authors can rely on |
 | --- | --- |
 | Web target 1 | Versioned browser entry point, launch identity and guest isolation, saves, checkpoints, device settings, lifecycle requests, input and environment helpers. Private awards and bests require declarations and an available provider. |
-| Godot 4.6.3 single-player | Web and Linux x86-64 use the same add-on and save schema. The Linux binding uses Play pipe v1. The executable and Web export are exercised together. |
-| Desktop installers | Installed Linux Flatpak and Windows remain preview. A build including Windows must stay on the preview SDK for all exports. |
+| Godot Web | Single-player Web export tested with Godot 4.6.3 and matching templates. Use those for the tested path. Version 4.7.2 is documented for the multiplayer preview and remains unverified for target 1. |
+| Infuser Play | Keep all exports of a desktop game on the existing SDK. Linux pipe v1 is experimental and only tested through the acceptance runner. Installed Flatpak and Windows validation are outstanding. |
 | Other adapters | Unity, Rust/wasm, Node, PeerJS and multiplayer-specific bindings keep their existing support levels. No new platform certification. |
 | Existing games | No declaration selects the legacy entry point. A pair of explicit majors without a target keeps preview v1. Both remain accepted. |
 
-Check `GET /api/publisher/capabilities`. A stable host returns
+Check `GET /api/publisher/capabilities`. A host recommending target 1 returns
 `sdk_contract.status: "stable"`, `recommended_target: 1` inside that object,
 and the supported target/major pairs. The older `sdk.status` and JavaScript
 `version.status` stay at `preview` for compatibility. Use the launch manifest's
@@ -24,8 +24,8 @@ and the supported target/major pairs. The older `sdk.status` and JavaScript
 before calling optional services. An old host missing the contract cannot
 retain target 1. When the active game already has a target, the publisher
 checks `sdk_contract.active_target` and stops before upload if the project
-loses or lowers that target. This protects normal CLI updates. It does not
-restrict an intentional server rollback to a retained build.
+loses or lowers that target. The server also checks at activation, including
+queued updates. For an intentional rollback see [HTTP publishing](publishing-http.md#sdk-rollback).
 
 For a new Three.js/Vite integration, put this in `infuser.game.json`:
 
@@ -152,14 +152,47 @@ records that expire on replacement, discard or promotion.
 
 ### Release and rollback
 
-Back up the installation before enabling new writes. Keep a compatible
-reader available. The default Cargo build enables `sdk-stable`, including
-record storage. To disable record providers while preserving targets, use
-a binary built with `--no-default-features --features sdk-pilot`. Use
-`--no-default-features` alone only for a pre-target compatibility test.
-Once a target build exists, incompatible hosts refuse the database. Returning
-to such a host requires restoring a matching backup and loses later writes.
-Verify restoration in disposable storage before rollout.
+Merging triggers the normal release workflow. The default binary includes
+the target 1 reader and providers. Existing configurations start in reader-only
+mode. No target 1 build can be submitted or promoted until an operator opts in.
+
+The following are defaults in the existing `[controller]` section of
+`/etc/infuser/infuser.toml`. Changes take effect after checking the
+configuration and restarting `infuser.service` during a quiet period.
+Use the updated controller to check these fields.
+
+```toml
+[controller]
+sdk_target_1 = "off"
+sdk_records = false
+```
+
+1. Before the first upload, verify a backup and restore into disposable
+   storage. Keep a release with target 1 readers for recovery. Check authorized
+   game copies on a test installation before changing production.
+2. Set `sdk_target_1 = "accept"` to permit target 1 submissions and promotions
+   without recommending the target or showing Library upgrade prompts.
+   This applies to **every publisher on that host**. Test with a disposable
+   game. Set `sdk_records = true` independently to enable private achievements
+   and bests for eligible players. Check save restoration with both settings.
+3. Set `sdk_target_1 = "recommend"` when ready to offer the Web target to new
+   games and show eligible owners their upgrade prompts. Existing builds
+   retain their SDK. In Operator tools → Host health, SDK game starts shows
+   cumulative launches and first interactive marks per retained target 1
+   build, excluding private betas. Compare changes in both counters around
+   an update. An unmarked launch can also mean an early exit or a game that
+   never calls `mark`. These counts cannot replace private catalog replay.
+
+To stop recommendations return to `"accept"`. To pause publication select
+`"off"`. Existing games can still launch. Set `sdk_records = false` to
+return `unavailable` without deleting records. None of these changes needs
+a new binary.
+
+**Even an unpromoted target 1 upload requires compatible readers.** A code
+revert to a pre-target binary cannot read that database. Keep the reader
+and disable the affected service instead. Returning to an incompatible
+binary requires restoring matching configuration and a pre-target backup,
+losing later writes. Older strict configurations reject the new keys too.
 
 ### Replaying the compatibility tests
 
@@ -167,8 +200,9 @@ Verify restoration in disposable storage before rollout.
   fixture once, restarts the local server with both service configurations,
   checks the served file digest and restores a medal from the original save.
   It exercises a SQLite backup, an older catalog write and downgrade refusal.
-  Roll back to the compatible pilot binary to turn off the stores. Restore a
-  pre-pilot backup to return to a pre-pilot host.
+  It also switches off publication and records on the same release, tests a
+  compatible provider-free binary, and re-enables records without a rebuild
+  of the game.
 - Run `python tests/godot_pipe_probe.py` on Linux with Godot 4.6.3 and its
   release templates. Stock Godot could read inherited stdin, but opening a
   separate inherited output descriptor as a file failed. The probe passes
@@ -181,7 +215,10 @@ Verify restoration in disposable storage before rollout.
 
 ### Linux Play binding
 
-For a disposable client-only Godot project, copy the whole current
+The Linux `pipe: 1` advertisement means the host understands the protocol.
+Its status is `preview`. Keep production games on preview v1 across **all**
+exports until the installed Flatpak is verified. For a disposable client-only
+Godot project, copy the whole current
 `addons/infuser` folder, set `sdk.target` to 1 and re-export Linux x86-64
 and Web. Keep project setting overrides enabled. Use the [usual export
 settings](engines/godot-native.md#publish-web-and-infuser-play-together)
@@ -193,7 +230,7 @@ A preview project still omits this field and uses the v1 launch file.
 Play advertises `X-Infuser-Play-Sdk: pipe.v1` independently of `visits.v1`.
 An old client gets an update notice before it can consume the request.
 Play passes random pipe names and a single-use challenge on stdin. It removes
-the two owner-only FIFO names at handshake. The adapter checks the save
+the two owner-only FIFO names at handshake. The hello carries the adapter revision in `adapter` independently of protocol `version`. The adapter checks the save
 namespace before sending SDK calls. Each JSON message has a four-byte
 little-endian length, a 2 MiB limit and a request ID. At most four operations
 are in flight. A timeout or cancellation cannot prove a write failed.
@@ -205,6 +242,8 @@ checkpoints, presence, intent, launch marks, awards and bests as on Web.
 The pipe has no gameplay transport. Save separation still depends on trusted
 native software. For a visit, Play requests a save near cutoff and a graceful close in the
 last few seconds. Register `Infuser.on_request(kind, handler)` in Godot. The
+adapter dispatches `pause`, `resume`, `save_now` and `closing`, passes through
+the reason string, and answers unknown kinds with `unsupported`. The
 handler takes reason and remaining milliseconds and returns the same status
 as the browser handler. A deadline or revocation takes priority over any reply.
 Installed Flatpak certification remains open. Windows stays on the preview SDK pending separate validation.

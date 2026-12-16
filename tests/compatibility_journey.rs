@@ -5,6 +5,7 @@ use axum::{
     routing::get,
 };
 use base64::Engine;
+use infuser::config::TargetRollout;
 use infuser::{config::Config, controller::Controller, docker::Docker, platform, portal};
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -33,7 +34,11 @@ async fn value(r: reqwest::RequestBuilder) -> Result<Value> {
     anyhow::ensure!(status.is_success(), "{status}: {v}");
     Ok(v)
 }
-async fn fixture(root: &std::path::Path) -> Result<(portal::Platform, Running)> {
+async fn fixture(
+    root: &std::path::Path,
+    rollout: TargetRollout,
+    records: bool,
+) -> Result<(portal::Platform, Running)> {
     let (auth_url, _auth) = serve(Router::new().route(
         "/auth",
         get(|h: HeaderMap| async move {
@@ -60,11 +65,13 @@ async fn fixture(root: &std::path::Path) -> Result<(portal::Platform, Running)> 
         }),
     ))
     .await?;
-    let cfg: Config = toml::from_str(&format!(
+    let mut cfg: Config = toml::from_str(&format!(
         "[controller]\nstate_dir={:?}\nauth_url={:?}\ndisk_reserve_mb=64",
         root.display().to_string(),
         format!("{auth_url}/auth")
     ))?;
+    cfg.controller.sdk_target_1 = rollout;
+    cfg.controller.sdk_records = records;
     platform::member(&cfg, "admin@example.com", "Admin", true, true)?;
     platform::member(&cfg, "user@example.com", "User", false, true)?;
     let p = portal::Platform::open(Arc::new(Controller::open(
@@ -88,12 +95,18 @@ async fn changeover() -> Result<()> {
         let Err(error) = platform::Database::open(&root) else {
             anyhow::bail!("unsafe downgrade accepted")
         };
-        anyhow::ensure!(error.to_string().contains("pilot binary"), "{error}");
+        anyhow::ensure!(error.to_string().contains("SDK target 1"), "{error}");
         return Ok(());
     }
-    let (p, _auth) = fixture(&root).await?;
-    let (url, _server) = serve(portal::router(p)).await?;
     let phase = std::env::var("SDK_TEST_PHASE")?;
+    let (rollout, records) = match phase.as_str() {
+        "publish" => (TargetRollout::Accept, false),
+        "pause" | "rollback" => (TargetRollout::Off, false),
+        "upgrade" | "reenable" => (TargetRollout::Recommend, true),
+        _ => anyhow::bail!("unexpected phase"),
+    };
+    let (p, _auth) = fixture(&root, rollout, records).await?;
+    let (url, _server) = serve(portal::router(p)).await?;
     let status = tokio::process::Command::new(
         std::env::var("INFUSER_TEST_NODE").unwrap_or_else(|_| "node".into()),
     )
@@ -144,8 +157,44 @@ async fn changeover() -> Result<()> {
 
 #[tokio::test]
 async fn target_admission_beta_and_player_records() -> Result<()> {
+    let mode = if cfg!(feature = "sdk-records") {
+        "active"
+    } else if cfg!(feature = "sdk-pilot") {
+        "dormant"
+    } else {
+        "preview"
+    };
+    exercise_rollout(TargetRollout::Recommend, true, mode).await
+}
+
+#[tokio::test]
+async fn default_release_reads_targets_without_enabling_publication() -> Result<()> {
+    let cfg: Config = toml::from_str("[controller]")?;
+    assert!(!cfg.controller.accepts_target_1());
+    assert!(!cfg.controller.sdk_records_enabled());
+    exercise_rollout(
+        cfg.controller.sdk_target_1,
+        cfg.controller.sdk_records,
+        "preview",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn acceptance_does_not_require_recommendations_or_records() -> Result<()> {
+    if infuser::sdk_contract::PILOT {
+        exercise_rollout(TargetRollout::Accept, false, "dormant").await?;
+    }
+    Ok(())
+}
+
+async fn exercise_rollout(rollout: TargetRollout, records: bool, mode: &str) -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let (p, _auth) = fixture(dir.path()).await?;
+    let (p, _auth) = fixture(dir.path(), rollout, records).await?;
+    p.db.edit(|d| {
+        d.groups.operators.insert("admin@example.com".into());
+        Ok(())
+    })?;
     let (url, _server) = serve(portal::router(p)).await?;
     let status = tokio::process::Command::new(
         std::env::var("INFUSER_TEST_NODE").unwrap_or_else(|_| "node".into()),
@@ -154,17 +203,7 @@ async fn target_admission_beta_and_player_records() -> Result<()> {
         "INFUSER_TEST_PUBLISHER",
         env!("CARGO_BIN_EXE_infuser-publisher"),
     )
-    .args([
-        "tests/compat_client.mjs",
-        &url,
-        if cfg!(feature = "sdk-records") {
-            "active"
-        } else if cfg!(feature = "sdk-pilot") {
-            "dormant"
-        } else {
-            "preview"
-        },
-    ])
+    .args(["tests/compat_client.mjs", &url, mode])
     .status()
     .await?;
     anyhow::ensure!(status.success(), "target journey failed");
@@ -174,7 +213,7 @@ async fn target_admission_beta_and_player_records() -> Result<()> {
 #[tokio::test]
 async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let (p, _auth) = fixture(dir.path()).await?;
+    let (p, _auth) = fixture(dir.path(), TargetRollout::Recommend, true).await?;
     let db = p.db.clone();
     let token = db.edit(|d| Ok(platform::credential(d, "pond", "publish", "Pond")?.1))?;
     let (url, _server) = serve(portal::router(p.clone())).await?;
@@ -675,7 +714,7 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     assert_eq!(games.len(), 1);
     assert_eq!(games[0]["title"], "Lantern Woods");
     assert_eq!(games[0]["build"], "update");
-    if infuser::sdk_contract::PILOT {
+    if infuser::sdk_contract::STABLE {
         let update = &games[0]["sdk_update"];
         assert_eq!(update["from"], "Preview v1");
         assert_eq!(update["status"], "available");

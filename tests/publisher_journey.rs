@@ -77,6 +77,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
         "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64",
         root.join("server").display().to_string()
     ))?;
+    cfg.controller.sdk_target_1 = infuser::config::TargetRollout::Accept;
     cfg.controller.node_packaging = Some(infuser::server_package::Settings {
         images: std::collections::BTreeMap::from([(
             "24".into(),

@@ -1911,6 +1911,7 @@ async fn storage_cleanup_respects_independent_build_references() -> Result<()> {
                 build: "queued".into(),
                 listed: false,
                 queued_at: infuser::controller::now(),
+                allow_sdk_downgrade: false,
             },
         );
         // A group-local deployment may still play an older publication
@@ -2244,6 +2245,7 @@ async fn publisher_build_cap_keeps_protected_builds() -> Result<()> {
                 build: "b08".into(),
                 listed: false,
                 queued_at: time,
+                allow_sdk_downgrade: false,
             },
         );
         let mut job = infuser::server_package::Job::new(serde_json::from_value(json!({

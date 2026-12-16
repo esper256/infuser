@@ -261,7 +261,7 @@ impl View<'_> {
             "starred":self.starred.contains(id),
         });
         // Credits and moderation privileges do not grant publishing access.
-        if crate::sdk_contract::PILOT
+        if p.config().controller.recommends_target_1()
             && !self.inspecting
             && runtime == id
             && data.groups.member(self.email) == self.group
@@ -270,9 +270,7 @@ impl View<'_> {
         {
             card["sdk_update"] = crate::sdk_contract::migration(
                 build.manifest.sdk.as_ref(),
-                desktop
-                    .as_ref()
-                    .is_some_and(|m| m.platforms.contains_key("windows-x86_64")),
+                desktop.is_some(),
                 card["engine"] == "unity",
             );
         }

@@ -133,6 +133,8 @@ pub struct PendingPromotion {
     pub build: String,
     pub listed: bool,
     pub queued_at: u64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_sdk_downgrade: bool,
 }
 fn listed() -> bool {
     true
@@ -470,7 +472,7 @@ pub(crate) fn decode_catalog(c: &Connection, raw: &str) -> Result<Data> {
             let (key, raw) = row?;
             ensure!(
                 crate::sdk_contract::PILOT,
-                "SDK pilot builds require a compatible pilot binary"
+                "This database contains SDK target 1 games. Use a compatible host with target 1 support (Infuser SDK 1.0 or later)."
             );
             let sdk: crate::sdk_contract::Requirement = serde_json::from_str(&raw)?;
             sdk.validate()?;

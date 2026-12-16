@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Disposable Godot 4.6.3 export pair and Play runner. Pass preview for the legacy launch file.
 set -eu
+godot --headless --path examples/godot-web --script "$PWD/tests/godot_host_requests.gd"
 cargo build --manifest-path desktop/Cargo.toml --locked --example acceptance
 p=$(mktemp -d)
 export INFUSER_FIXTURE_ROOT="$p" INFUSER_GODOT_TARGET=1

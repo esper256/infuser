@@ -16,7 +16,8 @@ with [Create a game for Infuser](docs/create-game.md). That guide explains the
 features, supported engines, and multiplayer choices. No publishing token is
 needed to design or build the game.
 
-Start a supported new game with the [SDK 1.0 starters](docs/sdk-starters.md).
+If **Add a game** recommends SDK 1.0, use the [starters](docs/sdk-starters.md)
+for a new Web or single-player Godot Web game.
 For an existing game, open its full Library card as the uploader. If an
 upgrade is available, copy the prompt for your agent. [Upgrades](docs/sdk-upgrades.md)
 are optional. A game can keep its existing SDK.
