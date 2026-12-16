@@ -533,6 +533,10 @@ isolation, visit admission/revocation, read-only inspection, forged credentials,
 reconnect denial, private control requests, one connection per profile, control
 service failure and orphan removal after controller restart.
 
+Run `cargo test --locked --test voice_journey voice_lease_expires_during_outage -- --ignored`
+to check that an established socket closes when its real 90-second lease expires
+while the management service is still unavailable.
+
 For actual media, obtain the official LiveKit 1.13.11 binary for your architecture
 and verify its release checksum. With the existing Playwright/Chromium setup:
 

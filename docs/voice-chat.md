@@ -73,10 +73,10 @@ that record `/voice/rtc` query strings: these contain bearer credentials. Servic
 health appears in the authenticated operator health response under `voice`.
 
 Active voice calls appear in the update summary but do not delay automatic
-updates. A restart disconnects voice, clears old
-rooms before accepting new joins, and requires users to opt in again. Voice
-membership is temporary, contains no saved audio, and needs no database migration
-or backup. Monitor memory on the actual host before raising service allocations.
+updates. A restart disconnects voice and clears old rooms before accepting new
+joins. Players must opt in again. Voice membership is temporary, contains no
+saved audio, and needs no database migration or backup. Monitor memory on the
+actual host before raising service allocations.
 
 ## Authorization boundary
 

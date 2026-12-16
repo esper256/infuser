@@ -34,6 +34,9 @@ async function endurance(river,sky){
   const heartbeat=(status,timeout)=>river.page.waitForResponse(
     r=>r.url().endsWith('/api/voice/heartbeat')&&r.status()===status,{timeout});
   await heartbeat(200,30000);
+  const status=await (await river.page.waitForResponse(r=>
+    r.url().endsWith('/api/voice')&&r.request().method()==='GET'&&r.ok())).json();
+  assert(status.self?.id);
   // Move only the wall clock. Keep real timers and the server clock running.
   await river.page.evaluate(()=>{const read=Date.now;Date.now=()=>read()-120000;});
   // Resume while a successful renewal is still in flight. Its response must
@@ -41,12 +44,19 @@ async function endurance(river,sky){
   let attempts=0;
   await river.page.route('**/api/voice/heartbeat',async route=>{
     if(++attempts===1){
+      // The next status poll reports a management outage with an intact lease.
+      await river.page.route('**/api/voice',r=>r.fulfill({json:{
+        ...status,available:false,participants:[],self:{...status.self,connected:false}
+      }}),{times:1});
       await river.page.evaluate(()=>document.dispatchEvent(new Event('resume')));
       await route.continue();
     }else await route.fulfill({status:503,json:{error:'temporary outage'}});
   },{times:4});
   await heartbeat(200,30000);
   await heartbeat(503,6000);
+  await heartbeat(503,6000);
+  assert.equal(await river.page.locator('#voice-toggle').getAttribute('data-state'),'on',
+    'unavailable management and failed renewals do not imply a media reconnect');
   await heartbeat(200,20000);
   assert.equal(attempts,4);
   console.log('Voice renewed after clock rollback, resume and missed heartbeats.');

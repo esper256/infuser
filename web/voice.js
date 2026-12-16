@@ -966,14 +966,15 @@ export function initVoice({me,api,notice,diagnostics,onConfiguredChange=()=>{}})
       syncIdentityMap();
       syncServerState(status);
       if(!status.configured)clearInterval(timer);
-      if(room&&phase!=='connecting')phase=room.state==='connected'&&status.available?'on':'reconnecting';
       if(lease&&phase!=='connecting'&&status.self?.id!==lease){await stop({reason:'server_ended',remote:false,message:'Voice chat was turned off.'});}
+      // Availability gates new joins. LiveKit reports the state of an existing call.
+      else if(room&&phase!=='connecting')phase=room.state==='connected'?'on':'reconnecting';
       ensureControlLoop();
       paint();
       if(mixer.matches(':popover-open')&&!dragging)renderMixer();
     }catch(error){
       if(lease&&[401,403].includes(error.status))await stop({reason:'access_lost',message:'Voice chat ended. Your access changed.'});
-      else if(room){phase='reconnecting';paint();}
+      else if(room&&room.state!=='connected'&&phase!=='connecting'){phase='reconnecting';paint();}
     }finally{polling=false;}
   }
   // Page navigation (including profile/visit changes) stops capture immediately.

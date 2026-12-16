@@ -90,6 +90,16 @@ async fn control(
 }
 #[tokio::test]
 async fn voice_admission_reconnect_revocation_and_restart_follow_channel_access() -> Result<()> {
+    voice_journey(false).await
+}
+
+#[tokio::test]
+#[ignore = "waits for the real 90-second voice lease"]
+async fn voice_lease_expires_during_outage() -> Result<()> {
+    voice_journey(true).await
+}
+
+async fn voice_journey(expire_during_outage: bool) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let media = Arc::new(Mutex::new(Media::default()));
     let (sidecar, _sidecar) = serve(
@@ -250,6 +260,7 @@ async fn voice_admission_reconnect_revocation_and_restart_follow_channel_access(
             .status(),
         403
     );
+    let earliest_expiry = now() + infuser::voice::LEASE_SECONDS;
     let host: Value = post("host", "host-voice-request-001")
         .send()
         .await?
@@ -460,6 +471,28 @@ async fn voice_admission_reconnect_revocation_and_restart_follow_channel_access(
             .unwrap()?,
         probe
     );
+    if expire_during_outage {
+        // No successful reconciliation or renewal. The signaling tick must enforce expiry.
+        let deadline = Duration::from_secs(infuser::voice::LEASE_SECONDS + 5);
+        assert!(matches!(
+            timeout(deadline, signal.next()).await?,
+            Some(Ok(Message::Close(_))) | None
+        ));
+        assert!(
+            now() >= earliest_expiry,
+            "socket closed before lease expiry"
+        );
+        assert!(p.reconcile_voice().await.is_err());
+        let status: Value = req(reqwest::Method::GET, "/api/voice", "host")
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        assert_eq!(status["available"], false);
+        assert_eq!(status["self"], Value::Null);
+        return Ok(());
+    }
     media.lock().unwrap().down = false;
     p.reconcile_voice().await?;
     heartbeat().send().await?.error_for_status()?;
