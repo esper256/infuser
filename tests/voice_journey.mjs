@@ -11,6 +11,57 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'infuser-voice-')),ready=path.jo
 const log=fs.openSync(path.join(root,'fixture.log'),'w',0o600);
 const fixture=spawn(process.env.INFUSER_VOICE_FIXTURE||'target/debug/examples/voice_fixture',[process.env.INFUSER_TEST_LIVEKIT,ready],{stdio:['ignore',log,log],detached:true});
 let browser,proxy,passed=false;
+// Exercise production polling and real media beyond the five-minute join token.
+async function endurance(river,sky){
+  const minutes=Number(process.env.INFUSER_VOICE_MINUTES??30);
+  assert(Number.isInteger(minutes)&&minutes>=6,'Use at least six whole minutes');
+  const start=performance.now();
+  const pages=[river.page,sky.page];
+  const membershipChanges=[];
+  for(const page of pages)page.on('request',r=>{
+    if(r.url().endsWith('/api/voice')&&['POST','DELETE'].includes(r.method()))membershipChanges.push(r.method());
+  });
+  const energy=()=>Promise.all(pages.map(page=>page.evaluate(async()=>{
+    let total=0;
+    for(const pc of window.connections)if(pc.connectionState==='connected'){
+      for(const s of (await pc.getStats()).values()){
+        if(s.type==='inbound-rtp'&&s.kind==='audio')total+=s.totalAudioEnergy;
+      }
+    }
+    return total;
+  })));
+  let previous=await energy();
+  const heartbeat=(status,timeout)=>river.page.waitForResponse(
+    r=>r.url().endsWith('/api/voice/heartbeat')&&r.status()===status,{timeout});
+  await heartbeat(200,30000);
+  // Move only the wall clock. Keep real timers and the server clock running.
+  await river.page.evaluate(()=>{const read=Date.now;Date.now=()=>read()-120000;});
+  // Resume while a successful renewal is still in flight. Its response must
+  // not postpone the wake-up renewal. Fail three attempts, then recover.
+  let attempts=0;
+  await river.page.route('**/api/voice/heartbeat',async route=>{
+    if(++attempts===1){
+      await river.page.evaluate(()=>document.dispatchEvent(new Event('resume')));
+      await route.continue();
+    }else await route.fulfill({status:503,json:{error:'temporary outage'}});
+  },{times:4});
+  await heartbeat(200,30000);
+  await heartbeat(503,6000);
+  await heartbeat(200,20000);
+  assert.equal(attempts,4);
+  console.log('Voice renewed after clock rollback, resume and missed heartbeats.');
+  for(let checkpoint=1;checkpoint<=minutes;checkpoint++){
+    await sleep(Math.max(0,start+checkpoint*60000-performance.now()));
+    assert.deepEqual(membershipChanges,[],'no leave or rejoin');
+    const current=await energy();
+    for(const [i,page] of pages.entries()){
+      assert.equal(await page.locator('#voice-toggle').getAttribute('data-state'),'on');
+      assert(current[i]>previous[i],`no new decoded audio for participant ${i} in minute ${checkpoint}`);
+    }
+    previous=current;
+    console.log(`Voice minute ${checkpoint}/${minutes}: decoded audio in both directions.`);
+  }
+}
 async function run(){
   for(let i=0;!fs.existsSync(ready)&&i<100;i++){assert.equal(fixture.exitCode,null,'Fixture failed: '+root);await sleep(100);}
   const config=JSON.parse(fs.readFileSync(ready));proxy=await startProxy(config);
@@ -51,6 +102,10 @@ async function run(){
     await page.waitForFunction(async()=>{for(const pc of window.connections){for(const s of (await pc.getStats()).values())if(s.type==='inbound-rtp'&&s.kind==='audio'&&s.bytesReceived>100&&s.totalAudioEnergy>0)return true;}return false;},{},{timeout:15000});
   }
   console.log('Two real browser microphones delivered decoded audio in both directions.');
+  if(process.argv.includes('--endurance')){
+    await endurance(river,sky);
+    passed=true;return;
+  }
   if(process.argv.includes('--diagnostics')){
     const voiceEvent=(kind,predicate)=>river.page.waitForRequest(req=>req.url().endsWith('/api/telemetry')&&req.method()==='POST'&&req.postDataJSON().events.some(e=>e.kind===kind&&predicate(e.data)));
     const [stop]=await Promise.all([

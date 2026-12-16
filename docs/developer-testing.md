@@ -550,3 +550,9 @@ It checks real UI badges, cross-tab off, group isolation, visit cutoff and mobil
 control placement. The fixture login and mutation routes exist only in the example;
 never expose them publicly. This does not replace actual Safari/iPhone microphone,
 physical sleep or restrictive-network/TURN acceptance.
+
+With the same fixture and environment, run `node tests/voice_journey.mjs --endurance`
+for a 30-minute call. Set `INFUSER_VOICE_MINUTES` to change the duration (minimum
+six minutes to cross the initial token expiry). This mode moves one browser's
+wall clock back, simulates a resume and fails three renewals. It checks recovery
+without a leave or rejoin and verifies new decoded audio both ways every minute.

@@ -72,8 +72,8 @@ controller logs reconciliation failures without tokens. Do not enable access log
 that record `/voice/rtc` query strings: these contain bearer credentials. Service
 health appears in the authenticated operator health response under `voice`.
 
-Normal automatic updates wait while voice leases are active. The existing
-operator override can interrupt them. A restart disconnects voice, clears old
+Active voice calls appear in the update summary but do not delay automatic
+updates. A restart disconnects voice, clears old
 rooms before accepting new joins, and requires users to opt in again. Voice
 membership is temporary, contains no saved audio, and needs no database migration
 or backup. Monitor memory on the actual host before raising service allocations.
@@ -103,14 +103,21 @@ DOM access to the player shell (for example clicking header controls or reading 
 open popover) is accepted for family-authored games; hosting untrusted games would
 require moving the player shell to a separate origin or sandboxing the iframe.
 
-The owning tab renews its lease every 20 seconds; it expires after 90 seconds
-without renewal. Off revokes admission before asking LiveKit to remove the
+The owning Library tab renews its lease about every 20 seconds and requests
+renewal when it resumes or comes back online. It uses a monotonic clock so
+adjusting the device clock cannot postpone renewal. A temporary sign-in service
+failure rejects the request with 503. The tab tries again on its next poll.
+After 90 seconds without renewal the lease expires, even if audio still flows.
+Off revokes admission before asking LiveKit to remove the
 participant. Reconciliation runs every two seconds, rechecks access, removes
 unauthorized media participants, and deletes orphan rooms. Closing a WebSocket
 alone is insufficient because media has its own transport.
 
-If LiveKit's administrative API fails, Infuser pauses admission and signaling and
-retries removal. A network-partitioned sidecar can retain existing media until
+If LiveKit's administrative API fails, Infuser blocks joins, reconnects and lease
+renewals and retries removal. Established signaling connections can continue for
+the remaining lease time. The gateway still checks access and expiry every two
+seconds. If the service recovers in time, the next heartbeat renews the lease.
+A network-partitioned sidecar can retain existing media until
 removal succeeds or its own connection timeout fires; token expiry alone is not a
 hard media cutoff. Keep both services on the same host/private network and include
 this failure case in operational monitoring. See the

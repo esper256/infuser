@@ -80,7 +80,7 @@ export function initVoice({me,api,notice,diagnostics,onConfiguredChange=()=>{}})
   const audioModPromise=import('/assets/voice-audio.js');
   const splitModPromise=import('/assets/voice-split.js');
   let audioMod=null,split=null;
-  let snapshot=null,room=null,lease=null,track=null,phase='off',generation=0,polling=false,heartbeatAt=0,alive=true;
+  let snapshot=null,room=null,lease=null,track=null,phase='off',generation=0,polling=false,nextHeartbeat=0,alive=true;
   let settings={input_gain:100,output_volume:100,auto_gain_control:true,noise_suppression:true,echo_cancellation:true,peer_volumes:{}};
   let serverEpoch='',revision=0,lastAckedKey='',micMuted=false,deafened=false,audioApplySeq=0;
   let voiceCtx=null,inputProcessor=null,outputController=null;
@@ -900,7 +900,7 @@ export function initVoice({me,api,notice,diagnostics,onConfiguredChange=()=>{}})
       if(attempt!==generation)return;
       await attachInputProcessor(mic,mod,ctx);
       if(attempt!==generation)return;
-      roster();phase='on';joinOp?.end('ok',undefined,{session:diagnosticSession});diagnostics?.link('voice').set('up',undefined,{session:diagnosticSession});heartbeatAt=0;
+      roster();phase='on';joinOp?.end('ok',undefined,{session:diagnosticSession});diagnostics?.link('voice').set('up',undefined,{session:diagnosticSession});nextHeartbeat=0;
       syncIdentityMap();
       await applyAudioState({ack:true});
       chimes.play(true);paint();
@@ -955,8 +955,12 @@ export function initVoice({me,api,notice,diagnostics,onConfiguredChange=()=>{}})
     try{
       if(!audioMod)audioMod=await audioModPromise.catch(()=>null);
       if(!split)await ensureSplit().catch(()=>{});
-      if(lease&&room&&Date.now()-heartbeatAt>20000){
-        await request('/api/voice/heartbeat',{method:'POST',body:JSON.stringify({id:lease})});heartbeatAt=Date.now();
+      const started=performance.now();
+      if(lease&&room&&started>=nextHeartbeat){
+        // A resume during the request must still be able to bring the next renewal forward.
+        nextHeartbeat=started+20000;
+        try{await request('/api/voice/heartbeat',{method:'POST',body:JSON.stringify({id:lease})});}
+        catch(error){nextHeartbeat=0;throw error;}
       }
       const status=await request('/api/voice');snapshot=status;
       syncIdentityMap();
@@ -976,8 +980,16 @@ export function initVoice({me,api,notice,diagnostics,onConfiguredChange=()=>{}})
   // A pinned request retains the old profile headers while navigation proceeds.
   addEventListener('pagehide',()=>{alive=false;observer.disconnect();clearInterval(timer);clearTimeout(patchTimer);stopMeterLoop();void stopMicTest();void stop({reason:'pagehide',remote:!!lease});});
   const timer=setInterval(()=>{if(lease||!document.hidden)void poll();},3000);
-  window.addEventListener('online',()=>{if(alive){ensureControlLoop();void poll();}});
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden){ensureControlLoop();void poll();if(mixer.matches(':popover-open'))startMeterLoop();}else stopMeterLoop();});
+  function resumeVoice(){
+    if(!alive)return;
+    // Monotonic time can pause during sleep. Renew on return even if little time elapsed.
+    nextHeartbeat=0;
+    ensureControlLoop();
+    void poll();
+  }
+  window.addEventListener('online',resumeVoice);
+  document.addEventListener('resume',resumeVoice);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){resumeVoice();if(mixer.matches(':popover-open'))startMeterLoop();}else stopMeterLoop();});
   void poll();
   return {inUse:()=>phase!=='off',stop:()=>stop({reason:'user_toggle'}),openSettings,renderFriendControls};
 }

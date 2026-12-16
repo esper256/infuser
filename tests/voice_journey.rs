@@ -2,11 +2,12 @@
 use anyhow::Result;
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, State, WebSocketUpgrade},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use futures_util::{SinkExt, StreamExt};
 use infuser::{
     config::Config,
     controller::{Controller, now},
@@ -19,6 +20,8 @@ use infuser::{
 };
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
+use tokio::time::{Duration, timeout};
+use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 struct Running(tokio::task::JoinHandle<()>);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -92,6 +95,18 @@ async fn voice_admission_reconnect_revocation_and_restart_follow_channel_access(
     let (sidecar, _sidecar) = serve(
         Router::new()
             .route("/twirp/livekit.RoomService/{method}", post(control))
+            .route(
+                "/rtc",
+                get(|ws: WebSocketUpgrade| async move {
+                    ws.on_upgrade(|mut socket| async move {
+                        while let Some(Ok(frame)) = socket.recv().await {
+                            if socket.send(frame).await.is_err() {
+                                break;
+                            }
+                        }
+                    })
+                }),
+            )
             .with_state(media.clone()),
     )
     .await?;
@@ -114,7 +129,12 @@ async fn voice_admission_reconnect_revocation_and_restart_follow_channel_access(
                 )
             } else {
                 (
-                    StatusCode::UNAUTHORIZED,
+                    match who.as_str() {
+                        "overloaded" => StatusCode::SERVICE_UNAVAILABLE,
+                        "limited" => StatusCode::TOO_MANY_REQUESTS,
+                        "timeout" => StatusCode::REQUEST_TIMEOUT,
+                        _ => StatusCode::UNAUTHORIZED,
+                    },
                     [
                         ("X-Auth-Request-Email", String::new()),
                         ("X-Auth-Request-User", String::new()),
@@ -379,6 +399,32 @@ async fn voice_admission_reconnect_revocation_and_restart_follow_channel_access(
         403,
         "resuming a visit never revives a revoked token"
     );
+    for cookie in ["overloaded", "limited", "timeout"] {
+        assert_eq!(
+            req(reqwest::Method::GET, "/api/voice", cookie)
+                .send()
+                .await?
+                .status(),
+            503,
+            "temporary sign-in failure must not look like revoked access"
+        );
+    }
+    let mut request = format!(
+        "{}/voice/rtc?access_token={}",
+        url.replace("http://", "ws://"),
+        host["token"].as_str().unwrap()
+    )
+    .into_client_request()?;
+    request
+        .headers_mut()
+        .insert("host", "games.example.com".parse()?);
+    request
+        .headers_mut()
+        .insert("origin", "https://games.example.com".parse()?);
+    let (mut signal, _) = tokio_tungstenite::connect_async(request).await?;
+    let heartbeat = || {
+        req(reqwest::Method::POST, "/api/voice/heartbeat", "host").json(&json!({"id":host["id"]}))
+    };
     media.lock().unwrap().down = true;
     assert!(p.reconcile_voice().await.is_err());
     assert_eq!(
@@ -395,8 +441,28 @@ async fn voice_admission_reconnect_revocation_and_restart_follow_channel_access(
             .status(),
         503
     );
+    assert_eq!(
+        heartbeat().send().await?.status(),
+        503,
+        "outage cannot extend a lease"
+    );
+    // Wait past the gateway's two-second access check, then verify the existing socket.
+    assert!(
+        timeout(Duration::from_secs(3), signal.next())
+            .await
+            .is_err()
+    );
+    let probe = Message::Text("still here".into());
+    signal.send(probe.clone()).await?;
+    assert_eq!(
+        timeout(Duration::from_secs(3), signal.next())
+            .await?
+            .unwrap()?,
+        probe
+    );
     media.lock().unwrap().down = false;
     p.reconcile_voice().await?;
+    heartbeat().send().await?.error_for_status()?;
     req(reqwest::Method::DELETE, "/api/voice", "host")
         .json(&json!({"id":host["id"]}))
         .send()
@@ -415,6 +481,13 @@ async fn voice_admission_reconnect_revocation_and_restart_follow_channel_access(
             .unwrap()
             .removed
             .contains(&hc["sub"].as_str().unwrap().to_owned())
+    );
+    assert!(
+        matches!(
+            timeout(Duration::from_secs(5), signal.next()).await?,
+            Some(Ok(Message::Close(_))) | None
+        ),
+        "revocation still closes established signaling"
     );
     let active: Value = post("host", "host-restriction-test")
         .send()
