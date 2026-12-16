@@ -1130,7 +1130,11 @@ async fn signal(
         loop {
             let sent=tokio::select! {
                 _=tick.tick()=>{
-                    if !service(&p).is_ok_and(|v|v.healthy(now()) && v.state.lock().unwrap().leases.get(&lease.id).is_some_and(|l|allowed(&p,l,now()))){break;}
+                    // A RoomService outage blocks admission and renewal. An established
+                    // socket can use the rest of its lease while access still holds.
+                    if !service(&p).is_ok_and(|v| {
+                        v.state.lock().unwrap().leases.get(&lease.id).is_some_and(|l| allowed(&p,l,now()))
+                    }) {break;}
                     continue;
                 }
                 frame=client.next()=>{

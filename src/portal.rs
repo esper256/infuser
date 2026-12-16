@@ -1133,9 +1133,20 @@ async fn session_auth(
             .get(&p.config().controller.auth_url)
             .header("cookie", cookie)
             .send()
-            .await?;
+            .await
+            .map_err(|_| fault(503, "Sign-in is temporarily unavailable."))?;
+        // Deny this request without telling a signed-in client to end its session.
+        let status = response.status();
         ensure!(
-            response.status().is_success(),
+            !status.is_server_error()
+                && !matches!(
+                    status,
+                    StatusCode::TOO_MANY_REQUESTS | StatusCode::REQUEST_TIMEOUT
+                ),
+            fault(503, "Sign-in is temporarily unavailable.")
+        );
+        ensure!(
+            status.is_success(),
             fault(401, "Please sign in with Google.")
         );
         let email = response
