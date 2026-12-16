@@ -415,6 +415,9 @@ try {
  })),'leftmost reaction is on top; offset silhouette shadows without circular backings');
 
  await pendingCard().locator('.game-buzz').click();assert(await dialog.isVisible());assert(await page.evaluate(()=>document.activeElement.classList.contains('game-feedback-row')));await close();
+ // The previous step clicked a reaction. Measure resting cards, with the
+ // pointer off the grid and the hover scale transition finished.
+ await page.mouse.move(0,0);
  for(const theme of ['nightglass','cartridge-club']){
   await page.evaluate(t=>InfuserThemes.select(t),theme);
   for(const width of [1500,900,390,320]){
@@ -426,6 +429,9 @@ try {
    assert.equal(await page.locator('#friends [data-player-id="one"]').count(),1);
    await page.locator('#hidden-games').evaluate(e=>e.open=true);
    await page.evaluate(()=>document.activeElement.blur());
+   await page.locator('#games .game').evaluateAll(cards=>Promise.allSettled(
+    cards.flatMap(card=>card.getAnimations().filter(a=>a.transitionProperty==='transform').map(a=>a.finished))
+   ).then(()=>{}));
    assert(await page.locator('#visible-games .game').evaluateAll(cards=>cards.every(card=>{
     const plate=card.querySelector('.game-heading'),row=plate.parentElement;
     const h=plate.getBoundingClientRect(),p=card.querySelector('.actions').getBoundingClientRect();
@@ -590,13 +596,17 @@ try {
  await page.waitForFunction(()=>document.querySelector('#feed .feed-react-toggle[data-update="firefly-drift-release-a"]').getAttribute('aria-expanded')==='false');
  await panel.evaluate(e=>e.style.removeProperty('max-height'));
  await update().click();
- const reactionsBefore=writes.length;failReaction=true;
+ // The refresh below also admits unrelated background writes.
+ const reactionWrites=()=>writes.filter(w=>w.path.endsWith('/reaction'));
+ const reactionsBefore=reactionWrites().length;failReaction=true;
  await picker.getByRole('button',{name:'React: Loved it',exact:true}).click();
  await page.waitForFunction(()=>document.querySelectorAll('#feed-reaction-picker button[aria-disabled="true"]').length===26);
  await page.evaluate(()=>refreshTestLibrary());
  assert(await picker.isVisible(),'polling keeps the picker open');
  await picker.getByRole('button',{name:'React: Great job',exact:true}).dispatchEvent('click');
- assert.equal(writes.length,reactionsBefore+1,'a pending save cannot be submitted twice');
+ assert.deepEqual(reactionWrites().slice(reactionsBefore),[
+  {path:'/api/apps/firefly-drift/updates/'+game.update_id+'/reaction',body:{emoji:'❤️'}}
+ ],'only the initial save may be submitted while pending');
  assert.equal(typeof releaseReaction,'function');releaseReaction();failReaction=false;
  await page.getByText('Please retry reaction.',{exact:true}).waitFor();
  await page.waitForFunction(()=>!document.querySelector('#feed-reaction-picker button[aria-disabled="true"]'));
@@ -605,7 +615,8 @@ try {
  game.reactions.find(r=>r.mine).text='Edited in another tab';
  await picker.getByRole('button',{name:'React: Loved it',exact:true}).click();
  await page.locator('.update-confetti:popover-open').waitFor();
- assert.deepEqual(writes.at(-1),{path:'/api/apps/firefly-drift/updates/'+game.update_id+'/reaction',body:{emoji:'❤️'}});
+ assert.deepEqual(reactionWrites().at(-1),{path:'/api/apps/firefly-drift/updates/'+game.update_id+'/reaction',body:{emoji:'❤️'}});
+ assert.equal(reactionWrites().length,reactionsBefore+2,'only the explicit retry may follow the failed save');
  await page.locator('#feed').getByRole('img',{name:'Loved it × 2',exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelector('.feed-react-toggle[data-update="firefly-drift-release-a"]')?.textContent==='❤️');
  assert.equal(await update().locator('svg.feed-react-outline').count(),0);
