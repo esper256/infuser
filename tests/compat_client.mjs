@@ -18,8 +18,8 @@ function transport(path,{method='GET',headers={},body}={}){
 }
 async function json(path,options){const r=await transport(path,options);const v=await r.json();assert.ok(r.ok,JSON.stringify(v));return v;}
 const memberHeaders={Host:host,Origin:'https://'+host,Cookie:'member=admin','Content-Type':'application/json'};
-async function open(guest,versioned=false,previous){
- const launch=previous||await json('/api/apps/pond/launch',{method:'POST',headers:memberHeaders,body:JSON.stringify({guest})});
+async function open(guest,versioned=false,previous,app="pond",member="admin"){
+ const launch=previous||await json('/api/apps/'+app+'/launch',{method:'POST',headers:{...memberHeaders,Cookie:'member='+member},body:JSON.stringify({guest})});
  const u=new URL(launch.url),token=new URLSearchParams(u.hash.slice(1)).get('infuser');
  const headers={Host:u.host,Origin:u.origin,Authorization:'Bearer '+token};
  if(!previous)await json('/_infuser/session',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({token})});
@@ -31,12 +31,19 @@ async function open(guest,versioned=false,previous){
   ? await loadModules(versioned, path => transport(path,{headers}))
   : await import('./fixtures/legacy-sdk/infuser.js?instance='+(++serial));
  const context=await sdk.ready;await Promise.all(outstanding);
- assert.equal(context.guest,guest);assert.equal(context.app_id,'pond');assert.ok(context.player_id);
+ assert.equal(context.guest,guest);assert.equal(context.app_id,app);assert.ok(context.player_id);
  for(const tick of timers.values())await tick();
  assert.ok(paths.some(p=>p.endsWith('/heartbeat')),'the unchanged SDK must renew its session');
  if(versioned){assert.equal(sdk.version.major,1);assert.ok(paths.every(p=>p.startsWith('/_infuser/api/v1/')));}
  return {sdk,context,launch,paths};
 }
+if (process.argv[3] === 'changeover') {
+  const {changeover} = await import('./support/changeover.mjs');
+  await changeover({open,memberHeaders,json},process.argv[4]);
+} else if (process.argv[3]) {
+  const {pilot} = await import('./support/target.mjs');
+  await pilot({mode:process.argv[3], open, transport, memberHeaders, json});
+} else {
 let game=await open(false);const owner=game.context.player_id;
 assert.deepEqual(await game.sdk.saves.load('progress'),{version:0,data:null});
 await game.sdk.saves.save('progress',{level:13},0);await game.sdk.leave();
@@ -73,3 +80,4 @@ for (const mode of ['frozen','mixed']) {
 }
 game=await open(false);assert.equal((await game.sdk.saves.load('progress')).data.level,14);await game.sdk.leave();
 assert.deepEqual(errors,[]);console.log('Frozen legacy SDK and versioned SDK: identity, save/reload, guest refresh/isolation, renewal, shared save ownership and main-import binary checkpoints passed.');
+}

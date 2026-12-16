@@ -435,6 +435,7 @@ async fn remove_containers(p: &Platform, plan: &Plan) -> Result<()> {
 }
 
 fn purge(data: &mut platform::Data, tx: &rusqlite::Transaction<'_>, app: &str) -> Result<()> {
+    platform::progress::purge(tx, app)?;
     // Uploaded photos share the screenshots table under a sentinel that is not a game.
     if app == platform::screenshots::UPLOADED_APP {
         return Ok(());

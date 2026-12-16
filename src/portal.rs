@@ -60,6 +60,7 @@ mod pwa;
 mod reaction_art;
 mod runtime;
 mod screenshots;
+mod sdk_progress;
 mod sdk_v1;
 mod server_builds;
 mod server_diagnostics;
@@ -780,7 +781,7 @@ fn game_token(h: &HeaderMap) -> Option<&str> {
 fn build_key(app: &str, build: &str) -> String {
     format!("{app}/{build}")
 }
-fn valid_path(path: &str) -> bool {
+pub(crate) fn valid_path(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= 240
         && path
@@ -1887,8 +1888,14 @@ async fn context(State(p): State<Platform>, h: HeaderMap) -> Answer {
     } else {
         d.player_id(&l.email)
     };
+    // Do not leak hidden catalog entries through context. The game already
+    // knows its own definitions. Only the effective contract belongs here.
+    let mut manifest = json!(b.manifest);
+    if let Some(sdk) = manifest.get_mut("sdk").and_then(Value::as_object_mut) {
+        sdk.remove("features");
+    }
     Ok(reply(
-        json!({"chat_launch":(!l.guest && !d.members[&l.email].limited_communication).then_some(&id),"diagnostic_launch":telemetry::launch_ref(&id),"app_id":l.app,"deployment_id":l.runtime_id(),"visit":l.visit.as_ref().and_then(|id|d.visits.get(id)).map(|v|json!({"expires_at":v.expires,"authorization_seconds":30})),"build_id":l.build,"library_url":format!("https://{}/library",p.domain()),"guest":l.guest,"player_id":player,"name":if l.guest {"Guest"}else{&d.members[&l.email].name},"player_ticket":game_token(&h),"network_path":p.network_label(&id,&l),"manifest":b.manifest,"graphics_resolution":graphics_resolution,"capabilities":{"sessions":crate::dedicated::capabilities(),"sdk":crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some()),"runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"device_settings":crate::sdk_contract::device_settings()},"runtime":p.refresh(&id)?}),
+        json!({"chat_launch":(!l.guest && !d.members[&l.email].limited_communication).then_some(&id),"diagnostic_launch":telemetry::launch_ref(&id),"app_id":l.app,"deployment_id":l.runtime_id(),"visit":l.visit.as_ref().and_then(|id|d.visits.get(id)).map(|v|json!({"expires_at":v.expires,"authorization_seconds":30})),"build_id":l.build,"library_url":format!("https://{}/library",p.domain()),"guest":l.guest,"player_id":player,"name":if l.guest {"Guest"}else{&d.members[&l.email].name},"player_ticket":game_token(&h),"network_path":p.network_label(&id,&l),"manifest":manifest,"graphics_resolution":graphics_resolution,"capabilities":{"sessions":crate::dedicated::capabilities(),"sdk":sdk_progress::context(&b.manifest,l.guest,crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some())),"runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"device_settings":crate::sdk_contract::device_settings()},"runtime":p.refresh(&id)?}),
     ))
 }
 fn client_ip(h: &HeaderMap) -> Option<IpAddr> {

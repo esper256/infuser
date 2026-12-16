@@ -15,6 +15,7 @@ use std::{
     sync::Mutex,
 };
 mod activity;
+pub(crate) mod progress;
 pub(crate) mod storage_lifecycle;
 pub(crate) use activity::{SessionEnded, denied};
 pub(crate) mod channels;
@@ -251,6 +252,8 @@ pub struct Reaction {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Data {
     #[serde(skip)]
+    pub(crate) sdk_art_bytes: u64,
+    #[serde(skip)]
     pub deployments: BTreeMap<String, deployments::Deployment>,
     #[serde(skip)]
     pub visits: BTreeMap<String, visits::Visit>,
@@ -336,6 +339,7 @@ impl Data {
     }
 }
 pub(crate) fn delete_beta_saves(tx: &Transaction<'_>, app: &str) -> Result<()> {
+    progress::clear_beta(tx, app)?;
     let key = format!("{app}#beta");
     tx.execute("DELETE FROM saves WHERE app=?1", [&key])?;
     crate::cloud::delete_app(tx, &key)?;
@@ -456,6 +460,33 @@ pub(crate) fn decode_catalog(c: &Connection, raw: &str) -> Result<Data> {
             build.manifest.sdk = Some(serde_json::from_str(&declaration)?);
         }
     }
+    // The read-only timeline CLI can inspect a pre-pilot installation.
+    if c.table_exists(None, "sdk_targets")? {
+        data.sdk_art_bytes = progress::art_bytes(c)?;
+        let mut targets = c.prepare("SELECT build_key,declaration FROM sdk_targets")?;
+        for row in
+            targets.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        {
+            let (key, raw) = row?;
+            ensure!(
+                crate::sdk_contract::PILOT,
+                "SDK pilot builds require a compatible pilot binary"
+            );
+            let sdk: crate::sdk_contract::Requirement = serde_json::from_str(&raw)?;
+            sdk.validate()?;
+            let build = data
+                .builds
+                .get_mut(&key)
+                .context("SDK target without a build")?;
+            ensure!(
+                sdk.target.is_some()
+                    && serde_json::to_value(&build.manifest.sdk)?
+                        == serde_json::to_value(sdk.preview())?,
+                "inconsistent SDK declarations for {key}"
+            );
+            build.manifest.sdk = Some(sdk);
+        }
+    }
     let mut statement = c.prepare("SELECT build_key,declaration FROM cloud_manifests")?;
     for row in statement.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (key, declaration) = row?;
@@ -551,7 +582,23 @@ fn encode_catalog(tx: &Transaction<'_>, data: &mut Data) -> Result<String> {
                 .remove(field);
         }
         if let Some(sdk) = &build.manifest.sdk {
-            tx.execute("INSERT INTO sdk_manifests(build_key,declaration) VALUES(?1,?2) ON CONFLICT(build_key) DO UPDATE SET declaration=excluded.declaration WHERE declaration!=excluded.declaration",params![key,serde_json::to_string(sdk)?])?;
+            tx.execute("INSERT INTO sdk_manifests(build_key,declaration) VALUES(?1,?2) ON CONFLICT(build_key) DO UPDATE SET declaration=excluded.declaration WHERE declaration!=excluded.declaration",params![key,serde_json::to_string(&sdk.preview())?])?;
+            if sdk.target.is_some() {
+                ensure!(crate::sdk_contract::PILOT, "SDK pilot is disabled");
+                let raw = serde_json::to_string(sdk)?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO sdk_targets(build_key,declaration) VALUES(?1,?2)",
+                    params![key, raw],
+                )?;
+                ensure!(
+                    tx.query_row(
+                        "SELECT declaration=?2 FROM sdk_targets WHERE build_key=?1",
+                        params![key, raw],
+                        |r| r.get::<_, bool>(0)
+                    )?,
+                    "SDK targets are immutable"
+                );
+            }
         }
         value["builds"][key]["manifest"]
             .as_object_mut()
@@ -736,7 +783,11 @@ impl Database {
             "INSERT OR IGNORE INTO platform(id,data) VALUES(1,?1)",
             [serde_json::to_string(&Data::default())?],
         )?;
+        if crate::sdk_contract::PILOT {
+            c.execute_batch("CREATE TABLE IF NOT EXISTS sdk_targets(build_key TEXT PRIMARY KEY,declaration TEXT NOT NULL);")?;
+        }
         activity::initialize(&mut c)?;
+        progress::initialize(&c)?;
         storage_lifecycle::initialize(&mut c)?;
         member_link::initialize(&c)?;
         let db = Self {
@@ -819,10 +870,18 @@ impl Database {
         let mut data = (*self.cached_catalog(&tx)?).clone();
         activity::load(&tx, &mut data)?;
         let result = f(&mut data, &tx)?;
+        // A writer permit is visible only within this immediate transaction.
+        if crate::sdk_contract::PILOT {
+            tx.execute("INSERT INTO sdk_writer VALUES(1)", [])?;
+            data.sdk_art_bytes = progress::art_bytes(&tx)?;
+        }
         tx.execute(
             "UPDATE platform SET data=?1 WHERE id=1",
             [encode_catalog(&tx, &mut data)?],
         )?;
+        if crate::sdk_contract::PILOT {
+            tx.execute("DELETE FROM sdk_writer", [])?;
+        }
         let revision: u64 = tx.query_row(
             "SELECT revision FROM catalog_revision WHERE id=1",
             [],

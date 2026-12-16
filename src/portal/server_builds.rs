@@ -14,10 +14,12 @@ pub(super) fn capabilities(p: &Platform) -> Value {
     }
 }
 pub(super) fn content_bytes(data: &platform::Data) -> u64 {
-    data.builds
-        .values()
-        .flat_map(|b| b.files.values())
-        .sum::<u64>()
+    data.sdk_art_bytes
+        + data
+            .builds
+            .values()
+            .flat_map(|b| b.files.values())
+            .sum::<u64>()
         + data
             .server_builds
             .values()

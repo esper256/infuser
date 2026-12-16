@@ -4,7 +4,7 @@
 use super::*;
 pub(super) fn routes() -> Router<Platform> {
     Router::new()
-        // Internal scaffolding: publication does not yet admit the required capability.
+        .merge(sdk_progress::routes())
         .route("/connections/v1", get(connections::options))
         .route(
             "/connections/v1/{attempt}",
@@ -57,6 +57,13 @@ fn javascript(source: &'static str) -> impl IntoResponse {
     )
 }
 pub(super) async fn core() -> impl IntoResponse {
+    #[cfg(feature = "sdk-pilot")]
+    return javascript(concat!(
+        include_str!("../../sdk/v1/infuser.js"),
+        "\n",
+        include_str!("../../sdk/v1/pilot.js")
+    ));
+    #[cfg(not(feature = "sdk-pilot"))]
     javascript(include_str!("../../sdk/v1/infuser.js"))
 }
 pub(super) async fn session_fetch() -> impl IntoResponse {

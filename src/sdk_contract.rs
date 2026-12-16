@@ -3,16 +3,116 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+pub mod catalog;
+use catalog::Features;
+pub const PILOT: bool = cfg!(feature = "sdk-pilot");
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(try_from = "Declaration")]
 pub struct Requirement {
     pub major: u32,
     pub api_major: u32,
-    #[serde(default)]
     pub required_capabilities: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<u32>,
+    #[serde(skip_serializing_if = "Features::empty")]
+    pub features: Features,
 }
+
+// Reject an explicit null instead of silently selecting preview defaults.
+fn number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    u32::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Declaration {
+    #[serde(default, deserialize_with = "number")]
+    major: Option<u32>,
+    #[serde(default, deserialize_with = "number")]
+    api_major: Option<u32>,
+    #[serde(default, deserialize_with = "number")]
+    target: Option<u32>,
+    #[serde(default)]
+    required_capabilities: Vec<String>,
+    #[serde(default)]
+    features: Features,
+}
+impl TryFrom<Declaration> for Requirement {
+    type Error = anyhow::Error;
+    fn try_from(d: Declaration) -> Result<Self> {
+        let (major, api_major) = match (d.target, d.major, d.api_major) {
+            (None, Some(m), Some(a)) => {
+                ensure!(
+                    d.features.empty(),
+                    "SDK features require an explicit target"
+                );
+                (m, a)
+            }
+            (None, _, _) => anyhow::bail!("specify sdk.target or both preview majors"),
+            (Some(1), None | Some(1), None | Some(1)) => (1, 1),
+            (Some(1), _, _) => anyhow::bail!("target 1 requires SDK and API major 1"),
+            (Some(t), _, _) => anyhow::bail!("unsupported SDK target {t}"),
+        };
+        Ok(Self {
+            major,
+            api_major,
+            target: d.target,
+            required_capabilities: d.required_capabilities,
+            features: d.features,
+        })
+    }
+}
+
+pub fn pilot_contract() -> Value {
+    json!({"status":"pilot","targets":[{"target":1,"major":1,"api_major":1}],
+        "definitions":["achievements.v1","bests.v1"],"max_definition_bytes":catalog::MAX_BYTES,
+        "max_awards":catalog::MAX_AWARDS,"max_bests":catalog::MAX_BESTS})
+}
+
 impl Requirement {
+    pub fn verify_host(&self, contract: &Value) -> Result<()> {
+        if let Some(target) = self.target {
+            ensure!(
+                contract["targets"]
+                    .as_array()
+                    .is_some_and(|targets| targets.iter().any(|v| v["target"] == target
+                        && v["major"] == self.major
+                        && v["api_major"] == self.api_major)),
+                "host cannot retain SDK target {target}. Upgrade Infuser before publishing."
+            );
+            for name in serde_json::to_value(&self.features)?
+                .as_object()
+                .unwrap()
+                .keys()
+            {
+                ensure!(
+                    contract["definitions"]
+                        .as_array()
+                        .is_some_and(|items| items.iter().any(|v| v == name)),
+                    "host cannot retain {name} definitions"
+                );
+            }
+        }
+        Ok(())
+    }
+    pub fn receipt(&self) -> Value {
+        let digest =
+            crate::platform::hash(&serde_json::to_string(self).expect("typed SDK declaration"));
+        let definitions = serde_json::to_value(&self.features).expect("typed features");
+        let names: Vec<_> = definitions.as_object().unwrap().keys().collect();
+        json!({"target":self.target,"major":self.major,"api_major":self.api_major,"features":names,"sha256":digest})
+    }
+    // Keep the original strict declaration readable by compatible catalog writers.
+    pub fn preview(&self) -> Self {
+        Self {
+            target: None,
+            features: Features::default(),
+            ..self.clone()
+        }
+    }
     pub fn validate(&self) -> Result<()> {
+        self.features.validate()?;
         ensure!(
             self.required_capabilities.len() <= 16,
             "at most 16 SDK capabilities"
