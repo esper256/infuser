@@ -498,6 +498,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         );
     }
     if let Some(sdk) = &parsed.sdk {
+        sdk.verify_host(&capabilities["sdk_contract"])?;
         sdk.admit(&capabilities["sdk"])?;
     }
     if let Some(saves) = &parsed.cloud_saves {
@@ -942,6 +943,19 @@ pub async fn run(args: &[String]) -> Result<()> {
                 && m.modified().ok() == Some(modified)),
             "{} changed during publication. Finish exporting and publish again.",
             path.display()
+        );
+    }
+    if let Some(sdk) = parsed.sdk.as_ref().filter(|sdk| sdk.target.is_some()) {
+        let status = response(
+            http.get(&build_url)
+                .bearer_auth(&connection.token)
+                .send_to_infuser()
+                .await?,
+        )
+        .await?;
+        ensure!(
+            status["sdk_contract"] == sdk.receipt(),
+            "the host stored a different SDK declaration for {build}. Stopping before promotion."
         );
     }
     let promotion = response(

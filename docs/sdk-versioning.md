@@ -31,8 +31,8 @@ console.log(infuser.version); // {major: 1, apiMajor: 1, status: 'preview'}
 
 Infuser does not rewrite a game's bundled JavaScript or its exported
 `index.html`. When opting an existing project into major 1, update its runtime
-import. An old module tag can stay: a page that already has the exact path for
-this manifest is left as it is. Do not load the legacy file and v1, or the same
+import and remove any legacy SDK tag. A module tag may stay only when its URL
+matches the SDK path selected by the manifest. Do not load the legacy file and v1, or the same
 file under two URLs, in one page. That second copy is unsupported. Builds with
 no `sdk` declaration are served `/_infuser/sdk.js`.
 
@@ -98,3 +98,87 @@ The v1 SDK uses `/_infuser/api/v1` followed by the existing feature route:
 Authentication, origins, save ownership, guest isolation, readiness and error
 semantics are unchanged. Context, declared checkpoints, runtime sessions,
 presence and launch intents retain their existing response shapes.
+
+## Target 1 pilot
+
+Use a disposable local installation with synthetic players. Standard builds
+continue to publish preview games. They reject target 1. Keep production
+projects at their existing level until the [release checks](sdk-1-plan.md#acceptance-and-release)
+pass. Do not run a pilot binary against production state.
+
+| Cargo features | Publishing and discovery |
+| --- | --- |
+| Default | Original capabilities. No target 1 advertisement. |
+| `sdk-pilot` | Accept target 1 web builds, retain declarations and enable launch marks. Reports resolve as unavailable. |
+| `sdk-records` | Also enable private awards and personal bests for eligible signed-in players. |
+
+For a pilot web project use the [sample SDK declaration](sdk-1-plan.md#the-publishing-contract).
+Omit the example icon unless the export contains that file. The publisher
+checks host support and compares the stored declaration digest before promotion.
+The server accepts static WebP icons up to 512 × 512 and 64 KiB each. Retained
+icons count against the installation budget with a further 8 MiB limit per game.
+A changed unit, order or rules version needs a new best ID.
+
+Await `Infuser.ready` first. Call `Infuser.lifecycle.mark('interactive')` when
+input is usable. Use the [reporting calls](sdk-1-plan.md#discovery-and-operations)
+after updating the game's own save. Batch restored awards in groups of up to
+128. Keep each request within 8 KiB and below 120 calls per launch per minute.
+An interrupted request can have committed. Resubmit the same facts on the
+next normal load. Guests can play without either store. A beta uses private
+records that expire on replacement, discard or promotion.
+
+### Reproducing the pilot
+
+- Run `bash tests/sdk_changeover.sh` with Node 24. It publishes a JavaScript
+  fixture once, restarts the local server with both service configurations,
+  checks the served file digest and restores a medal from the original save.
+  It exercises a SQLite backup, an older catalog write and downgrade refusal.
+  Roll back to the compatible pilot binary to turn off the stores. Restore a
+  pre-pilot backup to return to a pre-pilot host.
+- Run `python tests/godot_pipe_probe.py` on Linux with Godot 4.6.3 and its
+  release templates. Stock Godot could read inherited stdin, but opening a
+  separate inherited output descriptor as a file failed. The probe passes
+  random names on stdin for two owner-only FIFOs, unlinks both on handshake,
+  and exchanges length-prefixed frames independently of logs. It tests a
+  1 MiB checkpoint, reversed replies, shutdown and oversized input. This is
+  a transport experiment with a test parent. Infuser Play still uses its
+  preview protocol. Target 1 native publishing stays closed pending a real
+  Play integration, including Windows, disconnect and Flatpak tests.
+
+The [implementation plan](sdk-1-plan.md) tracks the remaining gates. The
+JavaScript replay covers game logic on a local host. It cannot certify a
+playable route, a physical controller or an installed desktop client.
+
+### Web pilot integration
+
+Register handlers before accepting player input. The player may request
+`pause` and `resume` on visibility changes, `save_now` near a visit cutoff
+and `save_now` followed by `closing` before an in-player return to the Library
+or planned reload. Each handler receives `reason`, milliseconds `remaining`
+and an abort `signal`. Return `completed`, `declined`, `unsupported` or `failed`.
+Only return `completed` for a confirmed save. A game already paused by the
+player should decline a pause request. No request is guaranteed on tab close,
+crash or revocation.
+
+```js
+const off = Infuser.lifecycle.onRequest('save_now', async ({signal}) => {
+  if (!canSaveSafely()) return 'declined';
+  const result = await commitCurrentCheckpoint(signal);
+  return result.status === 'saved' ? 'completed' : 'failed';
+});
+```
+
+The game supplies both functions and calls `off()` to unregister.
+`environment.current()` reads the viewport, visibility, focus, language and
+browser preferences. `environment.subscribe(fn)` returns an unsubscribe
+function. Mute is unknown on this path. Gain and text scale default to 1.
+
+Use `input.bind('jump', ({device, seat}) => resolveJump(device, seat))`.
+Return the current `{pad, index, label}` or a keyboard or mouse `{label}`.
+`input.prompt('jump', {device: 'gamepad', seat: 0})` resolves the current
+mapping every time. Render the optional SVG image source with its
+`accessibleLabel`, falling back to `text` when the image is absent. The
+game decides when to show prompts. The pilot does not draw an overlay.
+
+Run the changeover script with `INFUSER_SDK_BROWSER=1` and the repository's
+Playwright setup to include the Chromium player test under the server's CSP.

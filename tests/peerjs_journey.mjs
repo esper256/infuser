@@ -20,7 +20,7 @@ async function start(command,args,ready) {
 let browser;
 try {
   if(!live){await start(process.execPath,['services/peerjs/server.mjs'],'ready');await start('target/debug/examples/peerjs_fixture',[],'fixture ready');}
-  browser=process.env.INFUSER_BROWSER_CDP ? await chromium.connectOverCDP(process.env.INFUSER_BROWSER_CDP) : await chromium.launch({headless:true,args:['--disable-background-timer-throttling','--disable-renderer-backgrounding']});
+  browser=process.env.INFUSER_BROWSER_CDP ? await chromium.connectOverCDP(process.env.INFUSER_BROWSER_CDP) : await chromium.launch({headless:true,executablePath:process.env.INFUSER_CHROMIUM,args:['--disable-background-timer-throttling','--disable-renderer-backgrounding']});
   const urls=live?JSON.parse(await fs.readFile(live,'utf8')).urls:['http://127.0.0.1:17878/test?autoplay','http://127.0.0.1:17878/test?autoplay'];
   for(let i=0;i<2;i++){
     const context=await browser.newContext();
@@ -37,7 +37,7 @@ try {
     const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
     const url=new URL(urls[i]);url.searchParams.set('autoplay','1');if(relay)url.searchParams.set('relay','1');
     await page.goto(url.href);
-    const frame=live?await (await page.locator('#game').elementHandle()).contentFrame():page;
+    const frame=await (await page.locator('#game').elementHandle()).contentFrame();
     await frame.waitForFunction(()=>window.peerjsTest?.room?.active,{}, {timeout:20000});
     clients.push({context,page,frame,renewals:()=>renewals,attempts:()=>attempts});
   }

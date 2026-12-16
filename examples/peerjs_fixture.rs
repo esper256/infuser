@@ -109,6 +109,17 @@ async fn main() -> Result<()> {
     let router = Router::new()
         .route(
             "/test",
+            // The optional connector checks the embedding player before import.
+            get(|| async {
+                axum::response::Html(
+                    r#"<!doctype html><iframe id="game"></iframe>
+                <script>window.infuserHosted=true;
+                document.getElementById('game').src='/fixture-game'+location.search;</script>"#,
+                )
+            }),
+        )
+        .route(
+            "/fixture-game",
             get(move || {
                 let text = hosted.clone();
                 async move { axum::response::Html(text) }

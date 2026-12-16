@@ -360,6 +360,25 @@ Godot AudioWorklets. The journey checks:
 - Two stale writers preserve both conflicting checkpoints.
 - A rejected save stays visibly unsaved; retry reuses the same commit ID.
 
+To repeat with the [target 1 pilot](sdk-versioning.md#target-1-pilot), stop
+the first server and use the **same** Web export. Change only the fixture's
+manifest in a disposable directory. In one terminal run
+
+```sh
+mkdir -p .local/godot/pilot
+node -e 'const m=require("./examples/godot-web/infuser.game.json")
+m.sdk=require("./tests/fixtures/sdk-target-1/lantern-sdk.json")
+console.log(JSON.stringify(m))' > .local/godot/pilot/infuser.game.json
+cargo run --locked --features sdk-records --example godot_fixture -- \
+  examples/godot-web/export --project .local/godot/pilot
+```
+
+In the other run `INFUSER_GODOT_TARGET=1 node tests/godot_web_journey.mjs`.
+Check for the interactive mark, first lantern, personal best of three and
+quiet restore as well as the original save tests. This local example inserts
+a prepared build directly. The [changeover test](sdk-versioning.md#reproducing-the-pilot)
+exercises publication.
+
 For live TURN, use the operator's `preview-game` command to mint two fresh guest
 launches for this hidden app. Store their URLs in a private JSON file:
 `{"urls":["FIRST_LAUNCH_URL","SECOND_LAUNCH_URL"]}`. Never commit that file.
@@ -426,7 +445,9 @@ The frozen `tests/fixtures/legacy-sdk` snapshot is an old client, not another
 implementation to keep editing. A real HTTP journey executes it unchanged
 against the current daemon, covering launch, identity, save/reload, guest refresh,
 guest isolation and renewal, then verifies shared save ownership with major 1.
-Both served SDK generations also run the fast cloud/recovery checks.
+The [frozen preview](../tests/fixtures/sdk-preview-1/README.md) also exercises
+the original v1 graph, a frozen entry with current dependencies, and copied
+Node helpers. Its Godot export can be restored without rebuilding the game.
 
 Run `cargo test --locked` with Node 24 on PATH, or set `INFUSER_TEST_NODE` to its
 absolute executable path. `node --test tests/*_sdk.mjs` runs the clock-controlled

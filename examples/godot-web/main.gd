@@ -12,6 +12,7 @@ var saving := false
 var pending_checkpoint: Dictionary = {}
 var loaded := false
 var guest := false
+var target_one := false
 var position_local := Vector2(360, 330)
 var positions: Dictionary = {}
 var received := 0
@@ -81,6 +82,8 @@ func _ready() -> void:
 		status.text = context.error
 		return
 	guest = context.value.guest
+	var sdk = context.value.manifest.get("sdk")
+	target_one = sdk is Dictionary and sdk.get("target") == 1
 	# Consume once even if loading/choosing saves prevents us acting on it.
 	var launch_request: Dictionary = await Infuser.call_api("launch_intent")
 	var intent: Dictionary = launch_request.get("value", {}).get("intent") if launch_request.get("value", {}).get("intent") is Dictionary else {}
@@ -106,10 +109,18 @@ func _ready() -> void:
 	join_button.disabled = false
 	status.text = "Guest adventure — your friend's progress is safe." if guest else "Your adventure is ready."
 	_report()
+	if target_one:
+		Infuser.mark("interactive")
+		_report_progress("restore")
 	if not intent.is_empty():
 		_join(intent)
 	elif options.get("multiplayer", "") == "1":
 		_join({}, options.get("matchmaking", "") == "1")
+
+func _report_progress(source: String) -> void:
+	if target_one and lanterns > 0:
+		Infuser.report_earned(["first_lantern"], source)
+		Infuser.report_best("lanterns", lanterns, source)
 
 func _valid_save(files: Dictionary) -> bool:
 	var progress: Variant = files.get("progress.json", {"schema": 1, "lanterns": 0})
@@ -128,6 +139,7 @@ func _choose_conflict() -> void:
 		lanterns = int(result.value.files.get("progress.json", {}).get("lanterns", 0))
 		if not result.value.get("conflicts", []).is_empty():
 			conflict_candidate = result.value.conflicts[0].candidate_revision
+		_report_progress("restore")
 		status.text = "Saved!" if conflict_candidate.is_empty() else "Another save needs your choice."
 	else:
 		status.text = result.get("error", "This save needs a different game version.")
@@ -179,6 +191,7 @@ func _save() -> void:
 		pending_checkpoint = {}
 		revision = result.value.revision
 		status.text = "Saved!"
+		_report_progress("play")
 	collect_button.disabled = not pending_checkpoint.is_empty()
 	_report()
 

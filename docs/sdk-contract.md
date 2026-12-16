@@ -74,7 +74,7 @@ distinctions in compatibility tests.
 No capability becomes stable by appearing on this list. Keep unverified
 adapters explicitly in preview, even if the underlying wire contract passes.
 
-- Freeze a versioned browser client and copied Node helpers including imports
+- Keep the [frozen preview and copied Node helpers](../tests/fixtures/sdk-preview-1/README.md)
   alongside the existing [legacy fixture](../tests/fixtures/legacy-sdk/README.md).
   The [compatibility journey](../tests/compatibility_journey.rs) also exercises
   the currently served SDK. [Private importer captures](publication-capture.md)

@@ -33,9 +33,7 @@ async fn value(r: reqwest::RequestBuilder) -> Result<Value> {
     anyhow::ensure!(status.is_success(), "{status}: {v}");
     Ok(v)
 }
-#[tokio::test]
-async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+async fn fixture(root: &std::path::Path) -> Result<(portal::Platform, Running)> {
     let (auth_url, _auth) = serve(Router::new().route(
         "/auth",
         get(|h: HeaderMap| async move {
@@ -64,7 +62,7 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     .await?;
     let cfg: Config = toml::from_str(&format!(
         "[controller]\nstate_dir={:?}\nauth_url={:?}\ndisk_reserve_mb=64",
-        dir.path().display().to_string(),
+        root.display().to_string(),
         format!("{auth_url}/auth")
     ))?;
     platform::member(&cfg, "admin@example.com", "Admin", true, true)?;
@@ -75,6 +73,104 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
             settings: cfg.controller.clone(),
         }),
     )?))?;
+    Ok((p, _auth))
+}
+
+// tests/sdk_changeover.sh reopens just this disposable installation with
+// different binaries. No remote host or application credentials are accepted.
+#[tokio::test]
+#[ignore = "run via tests/sdk_changeover.sh"]
+async fn changeover() -> Result<()> {
+    let dir = std::path::PathBuf::from(std::env::var("SDK_TEST_DIR")?);
+    anyhow::ensure!(dir.join("disposable").exists());
+    let root = dir.join("state");
+    if !cfg!(feature = "sdk-pilot") {
+        let Err(error) = platform::Database::open(&root) else {
+            anyhow::bail!("unsafe downgrade accepted")
+        };
+        anyhow::ensure!(error.to_string().contains("pilot binary"), "{error}");
+        return Ok(());
+    }
+    let (p, _auth) = fixture(&root).await?;
+    let (url, _server) = serve(portal::router(p)).await?;
+    let phase = std::env::var("SDK_TEST_PHASE")?;
+    let status = tokio::process::Command::new(
+        std::env::var("INFUSER_TEST_NODE").unwrap_or_else(|_| "node".into()),
+    )
+    .args(["tests/compat_client.mjs", &url, "changeover", &phase])
+    .status()
+    .await?;
+    anyhow::ensure!(status.success(), "changeover {phase} failed");
+    let db = rusqlite::Connection::open(root.join("platform.sqlite"))?;
+    let count: i64 = db.query_row(
+        "SELECT count(*) FROM sdk_progress WHERE kind='award'",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(count, if phase == "publish" { 0 } else { 1 });
+    // Older writers open this view for an unconditional catalog edit.
+    let error = db
+        .execute("UPDATE platform SET data=data WHERE id=1", [])
+        .unwrap_err();
+    anyhow::ensure!(error.to_string().contains("compatible host"), "{error}");
+    if phase == "upgrade" {
+        let copy = dir.join("backup");
+        std::fs::create_dir_all(&copy)?;
+        let path = copy.join("platform.sqlite");
+        db.execute("VACUUM INTO ?1", [path.to_str().unwrap()])?;
+        let restored = platform::Database::open(&copy)?.read()?;
+        assert_eq!(
+            restored
+                .builds
+                .values()
+                .next()
+                .unwrap()
+                .manifest
+                .sdk
+                .as_ref()
+                .unwrap()
+                .target,
+            Some(1)
+        );
+        let recorded: String = rusqlite::Connection::open(path)?.query_row(
+            "SELECT source FROM sdk_progress WHERE id='win'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(recorded, "restore");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn target_admission_beta_and_player_records() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (p, _auth) = fixture(dir.path()).await?;
+    let (url, _server) = serve(portal::router(p)).await?;
+    let status = tokio::process::Command::new(
+        std::env::var("INFUSER_TEST_NODE").unwrap_or_else(|_| "node".into()),
+    )
+    .args([
+        "tests/compat_client.mjs",
+        &url,
+        if cfg!(feature = "sdk-records") {
+            "active"
+        } else if cfg!(feature = "sdk-pilot") {
+            "dormant"
+        } else {
+            "preview"
+        },
+    ])
+    .status()
+    .await?;
+    anyhow::ensure!(status.success(), "target journey failed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (p, _auth) = fixture(dir.path()).await?;
     let db = p.db.clone();
     let token = db.edit(|d| Ok(platform::credential(d, "pond", "publish", "Pond")?.1))?;
     let (url, _server) = serve(portal::router(p.clone())).await?;

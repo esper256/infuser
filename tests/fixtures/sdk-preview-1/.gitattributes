@@ -1,0 +1,6 @@
+# Keep the release bytes identical on every checkout, including Godot's final newline.
+browser/** -text
+server/** -text
+godot/** -text
+godot/index.html whitespace=-blank-at-eof
+web.sha256 -text

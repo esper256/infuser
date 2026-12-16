@@ -214,6 +214,9 @@ async fn play(
             )
         );
         let b = &d.builds[&build_key(&app, &active.build)];
+        if let Some(sdk)=b.manifest.sdk.as_ref().filter(|s|s.target.is_some()){
+            sdk.admit(&crate::sdk_contract::with_peerjs(p.relay.is_some(),p.config().controller.peerjs_port.is_some())).map_err(|e|fault(422,&e.to_string()))?;
+        }
         ensure!(
             b.manifest.multiplayer.is_none()
                 && matches!(
@@ -287,6 +290,9 @@ async fn claim(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Claim>)
         ensure!(d.apps.get(&request.app).is_some_and(|a|a.listed) || (request.visit.is_none() && super::groups::opens_unlisted(d, &device.email, &request.app)), fault(404, "game not found"));
         ensure!(active.build == request.build, fault(409, "game was updated; press Play again"));
         let b = &d.builds[&build_key(&request.app, &request.build)];
+        if let Some(sdk)=b.manifest.sdk.as_ref().filter(|s|s.target.is_some()){
+            sdk.admit(&crate::sdk_contract::with_peerjs(p.relay.is_some(),p.config().controller.peerjs_port.is_some())).map_err(|e|fault(422,&e.to_string()))?;
+        }
         let manifest = bundle(&p, &request.app, &request.build, b)?.ok_or_else(|| fault(422, "desktop build unavailable"))?;
         let artifact = manifest.platforms.get(&body.platform).ok_or_else(|| fault(422, "desktop platform unavailable"))?;
         ensure!(d.launches.values().filter(|l| l.email == device.email && l.live(now())).count() < 32, fault(429, "close an old game first"));

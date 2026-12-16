@@ -109,11 +109,15 @@ pub(super) fn initialize(c: &mut Connection) -> Result<()> {
         ("server_builds", "declaration"),
         ("game_urls", "declaration"),
         ("sdk_manifests", "declaration"),
+        ("sdk_targets", "declaration"),
         ("cloud_manifests", "declaration"),
         ("runtime_manifests", "server_start"),
         ("intent_manifests", "declaration"),
         ("dedicated_manifests", "declaration"),
     ] {
+        if table == "sdk_targets" && !crate::sdk_contract::PILOT {
+            continue;
+        }
         tx.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS revision_{table}_update AFTER UPDATE ON {table}
             WHEN OLD.{column} != NEW.{column} BEGIN UPDATE catalog_revision SET revision=revision+1; END;
             CREATE TRIGGER IF NOT EXISTS revision_{table}_insert AFTER INSERT ON {table} BEGIN UPDATE catalog_revision SET revision=revision+1; END;
@@ -147,7 +151,7 @@ pub(super) fn load(c: &Connection, data: &mut Data) -> Result<()> {
     }
     Ok(())
 }
-fn lookup(c: &Connection, token_hash: &str) -> Result<Option<(String, Launch)>> {
+pub(super) fn lookup(c: &Connection, token_hash: &str) -> Result<Option<(String, Launch)>> {
     let row: Option<(String, String)> = c
         .query_row(
             "SELECT id,data FROM runtime_launches WHERE json_extract(data,'$.token_hash')=?1",

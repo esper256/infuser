@@ -1,0 +1,11 @@
+{
+  "target": 1,
+  "features": {
+    "achievements.v1": {
+      "items": [{"id": "first_lantern", "name": "First light"}]
+    },
+    "bests.v1": {
+      "items": [{"id": "lanterns", "label": "Lanterns", "unit": "count", "order": "max", "rules": 1}]
+    }
+  }
+}

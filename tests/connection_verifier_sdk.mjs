@@ -1,9 +1,25 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync, sign} from 'node:crypto';
-import {createConnectionVerifier} from '../sdk/server/connection.mjs';
+import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {createConnectionVerifier as frozen} from './fixtures/sdk-preview-1/server/connection.mjs';
+import {createInfuserServer} from './fixtures/sdk-preview-1/server/hosting.mjs';
+import {createConnectionVerifier as current} from '../sdk/server/connection.mjs';
 
-test('server accepts only fresh instance-bound platform proofs, once; hosted failures never become standalone', () => {
+test('frozen preview SDK integrity and standalone hosting', async () => {
+  const root=new URL('./fixtures/sdk-preview-1/',import.meta.url);
+  const sums=await readFile(new URL('SHA256SUMS',root),'utf8');
+  for (const line of sums.trim().split('\n')) {
+    const [expected,file]=line.split('  ');
+    const bytes=await readFile(new URL(file,root));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),expected,file);
+  }
+  assert.equal(createInfuserServer({env:{}}),null);
+});
+
+for (const [version,createConnectionVerifier] of Object.entries({current,frozen}))
+test(version+' server accepts only fresh instance-bound platform proofs, once; hosted failures never become standalone', () => {
   const {publicKey, privateKey} = generateKeyPairSync('ed25519');
   const env = {INFUSER_GAME_ID:'pond', INFUSER_INSTANCE_ID:'runtime-a', INFUSER_CONNECTION_ISSUER:'https://games.example.test', INFUSER_CONNECTION_PUBLIC_KEY:publicKey.export({format:'jwk'}).x};
   const verify = createConnectionVerifier(env);

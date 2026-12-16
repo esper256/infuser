@@ -12,6 +12,10 @@
         const api = await sdk;
         let value;
         if (operation === 'ready') value = await api.ready;
+        else if (operation === 'mark') value = await api.lifecycle?.mark(args.phase);
+        else if (operation === 'earned') value = await api.achievements?.list();
+        else if (operation === 'report_earned') value = await api.achievements?.reportEarned(args.ids, {source:args.source});
+        else if (operation === 'report_best') value = await api.bests?.report(args.metric, args.value, {source:args.source});
         else if (operation === 'load') value = await api.cloud.load(args.group);
         else if (operation === 'commit') value = await api.cloud.commit(args.group, args.checkpoint);
         else if (operation === 'read') value = await api.cloud.read(args.group, args.revision);
@@ -28,6 +32,7 @@
           value = await response.json();
           if (!response.ok) throw Object.assign(Error(value.error || 'Session unavailable'), {status:response.status});
         } else throw Error('Unknown Infuser operation');
+        if (value === undefined) value = {status:'unavailable'};
         callback(id, JSON.stringify({ok:true, value}));
       } catch (error) {
         callback(id, JSON.stringify({ok:false, error:error.message, status:error.status || 0, code:error.code || ''}));

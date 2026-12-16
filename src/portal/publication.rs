@@ -490,9 +490,11 @@ async fn stage(
 
 pub(super) async fn capabilities(State(p): State<Platform>, h: HeaderMap) -> Answer {
     let app = p.publisher(&h, None, "publish")?;
-    Ok(reply(
-        json!({"sessions":crate::dedicated::capabilities(),"diagnostic_events":{"version":1,"retention_hours":48},"server_diagnostics":crate::docker::diagnostics_capabilities(),"server_packaging":server_builds::capabilities(&p),"game_metadata":{"input_methods":metadata::INPUT_METHODS,"engines":metadata::ENGINES,"title_locked":true,"duplicate_titles":{"version":1,"confirm":"allow_duplicate_title","normalization":"trim-lowercase"},"orientations":["landscape","portrait"],"resolutions":["hd","native","game_managed"],"version":1,"title_max_chars":80,"description_max_chars":2000,"art_prompt_max_chars":4000,"author_model_max_chars":metadata::AUTHOR_MODEL_MAX_CHARS,"author_models":{"max_items":metadata::AUTHOR_MODELS_MAX,"max_chars":metadata::AUTHOR_MODEL_MAX_CHARS},"effort_level_max_chars":40,"estimated_prompts_max":1_000_000,"card_art_override":true},"native_delivery":{"version":1,"status":"preview","engine":"godot","platforms":infuser_native_protocol::PLATFORMS},"card_art":crate::card_art::capabilities(),"supported_engines":crate::publisher::supported_engines(),"sdk":crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some()),"schema_version":1,"app_id":app,"architecture":std::env::consts::ARCH,"client_types":["web"],"play_modes":["solo","multiplayer"],"multiplayer":{"peer_hosted":p.relay.is_some(),"relayed":false,"dedicated":true,"persistent_world":true},"session_policy":"one_per_app","runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"file_reuse":{"version":1},"max_file_bytes":limits::FILE_BYTES,"max_build_bytes":limits::BUILD_BYTES,"cloud_saves":true,"unpublished_beta":{"version":1},"device_settings":crate::sdk_contract::device_settings(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"guest_mode":true,"sdk_path":"/_infuser/sdk.js"}),
-    ))
+    let mut result = json!({"sessions":crate::dedicated::capabilities(),"diagnostic_events":{"version":1,"retention_hours":48},"server_diagnostics":crate::docker::diagnostics_capabilities(),"server_packaging":server_builds::capabilities(&p),"game_metadata":{"input_methods":metadata::INPUT_METHODS,"engines":metadata::ENGINES,"title_locked":true,"duplicate_titles":{"version":1,"confirm":"allow_duplicate_title","normalization":"trim-lowercase"},"orientations":["landscape","portrait"],"resolutions":["hd","native","game_managed"],"version":1,"title_max_chars":80,"description_max_chars":2000,"art_prompt_max_chars":4000,"author_model_max_chars":metadata::AUTHOR_MODEL_MAX_CHARS,"author_models":{"max_items":metadata::AUTHOR_MODELS_MAX,"max_chars":metadata::AUTHOR_MODEL_MAX_CHARS},"effort_level_max_chars":40,"estimated_prompts_max":1_000_000,"card_art_override":true},"native_delivery":{"version":1,"status":"preview","engine":"godot","platforms":infuser_native_protocol::PLATFORMS},"card_art":crate::card_art::capabilities(),"supported_engines":crate::publisher::supported_engines(),"sdk":crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some()),"schema_version":1,"app_id":app,"architecture":std::env::consts::ARCH,"client_types":["web"],"play_modes":["solo","multiplayer"],"multiplayer":{"peer_hosted":p.relay.is_some(),"relayed":false,"dedicated":true,"persistent_world":true},"session_policy":"one_per_app","runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"file_reuse":{"version":1},"max_file_bytes":limits::FILE_BYTES,"max_build_bytes":limits::BUILD_BYTES,"cloud_saves":true,"unpublished_beta":{"version":1},"device_settings":crate::sdk_contract::device_settings(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"guest_mode":true,"sdk_path":"/_infuser/sdk.js"});
+    if crate::sdk_contract::PILOT {
+        result["sdk_contract"] = crate::sdk_contract::pilot_contract();
+    }
+    Ok(reply(result))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -540,6 +542,10 @@ pub(super) async fn create_build(
         );
     }
     if let Some(sdk) = &body.manifest.sdk {
+        ensure!(
+            sdk.target.is_none() || crate::sdk_contract::PILOT,
+            fault(422, "SDK target 1 requires a pilot host")
+        );
         sdk.admit(&crate::sdk_contract::with_peerjs(
             p.relay.is_some(),
             p.config().controller.peerjs_port.is_some(),
@@ -718,6 +724,9 @@ pub(super) async fn build_status(
         .get(&build_key(&app, &build))
         .ok_or_else(|| fault(404, "unknown build"))?;
     let mut result = json!(b);
+    if let Some(sdk) = b.manifest.sdk.as_ref().filter(|sdk| sdk.target.is_some()) {
+        result["sdk_contract"] = sdk.receipt();
+    }
     if let Some(job) = d.server_builds.get(&build_key(&app, &build)) {
         result["server_build"] = json!({"state":job.state,"error":job.error});
     }
@@ -991,7 +1000,7 @@ pub(super) async fn publish(
     let publish = p
         .activity
         .begin(crate::product_metrics::AttemptKind::Publish);
-    p.validate_promotion(&app, &build)?;
+    let icons=p.validate_promotion(&app, &build)?;
     // Files cannot change while this request holds the per-app lock. Compress
     // before the publication lock so player launches are not stalled.
     p.precompress_build(&app, &build)?;
@@ -1025,7 +1034,7 @@ pub(super) async fn publish(
     let state = if let Some(owner) = beta_owner {
         p.hold_beta(&app, &build, &owner)?
     } else {
-        p.promote(&app, &build, listed)?
+        p.promote(&app, &build, listed,&icons)?
     };
     publish.succeed();
     let slug = p.db.catalog()?.game_urls[&app].slug.clone();
@@ -1043,7 +1052,7 @@ pub(super) async fn publish(
 impl Platform {
     // The caller holds the per-app mutation lock. Files cannot change while the
     // expensive validation runs, but players can still renew and forward frames.
-    fn validate_promotion(&self, app: &str, build: &str) -> Result<()> {
+    fn validate_promotion(&self, app: &str, build: &str) -> Result<BTreeMap<String, Vec<u8>>> {
         let key = build_key(app, build);
         let data = self.db.catalog()?;
         let b = data
@@ -1061,6 +1070,17 @@ impl Platform {
             ))
             .map_err(|e| fault(422, &e.to_string()))?;
         }
+        ensure!(
+            b.manifest
+                .sdk
+                .as_ref()
+                .is_none_or(|sdk| sdk.target.is_none())
+                || !b.files.contains_key(infuser_native_protocol::MANIFEST),
+            fault(
+                422,
+                "Target 1 native exports need the Infuser Play SDK transport. Use a web pilot or keep the preview SDK."
+            )
+        );
         if let Some(size) = b.files.get(crate::card_art::PATH) {
             anyhow::ensure!(
                 *size <= crate::card_art::MAX_BYTES as u64,
@@ -1071,7 +1091,11 @@ impl Platform {
         }
         crate::native::validate(&self.root().join(&key), &b.files)
             .map_err(|e| fault(422, &format!("{e:#}")))?;
-        Ok(())
+        let icons = sdk_progress::icons(&self.root().join(&key), b)?;
+        if !icons.is_empty() {
+            self.ensure_publish_disk_for(icons.values().map(|v| v.len() as u64).sum())?;
+        }
+        Ok(icons)
     }
     fn precompress_build(&self, app: &str, build: &str) -> Result<()> {
         let key = build_key(app, build);
@@ -1239,6 +1263,7 @@ impl Platform {
             d.builds.get_mut(&key).unwrap().ready = true;
             let fresh = !d.apps.contains_key(app)
                 || matches!(d.beta_kind(app), platform::BetaKind::New);
+            if d.held_build(app) != Some(build) {platform::progress::clear_beta(tx,app)?;}
             if let Some(previous) = d
                 .betas
                 .get(app)
@@ -1281,7 +1306,13 @@ impl Platform {
     }
     // Callers hold the publication lock, also used by player launches. Never switch
     // the client pointer while its shared server is still on the previous build.
-    fn promote(&self, app: &str, build: &str, listed: bool) -> Result<&'static str> {
+    fn promote(
+        &self,
+        app: &str,
+        build: &str,
+        listed: bool,
+        icons: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<&'static str> {
         let key = build_key(app, build);
         let (state, reason) = self.db.edit_transaction(|d, tx| {
             let b = d
@@ -1337,6 +1368,15 @@ impl Platform {
                         "peers_active"
                     },
                 ));
+            }
+            if let Some(sdk) = b.manifest.sdk.as_ref().filter(|s| s.target.is_some()) {
+                platform::progress::activate(tx, app, &sdk.features, icons)?;
+                d.sdk_art_bytes = platform::progress::art_bytes(tx)?;
+                ensure!(
+                    server_builds::content_bytes(d)
+                        <= self.config().controller.content_budget_mb * limits::MIB,
+                    fault(507, "Installation content budget is full.")
+                );
             }
             if let Some(server) = b.server {
                 let keys = self.config().controller.state_dir.join("server-keys");
@@ -1486,11 +1526,14 @@ impl Platform {
                 continue;
             }
             // Persisted requests survive restarts; failed activation remains queued.
-            if let Err(error) = self.validate_promotion(&app, &promotion.build) {
-                self.publication_event(&app, &promotion.build, "failed", "validation");
-                tracing::warn!(app, %error, "Queued game update failed validation");
-                continue;
-            }
+            let icons = match self.validate_promotion(&app, &promotion.build) {
+                Ok(icons) => icons,
+                Err(error) => {
+                    self.publication_event(&app, &promotion.build, "failed", "validation");
+                    tracing::warn!(app, %error, "Queued game update failed validation");
+                    continue;
+                }
+            };
             let _guard = self.publishing.lock().unwrap();
             // Unpublish can cancel a pending update between snapshots.
             if self
@@ -1502,7 +1545,7 @@ impl Platform {
             {
                 continue;
             }
-            match self.promote(&app, &promotion.build, promotion.listed) {
+            match self.promote(&app, &promotion.build, promotion.listed, &icons) {
                 Ok("published") => {
                     tracing::info!(app, build = promotion.build, "Activated queued game update")
                 }

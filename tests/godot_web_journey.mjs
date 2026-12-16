@@ -22,7 +22,7 @@ const proxy=https.createServer({key:await fs.readFile('.local/godot/key.pem'),ce
   }catch {res.writeHead(502);res.end();}
 });
 await new Promise(resolve=>proxy.listen(17878,'127.0.0.1',resolve));
-const browser = await chromium.launch({headless:true,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader','--no-proxy-server','--host-resolver-rules=MAP *.games.example.com 127.0.0.1:17878, MAP games.example.com 127.0.0.1:17878']});
+const browser = await chromium.launch({headless:true,executablePath:process.env.INFUSER_CHROMIUM,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader','--no-proxy-server','--host-resolver-rules=MAP *.games.example.com 127.0.0.1:17878, MAP games.example.com 127.0.0.1:17878']});
 const errors=[];
 const existing=process.env.INFUSER_GODOT_DEMO==='dodge';
 try {
@@ -78,10 +78,23 @@ try {
     console.log('Existing Dodge the Creeps: original gameplay, game-over checkpoint, reload, empty guest and preserved owner passed.');
   }else{
   const owner=await launch();
+  const pilot=process.env.INFUSER_GODOT_TARGET==='1';
+  const report=(path)=>owner.page.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith(path));
+  const live=pilot ? [report('/achievements/v1/earned'),report('/bests/v1/lanterns')] : [];
   assert.equal((await state(owner)).lanterns,0);
   assert.equal((await state(owner)).guest,false);
   await collect(owner,3); await save(owner);
+  if(pilot){
+    assert.deepEqual(await (await live[0]).json(),{status:'recorded',added:['first_lantern']});
+    assert.deepEqual(await (await live[1]).json(),{status:'recorded',value:3});
+  }
+  const restored=pilot ? [report('/lifecycle/v1/interactive'),report('/achievements/v1/earned')] : [];
   await owner.page.reload(); owner.frame=await game(owner.page);
+  if(pilot){
+    assert.deepEqual(await (await restored[0]).json(),{status:'accepted'});
+    assert.deepEqual(await (await restored[1]).json(),{status:'recorded',added:[]});
+    console.log('Godot target 1 passed. Interactive mark, award, best and quiet restore.');
+  }
   assert.equal((await state(owner)).lanterns,3);
   const guest=await launch(true);
   assert.equal((await state(guest)).guest,true);

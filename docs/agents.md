@@ -62,7 +62,7 @@ keeps updates attached to the same game and its existing progress.
    Reuse this file for updates. If the code expires, use **Refresh code** for the
    same app; do not reserve another game.
 4. Read `GET /api/publisher/capabilities` with the connection's bearer token.
-   Compare the expected export's largest file, total bytes and file count against the advertised upload limits before integration. Integrate only features this installation advertises. Never give a game its
+   Compare the expected export's largest file, total bytes and file count against the advertised upload limits before integration. Require only capabilities this installation offers. An optional service may be offline if the host accepts its declaration and the game handles unavailability. Never give a game its
    publishing credential or the operator's control token.
 
 The connection already assigns the user's private group. Do not ask for a group
@@ -98,12 +98,12 @@ installation's `server_packaging` capability for source packaging, and
 Older installations may offer hosting without these session features; check live
 capabilities before using them.
 
-For new integrations, declare [SDK/API major 1 and required capabilities](sdk-versioning.md)
-in `infuser.game.json` and call `/_infuser/sdk/v1.js` from the game. Infuser adds
-that module when it serves the hosted page, so the export does not need a script
-tag. Major 1 is still a preview,
-not a frozen SDK 1.0. Existing games keep their declared version unless deliberately
-migrated. Achievements are not implemented.
+For new production integrations, declare [SDK/API major 1 and required capabilities](sdk-versioning.md)
+in `infuser.game.json`. Import exactly `/_infuser/sdk/v1.js` in hosted play.
+Infuser adds the selected module to the hosted page. Remove stale legacy tags
+when migrating and avoid query strings that would initialize a second copy.
+Keep the existing declaration on ordinary updates. Major 1 remains in preview.
+Target 1, achievements and personal bests are [pilot only](sdk-versioning.md#target-1-pilot).
 
 ## Explicit play modes
 
@@ -114,10 +114,10 @@ Declare the game's actual modes in `infuser.game.json`. `play_modes` accepts
 `["solo"]`, `["multiplayer"]`, or both; `solo` is the API spelling of Single player.
 For single player, set `solo_runtime` to `client_only` or `shared_server`.
 Multiplayer also declares its topology, transport, capacity, and join policy.
-For co-op, make the title screen's **Play** button host a fresh joinable room.
-Put **Play Solo** beside it as an unchecked checkbox if the game supports single
-player. An existing room or a full party should never disable Play. For a local
-solo run, skip room creation and report `single_player`. Copy the transport calls
+For independent co-op sessions, **Play** can host a fresh joinable room, with
+**Play Solo** as an optional checkbox. Keep independent play available when
+another party is full. A shared persistent world can offer **Continue**.
+For a local solo run, skip room creation and report `single_player`. Copy the transport calls
 from the matching multiplayer recipe.
 
 **Updating a peer game that already uses Infuser?** Check for `peers.rooms.v1`
@@ -178,7 +178,7 @@ preferences that should stay on this browser use `Infuser.device`. A Rust or was
 game, including Bevy, calls that same browser SDK. There is no Rust crate. The
 calls and a copy-paste glue sample are in [Rust and wasm saves](engines/rust-wasm.md).
 
-Design controls around actions, test each complete input method, and declare the tested methods through the [metadata API](game-metadata.md#input-methods). For gamepad navigation, reconnection and Xbox, PlayStation and Nintendo prompts, follow the [controls guide](game-controls.md); do not bind Escape (see [game-controls.md](game-controls.md#do-not-bind-escape)).
+Design controls around actions, test each complete input method, and declare the tested methods through the [metadata API](game-metadata.md#input-methods). For gamepad navigation, reconnection and Xbox, PlayStation and Nintendo prompts, follow the [controls guide](game-controls.md). Web games need a pause or back action that works without Escape.
 
 For every web game, set `orientation` in `infuser.game.json` to `landscape` or
 `portrait` according to its intended phone layout. The publisher sends it with each build.

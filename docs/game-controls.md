@@ -4,9 +4,9 @@ Declare the ways a player can complete your game in its [publisher metadata](gam
 
 ## Do not bind Escape
 
-Do not bind Escape to any game action, including pause, menu or back. In fullscreen the browser uses Escape to exit fullscreen and pointer lock, so the game will not reliably receive it. Infuser's player fullscreens the page around the game and does not use the Keyboard Lock API.
+In a **web export**, provide a pause or back action that works without Escape. In fullscreen the browser uses Escape to exit fullscreen and pointer lock, so the game will not reliably receive it. Infuser's player fullscreens the page around the game and does not use the Keyboard Lock API.
 
-Use P or an on-screen Pause/Menu button as the main way to pause. Escape may close an overlay as a backup key in windowed play, but never as the only way. Rebind engine defaults that map Cancel or Pause to Escape (common in Godot and Unity).
+Use P or an on-screen Pause/Menu button as the main way to pause. Escape may close an overlay as a backup key in windowed play, but never as the only way. Check engine defaults when exporting for web. Native games can use platform-appropriate bindings, including Escape.
 
 ## What earns the Gamepad label?
 
