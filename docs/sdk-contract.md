@@ -91,5 +91,9 @@ adapters explicitly in preview, even if the underlying wire contract passes.
   an explicit migration before removing support. If a dependency or security
   failure prevents safe play, explain the unavailable path and preserve data.
 
-Achievements, additional engines, offline durability, native multiplayer and
-large-world storage are outside this proposed freeze. See the [roadmap](roadmap.md#design-before-expanding).
+The [1.0 proposal](sdk-1-plan.md#acceptance-and-release) includes durable
+awards and personal bests, the target 1 player guarantees and replay of
+unchanged games. Exercise web and native Godot before freezing the contract.
+Certify individual platforms and additional adapters separately. Offline
+durability, native multiplayer and large-world storage remain deferred.
+See the [roadmap](roadmap.md#design-before-expanding).

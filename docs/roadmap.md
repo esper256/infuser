@@ -7,7 +7,10 @@ records. Record the build, environment and observed results when closing a gap.
 ## Before declaring support
 
 Follow the [SDK release gates](sdk-contract.md#proposed-10-release-gates).
-A fixture or accelerated test leaves these checks open.
+The [SDK 1.0 plan](sdk-1-plan.md#evidence-needed-for-each-claim) separates
+core requirements from platform and adapter certification. Run the
+[compatibility checks](sdk-1-plan.md#continuous-compatibility-testing) on
+isolated copies. A fixture alone cannot establish device support.
 
 | Area | Missing evidence | How to test |
 | --- | --- | --- |
@@ -30,8 +33,10 @@ A fixture or accelerated test leaves these checks open.
   and visit progress. See [game URLs](game-urls.md).
 - Evaluate more server recipes after independent Node acceptance. Native
   multiplayer needs its own study. Bevy remains paused.
-- Before adding achievements, settle permanent IDs, unlock authority,
-  idempotence, guest behavior, retirement and continuity across updates.
+- Pilot [awards and personal bests](sdk-1-plan.md#achievement-and-score-rules)
+  with real storage, disposable beta records and unchanged compiled games.
+- Prove the [Play pipe](sdk-1-plan.md#native-sdk-transport) for SDK requests
+  on Windows and Linux. Keep gameplay on the game’s own connection.
 - Use [load measurements](developer-testing.md#publishing-and-recovery-under-load)
   before replacing the catalog, authentication path or Docker client. Revisit
   resource and backup allocation when another project shares the host.

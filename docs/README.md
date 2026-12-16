@@ -46,5 +46,6 @@ installation, go directly to the relevant task.
 
 - [Development setup](development.md) · [Feature tests](developer-testing.md) · [CI, merges and releases](ci.md)
 - [Architecture and storage](architecture.md) · [SDK compatibility](sdk-contract.md) · [Roadmap](roadmap.md)
+- [SDK 1.0 implementation plan (proposal)](sdk-1-plan.md) · [Scope and verification](sdk-1-scope.md)
 - [Library design and themes](themes.md) · [Branding](../assets/branding/README.md) · [Desktop UI](../desktop/README.md)
 - [Website API](public-api.md#player-website) · [Chat and notifications API](chat-api.md)
