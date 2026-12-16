@@ -304,6 +304,35 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     assert!(expired_err.contains("410"), "{expired_err}");
     assert!(!root.join(expired_connect[6]).exists());
 
+    succeeded(
+        cli(
+            root,
+            &["sdk", "init", "sample", "--engine", "web", "--target", "1"],
+            None,
+        )
+        .await?,
+    )?;
+    let checked = cli(
+        root,
+        &[
+            "sdk",
+            "check",
+            "sample",
+            "--credentials",
+            connection,
+            "--ca-cert",
+            "test-ca.pem",
+        ],
+        None,
+    )
+    .await?;
+    if infuser::sdk_contract::PILOT {
+        assert!(succeeded(checked)?.contains("Nothing published"));
+    } else {
+        assert!(!checked.status.success());
+        assert!(String::from_utf8_lossy(&checked.stderr).contains("host cannot retain"));
+    }
+
     let project = root.join("Already made game");
     let export = project.join("web export");
     std::fs::create_dir_all(export.join("assets"))?;

@@ -8,6 +8,7 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     match args.first().map(String::as_str) {
+        Some("sdk") => infuser::publisher::sdk::command(&args).await,
         Some("connect") => infuser::publisher::connect(&args).await,
         Some("publish" | "unpublish") => infuser::publisher::run(&args).await,
         Some("validate-game") => infuser::publisher::validate_game(&args),
