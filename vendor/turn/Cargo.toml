@@ -129,7 +129,7 @@ package = "webrtc-util"
 version = "3"
 
 [dev-dependencies.criterion]
-version = "0.5"
+version = "0.8"
 
 [dev-dependencies.env_logger]
 version = "0.11.3"
