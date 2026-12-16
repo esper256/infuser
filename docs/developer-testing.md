@@ -426,7 +426,9 @@ The frozen `tests/fixtures/legacy-sdk` snapshot is an old client, not another
 implementation to keep editing. A real HTTP journey executes it unchanged
 against the current daemon, covering launch, identity, save/reload, guest refresh,
 guest isolation and renewal, then verifies shared save ownership with major 1.
-Both served SDK generations also run the fast cloud/recovery checks.
+The [frozen preview](../tests/fixtures/sdk-preview-1/README.md) also exercises
+the original v1 graph, a frozen entry with current dependencies, and copied
+Node helpers. Its Godot export can be restored without rebuilding the game.
 
 Run `cargo test --locked` with Node 24 on PATH, or set `INFUSER_TEST_NODE` to its
 absolute executable path. `node --test tests/*_sdk.mjs` runs the clock-controlled

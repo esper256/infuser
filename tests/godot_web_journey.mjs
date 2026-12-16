@@ -22,7 +22,7 @@ const proxy=https.createServer({key:await fs.readFile('.local/godot/key.pem'),ce
   }catch {res.writeHead(502);res.end();}
 });
 await new Promise(resolve=>proxy.listen(17878,'127.0.0.1',resolve));
-const browser = await chromium.launch({headless:true,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader','--no-proxy-server','--host-resolver-rules=MAP *.games.example.com 127.0.0.1:17878, MAP games.example.com 127.0.0.1:17878']});
+const browser = await chromium.launch({headless:true,executablePath:process.env.INFUSER_CHROMIUM,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader','--no-proxy-server','--host-resolver-rules=MAP *.games.example.com 127.0.0.1:17878, MAP games.example.com 127.0.0.1:17878']});
 const errors=[];
 const existing=process.env.INFUSER_GODOT_DEMO==='dodge';
 try {
