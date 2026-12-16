@@ -88,6 +88,20 @@ func _close() -> void:
 	for id in pending.keys():
 		_finish(id, UNKNOWN)
 
+var handle: Callable
+var last_request := 0
+
+func _respond(msg: Dictionary, id: int) -> void:
+	if id <= last_request or msg.get("kind") not in ["save_now", "closing"] or msg.get("reason") != "visit":
+		return
+	var remaining := int(msg.get("deadline", 0)) - int(Time.get_unix_time_from_system() * 1000)
+	if remaining <= 0 or remaining > 5000:
+		return
+	last_request = id
+	var status: String = await handle.call(msg.kind, msg.reason, remaining)
+	if not closed and Time.get_unix_time_from_system() * 1000 < msg.deadline:
+		_queue({"op":"result", "id":id, "status":status})
+
 func _consume(msg: Dictionary) -> void:
 	var id := int(msg.get("id", -1))
 	if ops.is_empty():
@@ -97,6 +111,8 @@ func _consume(msg: Dictionary) -> void:
 			return
 		ops = msg.ops
 		negotiated.emit()
+	elif msg.get("op") == "request":
+		_respond(msg, id)
 	elif pending.has(id):
 		var result: Dictionary = msg.result
 		result.status = int(result.status)

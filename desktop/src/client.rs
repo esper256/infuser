@@ -497,6 +497,7 @@ enum End {
     Connection,
 }
 trait ConnectionHealth {
+    fn visit_expiry(&self, seconds: u64);
     fn disconnected(&self) -> bool;
 }
 
@@ -567,8 +568,19 @@ fn supervise(
                     child.kill()?;
                     return Ok((child.wait()?, End::Visit));
                 }
-                if response.is_ok_and(|r| r.status().is_success()) {
+                if let Ok(reply) = response
+                    && reply.status().is_success()
+                {
                     authorized = sent;
+                    if let Some(connection) = connection {
+                        let body: Result<serde_json::Value, _> =
+                            serde_json::from_reader(reply.take(65536));
+                        if let Ok(body) = body
+                            && let Some(end) = body["visit"]["expires_at"].as_u64()
+                        {
+                            connection.visit_expiry(end);
+                        }
+                    }
                 }
             }
         }

@@ -22,7 +22,12 @@ const proxy=https.createServer({key:await fs.readFile(path.join(fixture,'godot/n
   if(headers.origin)headers.origin=headers.origin.replace(':17878','');
   const upstream=http.request({hostname:'127.0.0.1',port:17877,path:req.url,method:req.method,headers},r=>{
     if(req.headers.host?.endsWith(':17878') && r.headers['content-type']?.includes('application/json')){
-      const chunks=[];r.on('data',c=>chunks.push(c));r.on('end',()=>{const body=Buffer.concat(chunks).toString().replace(/https:\/\/([a-z0-9.-]*localhost)(?!:)/g,'https://$1:17878').replace('server=https%3A%2F%2Fgames.localhost&','server=https%3A%2F%2Fgames.localhost%3A17878&');const headers={...r.headers};delete headers['content-length'];res.writeHead(r.statusCode,headers);res.end(body);});
+      const chunks=[];r.on('data',c=>chunks.push(c));r.on('end',()=>{let body=Buffer.concat(chunks).toString().replace(/https:\/\/([a-z0-9.-]*localhost)(?!:)/g,'https://$1:17878').replace('server=https%3A%2F%2Fgames.localhost&','server=https%3A%2F%2Fgames.localhost%3A17878&');
+        // Exercise the real Play visit warning using a synthetic cutoff only on loopback.
+        if(pilot && r.statusCode===200 && ['/api/native/v1/claim','/_infuser/api/v1/heartbeat'].includes(req.url)){
+          body=JSON.stringify({...JSON.parse(body),visit:{expires_at:Math.floor(Date.now()/1000)+45}});
+        }
+        const headers={...r.headers};delete headers['content-length'];res.writeHead(r.statusCode,headers);res.end(body);});
     }else{res.writeHead(r.statusCode,r.headers);r.pipe(res);}
   });
   upstream.on('error',()=>{res.writeHead(502);res.end();});req.pipe(upstream);
@@ -62,6 +67,7 @@ try{
     assert.equal(result.guest,guest);assert.equal(result.before,expected);assert.equal(result.after,expected+3);assert.ok(result.revision);
     if(pilot){
       assert.equal(result.checks.private_context,true);
+      assert.equal(result.checks.save_request,true);
       assert.equal(result.checks.mark.status,'accepted');
       assert.equal(result.checks.award.status,guest||dormant?'unavailable':'recorded');
       assert.equal(result.checks.best.status,guest||dormant?'unavailable':'recorded');
@@ -112,6 +118,11 @@ try{
         assert.equal(result.after,13);
         assert.deepEqual(result.earned.ids,['first_lantern']);
         assert.equal(result.best.value,9);
+        const decisions=[];
+        await page.exposeFunction('observeDecision',kind=>decisions.push(kind));
+        await page.locator('#library').evaluate(link=>link.click());
+        await page.waitForURL('https://games.localhost/library');
+        assert.deepEqual(decisions,['save_now','closing']);
       } finally { await browser.close(); }
       await play(false,13);
       console.log('Target 1: Play upgrade guard, private context, milestones, awards, bests and Linux → Web → Linux saves passed.');
