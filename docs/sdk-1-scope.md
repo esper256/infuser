@@ -11,14 +11,14 @@ These 41 choices are open for review. The work column identifies where to implem
 | ID | Feature | Proposed boundary | Work |
 | --- | --- | --- | --- |
 | F015 | Optional source escrow and rebuild recipe | Keep matching executables, dependencies and hashes. Optional source deposit can wait. Prove restore without the source. | W03 |
-| F028 | Data export, deletion and ownership transfer | Include awards in scoped deletion and export handling. Keep author credit separate. Defer self-service transfers. | W06 |
+| F028 | Data export, deletion and ownership transfer | Include awards and personal bests in scoped deletion and export handling. Keep author credit separate. Defer self-service transfers. | W06 |
 | F034 | Visibility, focus, suspend and resume hints | Expose focus, visibility and suspend changes. Clear held actions and request fresh input on return. Never rely on a final callback. | W07 |
 | F035 | Audio unlock, ducking and mute hints | Apply initial mute and gain before playback. Respect gesture unlock. Duck only on explicit platform guidance. | W07 |
 | F036 | Locale and language fallback | Read a language tag and provide exact, base-language and game-default fallback. IDs stay independent of language. | W07 |
 | F037 | Safe areas, viewport and orientation | Expose usable logical bounds and inset changes. Fall back to the full viewport. Verify resize, fullscreen, portrait and touch. | W07 |
-| F038 | Loading, interactive and gameplay milestones | Separate launch, SDK ready, interactive and gameplay. Only game code can mark the last two. Missing observations stay unknown. | W05 |
+| F038 | Loading, interactive and gameplay milestones | Require the game to mark interactive on target 1 when input works. Game-specific gameplay marks stay optional. Reuse the signal in release replay. | W05 |
 | F045 | Offline installation and playable cache | Record network dependence per export. A cached archive does not imply offline authorization. No offline launch claim. | W04 |
-| F046 | Instant resume, suspend snapshots and handoff | Offer a compatible checkpoint or exact live destination. Defer suspended process snapshots and seamless handoff. | W08 |
+| F046 | Instant resume, suspend snapshots and handoff | Handle `pause`, `resume`, `save_now` and `closing` requests. Offer a compatible checkpoint or exact live destination. Defer suspended process snapshots and seamless handoff. | W08 |
 | F052 | Uniform button glyph library | Package consistent scalable artwork and raster fallbacks with accessible text. Missing art never hides an action. | W07 |
 | F053 | Action-to-prompt lookup | Resolve the live binding by action ID. Invalidate labels after a rebind. Use the same mapping the game actually reads. | W07 |
 | F054 | Hot plug, disconnect and active device | Track deliberate input per seat. Test two controllers, initial held input, hot-swap, blur and stale device removal. | W07 |
@@ -36,14 +36,14 @@ These 41 choices are open for review. The work column identifies where to implem
 | F118 | Contextual rich presence and party size | Use truthful activity, room counts and expiry. Defer new rich details until a permission-aware consumer exists. | W09 |
 | F121 | Activity feeds, reactions to milestones and sharing | No automatic feed activity. A future audience needs fresh authorization. Restored facts stay quiet. | W06 |
 | F124 | Clips, highlights and replay markers | No generic highlight marker in 1.0. A launch marker cannot recover old footage. Future capture needs private-overlay protection. | W02 |
-| F128 | Permanent achievement definitions | Preserve IDs, default names and spoiler flags under a build-scoped definition. Activate the registry atomically with promotion. | W04 |
-| F129 | Unlock, list and synchronize earned achievements | Union earned IDs and list the player’s awards. Support an inactive host and re-report confirmed save evidence on load. | W06 |
+| F128 | Permanent achievement definitions | Preserve IDs, names, optional descriptions and icons, and spoiler flags. Retain validated artwork after pruning. Activate the registry atomically with promotion. | W04 |
+| F129 | Unlock, list and synchronize earned achievements | Union and list earned IDs. Re-report confirmed save evidence on load. Keep beta records private and discard them on promotion, replacement or discard. | W06 |
 | F130 | Achievement presentation and accessible notices | Return newly added live IDs only to the proper caller. Suppress restored celebrations. Defer platform display and require accessible notices when added. | W06 |
 | F131 | Hidden achievements and spoiler-safe reveals | Filter secret labels before public or Library responses. Keep hidden data out of diagnostics. Artwork shipped in a game is discoverable. | W04 |
 | F132 | Incremental progress and counters | Use a best-value binding for absolute monotonic progress only. Defer additive counters, aggregate totals and generic synchronization. | W06 |
 | F133 | Completion percentages, rarity and collections | Use active definitions including hidden awards. Exclude retired entries and unsupported titles. Defer rarity and collection UI. | W06 |
 | F134 | Retroactive achievements and historical imports | Separate first recorded time from historical earning. Re-report earned sets. No invented dates, inference from play or bulk import. | W06 |
-| F135 | Player stats, bests and milestones | Define metric, rule version, unit and comparison. Ship a test provider and retain the player’s own best. Defer general statistics storage. | W06 |
+| F135 | Player stats, bests and milestones | Ship durable personal bests with labels, versioned rules, units and atomic min or max. Exercise the live service in the pilot and use isolated beta records. Defer general statistics. | W06 |
 | F136 | Group leaderboards and score submissions | Keep personal best submissions distinct from public scores. No competitive boards, anti-cheat or inferred match histories. | W06 |
 | F137 | Daily, weekly, seasonal and friend boards | Start future periods with eligible observations after tracking begins. Do not assign a season to an undated restored best. | W06 |
 | F141 | Cross-title XP, badges and trophy systems | Preserve game ownership and privacy. Unsupported games never count as failed completion. No cross-title ranking or XP in 1.0. | W06 |
@@ -258,26 +258,32 @@ These 20 areas stay outside Infuser. The exclusions leave ordinary authenticatio
 
 ## Verification matrix
 
-All checks below are planned. Record the host revision, export digest, device and observed result for each run. See [development checks](development.md) for current commands. Preview checks gate only the specific support claim.
+All checks below are planned. Apply the [core and certification criteria](sdk-1-plan.md#evidence-needed-for-each-claim) separately. Record the host revision, export digest, device and observed result for each run. See [development checks](development.md) for current commands. Preview checks gate only the specific support claim.
 
 | Work | Check | Procedure | Evidence |
 | --- | --- | --- | --- |
 | W01 | Existing SDK baseline | Run the compatibility journey and all SDK unit tests on disposable data. Freeze current hosted dependencies and copied server helpers. | Attach fixture checksums, the dependency inventory and test logs. |
-| W02 | Behavior targets | Load a legacy game, preview v1 and explicit level 1. Try unsupported major pairs, old tags and missing imports. | Correct startup and defaults. Unsupported combinations fail safely. No duplicate SDK heartbeat in one game instance. |
+| W02 | Behavior targets | Load a legacy game, preview v1 and explicit level 1. Derive both majors from target alone. Try conflicting overrides, old tags and missing imports. | Correct startup and defaults. Unsupported combinations fail safely. No duplicate SDK heartbeat in one game instance. |
 | W03 | Data and rollback | Restore a backup and run a compatible older writer. Prune a retired build and attempt an unsafe downgrade. | Definitions and ID history survive. The downgrade is blocked before data loss. |
 | W04 | Mixed tooling | Try old CLI, old host, unknown keys, missing optional storage and absent required capability. Inspect the effective manifest. | Never silently discard an authored target. Preserve format claims and the last playable build. |
 | W04 | Release integrity | Publish and discard a beta. Race queued promotion with a live session. Simulate a failed archive and incompatible server. | No beta definition reaches live by accident. Old client and server remain paired and playable. |
+| W04 | Catalog retention | Validate paths and limits. Promote and then prune the originating build. | Retained icons still resolve. Hidden metadata stays private. Beta-only IDs stay unreserved. |
+| W05 | Play pipe | Exercise ordinary Windows and Linux Godot exports, interrupted frames, cancellation, a full checkpoint and child exit. Test old HTTPS builds through certificate rotation. | No launch bearer or device token reaches the game. Only SDK operations traverse Play. No blocked frame loop or silent transport fallback. |
+| W05 | Host requests | Pause and resume, decline during live play, save before cutoff, duplicate a request, expire a deadline and revoke during a write. | No forced resume, false save success or extended access. Graceful native stop when time permits. |
+| W05 | Catalog replay | Compare isolated copies on each candidate with the previous compatible host. Run frozen representatives on each PR. | Context, expected saves, interactive and session outcomes per digest. Report known failures separately from regressions. |
 | W05 | Inactive provider | Freeze the game bytes and disable awards. Earn forest_win and save. Record browser and native requests. | Unavailable returned. No award row. Ordinary progress saved and playable. |
 | W06 | Unchanged upgrade | Upgrade only the host. Load on another device, restore twice, simulate a lost reply and race duplicate reports. | Exactly one durable award per eligible player. No restored celebration. Record all hashes. |
 | W06 | Record isolation | Repeat using a different player, a web beta, a guest and a second deployment. Revoke the visit. Exercise profile deletion. | No cross-credit or unauthorized read. Revocation and deletion take effect. No award for a game that never reports. |
-| W06 | Inactive again | Disable and re-enable storage. Return to the previous compatible host. Validate unknown ID rejection and best-value direction. | Old game still runs. Awards persist through provider changes. No partial invalid batch. Bests use the test provider. |
+| W06 | Inactive again | Disable and re-enable storage. Return to the previous compatible host. Validate unknown ID rejection and best-value direction. | Old game still runs. Awards persist through provider changes. No partial invalid batch. Live bests preserve zero and the right min or max across retries, races and restores. Reject stale rules. |
+| W06 | Beta rehearsal | Earn and restore an award and submit a best twice in a web beta. Replace, discard and promote separate betas. | Private reads reflect the real writes. No beta records transfer to live or survive cleanup. |
+| W07 | Player guarantees | Run built-export checks with failed loads, uncertain writes and input interruptions. Playtest each advertised input end to end. | No overwrite or hidden failures. Mute precedes audio. Verify reachable exit, accessible controls and fresh input after reconnect. |
 | W07 | Controller and action mapping | Physically test Xbox, PlayStation and Nintendo styles, unknown mapping, two pads, remap, dropped focus and reconnection. | Text, glyph and control agree. No phantom actions. Keyboard, mouse and touch remain usable. |
 | W07 | Environment and access | Test mute before playback, gesture unlock, reduced motion, scaling, resize, narrow viewports, keyboard navigation and missing local storage. | Complete the game’s primary loop on each declared input. Record failures honestly. |
-| W08 | Godot dual export | Use the exact Web, Windows and Linux release exports. Save on web, load and commit on native, then reopen web. | Same eligible deployment and data. Guest, conflict, old schema and unknown write status handled safely. |
+| W08 | Godot dual export | Freeze the web and native game artifacts before the host upgrade. Save on web, load and commit on native, then reopen web. | Same eligible deployment and data. Guest, conflict, old schema and unknown write status handled safely. |
 | W08 | Agent usability | Give an independent author only the starter and the recipe for a second game. Test init, preflight, offline fixtures and update. | No manual transport code, token handling or copying unpublished integration details. |
 | W09 | Preview • Unity Web | Exercise Unity 6.3 LTS IL2CPP, stripping, callbacks on scene exit and hosted guest play. | Independent game evidence for the specific operations claimed. |
 | W09 | Preview • dedicated | Exercise an independent Node game, seat race, stale lease, dropped coordinator, cancellation, shared and independent room policies. | No replacement worlds, leaked seats or duplicate admissions. |
 | W09 | Preview • peers | Use an existing PeerJS game, relay-only WebRTC, two browsers, physical sleep and a full TURN renewal. | Record results by adapter. Relay success and termination behavior verified independently. |
-| W10 | Desktop handoff | Use Windows x86-64 and Linux x86-64 Bazzite Flatpak. Verify install, pairing, visits, expiry, cache corruption, guest cleanup and update. | Preserve exact version and owner. No device token reaches the export. No substitution on error. |
+| W10 | Per-platform desktop certification | Use Windows x86-64 and Linux x86-64 Bazzite Flatpak. Verify install, pairing, visits, expiry, cache corruption, guest cleanup and update. | Preserve exact version and owner. No device token reaches the export. No substitution on error. |
 | W10 | Web and service delivery | Test Chromium and Firefox, mobile viewport, existing CSP, embedded games, controlled service worker, offline failure, cold and warm startup. | Capture launch and idle performance against W01. No new busy loop, unbounded retained growth or blocked game startup. |
-| W10 | Release readiness | Run both Cargo format checks, clippy and locked suites, JS SDK tests, browser journeys and all new compatibility gates. Verify restored backups. | Link release evidence and support table. Include known preview gaps and recovery instructions. |
+| W10 | Release readiness | Run both Cargo format checks, clippy and locked suites, JS SDK tests, browser journeys and all new compatibility gates. Verify restored backups. | Confirm no host regressions. Link evidence and support status, including pending hardware checks and recovery instructions. |

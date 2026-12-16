@@ -8,20 +8,20 @@
 
 The goal is for a game published once to keep working after its source disappears. A later Infuser release should improve that game whenever its original build already supplies the necessary facts.
 
-### The decisions most worth challenging
+### Decisions after review
 
 | Decision | Why I chose it and what it costs |
 | --- | --- |
-| Ship a tiny durable achievement store | A game can restore an earned set only if the save survives. Record one-time awards from day one on enabled hosts. Defer the trophy cabinet, feeds, rarity and competitive features. This adds one small persistence boundary and a deletion obligation. |
-| Ship one HTTPS API with several bindings | Reuse the game API on web and desktop. Infuser Play owns launch and renewal. The native game calls the host directly. This avoids running a second local API, but packaged adapters must already know each future call. |
-| Require a target for newly created 1.0 projects | Keep undeclared games and preview v1 on their original defaults. An ordinary update never bumps the target. The cost is maintaining old behavior and testing it indefinitely. |
-| Make Godot the cross-format proof | Require a real Godot game to work on web, Windows and Linux before declaring the cross-format milestone. A delayed Unity or multiplayer certification can remain explicitly in preview. No platform inherits another platform’s test results. |
-| Standardize the facts games provide | Ship the calls for milestones, player environment, controls, awards and absolute bests. Skip a general event bus. Future features needing genuinely new game knowledge will still require an updated game. |
-| Keep control of gameplay in the game | Infuser supplies glyphs, state and proven defaults. The game chooses its menus, pause behavior, input bindings and in-game prompts. A fixed co-op checkbox belongs in an example. |
+| Ship awards and personal bests | Exercise both services in the pilot before freezing the calls into games. Use private, discardable beta records. Defer public boards, trophy displays and feeds. |
+| Put native SDK calls through Infuser Play | Prototype an inherited pipe on Windows and Linux so Play can update transport and keep credentials private. Gameplay traffic stays on the game’s own connection. Existing direct HTTPS exports keep working. |
+| Give authors one version choice | Set `sdk.target` once. Resolve the supported SDK and wire versions internally. Preserve legacy and preview defaults and never raise a target on an ordinary update. |
+| Separate contract and platform certification | Prove the same Godot game works on web and native before freezing the API. Certify installation and handoff on each OS independently. An unverified platform stays in preview. |
+| Support requests in both directions | Games report when players can interact. Infuser can request pause, resume, a checkpoint or shutdown while access is still valid. Games can decline unsafe requests. |
+| Set a player experience minimum | Keep glyphs, binding-aware prompts, conflict recovery and tested starter projects in 1.0. Games own their menus and simulation. A late toolkit would miss the first generation of exports. |
 
 ### What counts as done
 
-Publish a small game once. Put its source away. Earn an award with the service disabled. Upgrade only Infuser, restore the save and see the award recorded exactly once. Verify the same result with a frozen web export and a native executable. Repeat after a service rollback.
+Publish a small game once. Put its source away. Earn an award with the service disabled. Upgrade only Infuser, restore the save and see the award recorded exactly once. Verify the same result with a frozen web export and a native executable. Repeat after a service rollback. Also [replay real games](#continuous-compatibility-testing) against each candidate host to catch behavior the example misses.
 
 ## What the game author writes
 
@@ -35,6 +35,7 @@ const { Infuser: api } = await import('/_infuser/sdk/v1.js');
 const player = await api.ready;
 const save = await loadMyProgress(player);  // game-owned schema
 void api.achievements.reportEarned(save.earnedIds, { source: 'restore' });
+// When the first screen can actually accept input
 api.lifecycle.mark('interactive');
 
 // At the real win condition, independent of the network.
@@ -76,14 +77,41 @@ Keep the current game origin and versioned HTTPS routes. All authenticated opera
 | Caller | Startup and lifetime | Request path |
 | --- | --- | --- |
 | Web, Three.js and web engine bridges | The player exchanges the launch once. The hosted SDK owns its heartbeat and gets context once per SDK instance. | Import `/_infuser/sdk/v1.js` once. Use same-origin session credentials, the current denial signal and the existing game API. |
-| Infuser Play with Godot | The companion pairs, verifies the exact archive, selects an isolated save directory, starts the game, renews the lease and leaves on exit. | The autoload checks `INFUSER_LAUNCH_FILE`, envelope v1 and the actual save namespace. It sends the scoped bearer and Origin to the supplied HTTPS game origin. No second heartbeat. |
+| Infuser Play with Godot | Play pairs, verifies the exact archive, isolates saves, starts the game, renews the lease and leaves on exit. | For new exports, the autoload sends named SDK operations over a private pipe. Play calls the same HTTPS routes as web. Play owns the only native heartbeat. |
 | Dedicated game server | The existing server helpers register, verify admission, report rooms and handle coordinator changes. | Keep the server credential and server routes separate. Gameplay frames and simulation remain game-owned. No publisher key in any game. |
+
+### Native SDK transport
+
+Use a private, bidirectional pipe inherited by the launched process. Keep logs separate from framed messages. Play owns TLS verification, the launch bearer, Origin, deadlines and HTTP error mapping. The game verifies its save namespace and receives only the public context fields needed by the adapter. Never forward a raw context containing credentials.
+
+- **Through Play** — identity, saves, awards, bests, environment and controller preferences, lifecycle requests, and any supported discovery or admission calls. A future multiplayer adapter may receive a short-lived ticket limited to the admitted connection.
+- **Through the game’s own network connection** — gameplay frames, inputs, simulation state, replication and real-time traffic. The game communicates with its server or peers using the selected transport. Play never relays those bytes. Native multiplayer remains deferred.
+
+Negotiate a framing version and allowed operations at startup. Use length-prefixed messages with request IDs, bounded sizes and outstanding calls, cancellation and one terminal result per request. Handle partial reads, out-of-order replies and a closed pipe without freezing the game. Treat a lost write reply as uncertain. Reuse each operation’s existing retry rules.
+
+Prove this with ordinary Godot release exports on Windows and Linux before freezing the binding. Require no custom networking or native extension from the game author. Test nonblocking reads, engine logging, maximum checkpoint payloads, process exits and Flatpak handle inheritance. If the prototype fails, revisit transport before freezing. Do not silently fall back to passing a token to a pipe-only build.
+
+Keep direct HTTPS for existing exports. Preserve `INFUSER_LAUNCH_FILE`, envelope v1, the save namespace check and scoped token for that path. Declare the pipe version per export and check it before handing off a launch. For an older Play client, offer an update or an available web export. Document and test which certificate roots each shipped path trusts, certificate rotation and origin changes. Preserve old endpoints where required.
+
+### Requests from Infuser
+
+Offer the same typed handler registration on web and native. Deliver through the origin-checked web player bridge or the private pipe. Validate the sending window and launch. Use a closed set of request kinds with an ID, reason and remaining time budget. Unknown kinds have no effect.
+
+| Request | Game response |
+| --- | --- |
+| `pause` / `resume` | Pause local play when safe. A live match may decline. Resume only a pause that Infuser initiated, preserving a player’s own pause. |
+| `save_now` | Request a safe checkpoint before a scheduled interruption. Report completion only after confirming the write. A conflict, timeout or unsafe moment cannot be acknowledged as saved. |
+| `closing` | Explain the impending exit, stop accepting new work and release resources within the remaining time. On native, request a graceful stop before forced termination when time permits. |
+
+Acknowledge handled requests by ID with completed, declined, unsupported or failed. Deduplicate repeats. A missing reply expires at the deadline and never blocks the host indefinitely. A tab becoming hidden may prompt a pause. Returning to a visible tab may prompt a resume. Preserve the existing best-effort `onBeforeLeave` hook.
+
+Warn before a planned update or visit cutoff while saves are authorized. A grace period must fit inside the authorization window. An unexpected revocation or expired lease ends access immediately, even with a pending request. Neither an exit callback nor a final save is guaranteed.
 
 ### Startup rules
 
 1. Use one initialized client per game instance. Await context before loading player data. Keep the player wrapper’s own reads independent. Check the exact module URL during export and flag a stale legacy tag. Preserve old entry points and existing exports.
 2. The shared game route prefix is `/_infuser/api/v1`. Keep `GET /context`, heartbeat, slots, checkpoints, presence, runtime and intent routes intact. Add small named resources through the same authorization checks. No localhost listener, generic proxy or downloadable native code.
-3. Do not follow authenticated requests to another origin. Keep tokens out of game-facing examples, diagnostics, saves and exports. A scoped launch credential is still sensitive. Preserve revocation and guest cleanup. Native save separation provides no OS sandbox.
+3. Do not follow authenticated requests to another origin. Keep tokens out of game-facing examples, diagnostics, saves and packaged assets. A scoped launch credential is still sensitive. Preserve revocation and guest cleanup. Native save separation provides no OS sandbox.
 4. Leave the current desktop claim header exactly `visits.v1`. Future companion capabilities use a separate negotiated field. Keep pairing, game API, export adapter and desktop installer versions independent.
 
 > A transient outage can interrupt a call. An explicit session end stops protected work and offers a return to the Library. Feature denial alone leaves the rest of the session usable.
@@ -103,14 +131,16 @@ A target level records the behavior the author tested. It is an integer on the i
 
 ### The resolver
 
-Undeclared builds retain the legacy module. Existing SDK 1 builds without a target retain preview behavior. Neither acquires level 1 implicitly. Newly scaffolded projects specify level 1. Existing projects can keep their target on later publishes. The host resolves an explicitly supported combination of entry point, wire major, target, export and adapter. Reject impossible combinations before activation.
+Authors set only `sdk.target` for new projects. Target 1 selects the v1 entry point and wire major 1. The publisher derives both and shows the resolved values at preflight. The server independently validates the result. Preserve the old `major` and `api_major` fields for preview projects. Reject contradictory declarations.
 
-Level 1 requires consistent startup and feature discovery, explicit export declarations, and the fallback and save rules in this plan. Keep a short change register with a stable change ID, old behavior, new behavior, first target and a regression fixture. For instance, new projects declare game-managed rendering explicitly. An omitted field in an old build keeps HD behavior and the existing admin override. Do not introduce a new level for bug fixes, new optional services or purely visual Library changes.
+Undeclared games keep the legacy module. Preview builds without a target keep preview behavior. Record the resolved contract, export format and adapter release per build. Check actual requirements such as pipe support and wire compatibility. Avoid requiring every adapter patch release to appear on an allowlist.
+
+**When to add target 2.** Require a new level only when a mandatory integration rule or observable default would break an existing guarantee and a named opt-in cannot express the change. Record a change ID, old and new behavior, migration steps and a regression fixture. Rendering already has an explicit opt-in. Preserve the old HD default and admin override. Compatible fixes, visual changes and optional services can ship at the current level.
 
 ### An update reaches old games in three ways
 
 - Served web modules receive compatible fixes automatically. Test old parent modules with current lazy imports as well as fully frozen copies. Publish coherent module sets and retain old dependency paths.
-- Frozen engine bindings keep calling their original wire routes. A dormant service can activate through an existing call. Adding a completely new operation to a packaged game still requires a new build.
+- Frozen engine bindings keep their original operations. Play can update the HTTPS implementation behind the pipe. A dormant service can activate through an existing call. Adding a completely new operation to a packaged game still requires a new build.
 - An agent choosing a new target sees a behavior diff and runs the old-save tests before beta promotion. No mandatory upgrade deadline. If safe execution becomes impossible, preserve data, identify affected builds and explain recovery.
 
 ## An upgrade without a rebuild
@@ -143,19 +173,23 @@ Keep one project file. Put new authoring fields inside the already strict SDK de
 ```json
 {
   "sdk": {
-    "major": 1,
-    "api_major": 1,
     "target": 1,
     "required_capabilities": ["identity.v1", "cloud_checkpoints.v1"],
     "features": {
       "achievements.v1": {
         "items": [
-          {"id":"forest_win", "name":"Forest champion", "hidden":false}
+          {
+            "id": "forest_win",
+            "name": "Forest champion",
+            "description": "Win the forest race.",
+            "icon": "awards/forest-win.webp",
+            "hidden": false
+          }
         ]
       },
       "bests.v1": {
         "items": [
-          {"id":"forest_ms", "unit":"ms", "order":"min", "rules":1}
+          {"id":"forest_ms", "label":"Forest finish time", "unit":"ms", "order":"min", "rules":1}
         ]
       }
     }
@@ -167,8 +201,8 @@ The complete project also declares modes, save groups and export paths. Generate
 
 ### From project to retained build
 
-1. Add a sibling `sdk_contract` advertisement to publisher capabilities. List accepted targets, supported combinations, declaration versions and limits. Retain the existing `sdk.capabilities` array for active services. An old host lacking the new advertisement cannot take a target 1 publish. Fail early with upgrade instructions.
-2. Parse the new fields at the CLI and build request boundary. Reject typos and oversized or unknown declarations. Keep paths and credentials local. Do not expose hidden definition labels in Library or context payloads. Canonicalize the validated definitions server-side and return the effective target, feature list and digest in build status. Verify them before promotion.
+1. Add a sibling `sdk_contract` advertisement to publisher capabilities. List accepted targets, their resolved contracts, declaration versions and limits. Retain the existing `sdk.capabilities` array for active services. An old host lacking the new advertisement cannot take a target 1 publish. Fail early with upgrade instructions.
+2. Parse the new fields at the CLI and build request boundary. Reject typos and oversized or unknown declarations. Keep paths and credentials local. Redact hidden labels, descriptions and icons from discovery, diagnostics and pre-unlock displays. Canonicalize the validated definitions server-side and return the effective target, feature list and digest in build status. Verify them before promotion.
 3. Preserve the old strict `sdk_manifests` JSON. Write target, definitions and export descriptors atomically in a separate build-keyed record. Protect against older catalog writers. Keep an app-wide ID history beyond build pruning. A beta stages definitions privately. Promotion reserves IDs transactionally.
 4. Check requirements at create, promotion, web launch and native launch or claim. Pin to the exact build, including queued updates. Recheck authorization at use. Missing optional storage never blocks launch.
 
@@ -186,8 +220,8 @@ On each launch read active services from context, including `achievements.v1` an
 | --- | --- |
 | `achievements.reportEarned(ids, {source})` | `PUT /achievements/v1/earned` with {ids, source}. Source is play or restore. An empty list resolves locally as skipped. Return {status, added} with new IDs for live play and an empty added list on restore. |
 | `achievements.list()` | `GET /achievements/v1/earned` returns {status: "ok", ids}. Only the current player’s earned IDs. An unavailable read never masquerades as an empty account. |
-| `bests.report(id, value, {source})` | `PUT /bests/v1/{id}` with {value, source, rules}. Ship the binding, declaration checks and a test provider. Defer the live service. Merge by declared min or max. |
-| `lifecycle.mark(phase)` | `PUT /lifecycle/v1/{phase}` with an empty object. Optional, once per launch and phase. Acknowledge the first observation or duplicate with accepted. Keep only launch-scoped state. |
+| `bests.report(id, value, {source})` | `PUT /bests/v1/{id}` with {value, source, rules}. Take the rules version from the catalog. Return {status, value} with the durable best on success, including unchanged values. |
+| `lifecycle.mark(phase)` | `PUT /lifecycle/v1/{phase}` with an empty object. Require `interactive` on target 1. Keep `gameplay` optional. Accept repeats idempotently. Retain only the first observation per launch and phase. |
 
 ### Results for award and best writes
 
@@ -207,19 +241,39 @@ An achievement is a permanent fact about one player within one deployment of a g
 | Definitions | Per game, allow 128 awards and 32 bests per build. Use lowercase ASCII IDs beginning with a letter, then letters, digits, underscores or hyphens, at most 48 characters. Limit labels to 80 characters and all new declarations to 32 KiB inside the existing 96 KiB build request. |
 | Meaning | Bind each ID to its original meaning. Preserve the issuer’s ID history across pruning. A retired ID cannot be reassigned. Changes to the scoring rule, unit or comparison need a new ID. Preserve older builds’ definitions. |
 | Credit | Validate the full batch. For play require IDs in this build. Restore also accepts retired IDs in this game’s history. Atomically union IDs under source game, deployment and profile. Store first recorded time and source. Never infer an earlier earned date. Cap requests at 128 IDs and 8 KiB. |
-| Permissions | Original release supports self-reported personal progress. Guests and betas get unavailable for durable awards. Keep their in-game progress isolated. A visit can earn only within its authorized host deployment. Shared world completion alone gives nobody personal credit. |
+| Permissions | Guests receive unavailable for both stores. A visit can earn only within its authorized host deployment. Shared world completion alone gives nobody personal credit. Use the authenticated launch to select the store. |
 | Presentation | Celebrate only a newly inserted live award. Suppress restore, duplicate and unconfirmed notices. Defer the shelf and sharing. Future platform notices must be accessible, quiet and optional. Keep hidden labels off public listings and feeds. Packaged secrets are discoverable. |
 | Long-term | Active definitions, including hidden ones, count for completion. Retired awards stay in history and leave the denominator. Missing support or zero definitions means no percentage. No XP or retroactive season ranking. |
 
+### Catalog lifetime and beta rehearsal
+
+Allow an optional plain-text award description, an optional build-relative icon and a display label for each best. Validate description length (up to 256 characters), artwork type, dimensions, byte limits and paths during publication. Use a generic icon when absent. Copy validated artwork into content-addressed catalog storage and keep references with the definitions after build pruning. Account for it in storage budgets, backup and deletion.
+
+Give each web beta a private store keyed by beta build and uploader. Exercise the real award and best handlers, including restore, duplicate submissions and lost replies. A recorded result there lasts only for that beta. Discard its records and staged definitions on replacement or discard. Promotion activates definitions and retained art atomically, then drops beta progress. Never reserve permanent IDs during rehearsal or copy beta scores into live play.
+
 ### Why the score API stays narrow
 
-Accept finite safe integers up to 2,147,483,647 in magnitude for cross-engine consistency. Preserve zero and distinguish a missing value. Allow absolute high-water progress on a named goal. Never sum two device totals. Store a recoverable best in the player save and report on restore. A future board may use consenting players’ eligible bests. It cannot reconstruct unreported matches, timestamps or prior seasons.
+Ship both stores in the pilot. Atomically keep one minimum or maximum per profile, deployment, source game, metric and rules version. Reject mismatched rules. Duplicate reports and worse values leave the best unchanged. Accept finite safe integers up to 2,147,483,647 in magnitude for cross-engine consistency. Preserve zero and distinguish a missing value. Allow absolute high-water progress on a named goal. Never sum two device totals. Store a recoverable best in the player save and report on restore. A future board may use consenting players’ eligible bests. It cannot reconstruct unreported matches, timestamps or prior seasons.
 
-> Plan deletion, backups and scoped export with the award table. An old save cannot undo a recorded award. If an owner resets or deletes data, prevent stale automatic restores from silently reversing that decision. Until reset semantics exist, offer no separate award-reset control.
+> Plan deletion, backups and scoped export for both stores. An old save cannot undo a recorded award. If an owner resets or deletes data, prevent stale automatic restores from silently reversing that decision. Until reset semantics exist, offer no separate award-reset control.
 
 ## Player experience and controls
 
 A small set of local helpers should make the right behavior easier than custom glue. These calls work from engine signals and current bindings. None requires a request per frame.
+
+### Target 1 player guarantees
+
+Apply these requirements to the paths a game offers. Supply working defaults in the adapters and starters. A missing declaration cannot excuse a failed save or stuck input.
+
+| Requirement | How to verify |
+| --- | --- |
+| Mark `interactive` once the first usable screen accepts input. | Observe the mark in a built export. Never synthesize it from context, iframe load or a timer. A reporting outage must not prevent play. |
+| Preserve progress on a failed load. Show uncertain saves and offer recovery. | Inject load failure and a lost commit reply with `sdk check`. Assert no overwrite of the affected data before recovery. |
+| Honor mute before the first sound and respect supported accessibility preferences. | Trace initial settings and changes. Check actual audio, motion, contrast and readable text on devices. |
+| Clear held input after focus loss or disconnect and recover after reconnect. | Simulate blur and hot-plug. Confirm a fresh press is required and test with physical pads. |
+| Provide a reachable pause, back or exit route and a full path for each advertised input method. | Play through menus, gameplay and recovery with each method. Browser Escape alone is insufficient. A live match may offer exit instead of pause. |
+
+Report failures with the exact export and a remedy. Separate automated results, human playtest evidence and advisory guidance. An untested path remains unverified. Manifest checks alone cannot certify gameplay.
 
 ### Environment and launch milestones
 
@@ -228,7 +282,7 @@ A small set of local helpers should make the right behavior easier than custom g
 | environment.current() and environment.subscribe(fn) | Return a snapshot and an unsubscribe function. Deliver only changes. Expose visibility, focus, suspension, audio mute and gain, locale, usable rectangle, motion, contrast and text scale. Distinguish unknown from false. |
 | Web and native sources | Use host settings, then platform or engine values, then safe defaults. Supply a full viewport, zero insets, normal gain and text scale, and game-language fallback. Use BCP 47 tags. Never key a save by language. |
 | Focus and sound | Clear held input on focus loss, disconnect and resume. Require fresh presses. Pause local simulation where safe, keep multiplayer state explicit and honor browser audio unlock. Apply mute before playback. No dependence on a last unload callback. |
-| Milestones | The host knows launch start. SDK ready means context was obtained. The game marks interactive when input is usable and gameplay when play starts. Missing marks stay unknown. Last opened can use a launch. Continue needs a real destination. |
+| Milestones | The host knows launch start. SDK ready means context was obtained. Only the game knows when input works and gameplay begins. Last opened can use a launch. Continue needs a real destination. |
 
 ### Prompts should follow the binding
 
@@ -296,14 +350,14 @@ Ship a tested starting point for each supported integration. Agents should make 
 | Package | What it contains and how it updates |
 | --- | --- |
 | Plain web and Three.js / Vite | One optional connector, TypeScript declarations, local mock, conflict chooser, action resolver and a runnable game. Use the canonical origin import with bundler guidance. Keep readable legacy exports and exact module paths. |
-| Godot 4 Web and native | One versioned add-on, autoload, setup check, common typed methods and signals, import-ready glyph atlas, conflict scene and export presets. Package the web bridge with the PCK. Use native HTTPS for desktop. Ship both dispatch tables together. |
+| Godot 4 Web and native | One versioned add-on, autoload, setup check, common typed methods and signals, import-ready glyph atlas, conflict scene and export presets. Package the web bridge with the PCK. Use the Play pipe for new native exports. |
 | Unity Web | Pin a package release and lock file. Include async C# bindings, a WebGL bridge, main-thread completion, cancellation on disposal, stripping checks, input-map examples and an editor validation pass. Keep preview until IL2CPP evidence exists. |
 | Node dedicated | Pin the existing server helper tree including transitive imports. Supply a shared-world and an independent-room starter. Keep server-only privileges outside browser packages. Certify separately. |
 | Other engines | Document the HTTPS contract and a small Wasm-to-JS example. Keep Bevy and other native ports outside the support promise. A working web export alone does not qualify an engine. |
 
 ### One reference, small adapters
 
-Keep versioned operation definitions, payload examples, expected results and failure cases together under `sdk/contracts/`. Use them to check TypeScript types, bridge operation coverage, request shapes and generated reference tables. Handwrite engine lifecycle code. Run the same JSON vectors against Rust, web, GDScript and C# wherever each operation is supported. Fail CI when an adapter claims a call it cannot dispatch.
+Keep versioned operation definitions, payload examples, expected results and failure cases together under `sdk/contracts/`. Generate Godot dispatch tables from these definitions. Check TypeScript types, bridge operation coverage, request shapes and generated reference tables. Handwrite engine lifecycle code. Run the same JSON vectors against Rust, web, GDScript and C# wherever each operation is supported. Fail CI when an adapter claims a call it cannot dispatch.
 
 ### Proposed CLI flow
 
@@ -315,24 +369,24 @@ infuser sdk check . --credentials .local/GAME.credentials.json
 infuser publish .local/GAME.credentials.json .
 ```
 
-Init prints a proposed diff for existing projects and never overwrites an adapter silently. Offline checks run against fixtures. Online checks read capabilities and compare the intended export without publishing. Report the exact file, fix and effect on the player. An explicit `infuser sdk upgrade --target N` previews changes before applying with `--apply`. An ordinary publish leaves the pinned version alone.
+Init prints a proposed diff for existing projects and never overwrites an adapter silently. Offline checks exercise the built export with disposable fixtures using the [compatibility harness](#continuous-compatibility-testing). Online checks read capabilities and compare the intended export without publishing. Report the exact file, fix and effect on the player. Automated migration tooling can follow in 1.x. Until then supply a target diff and manual upgrade recipe. An ordinary publish leaves the pinned version alone.
 
 ## Implementation sequence
 
-Use small changes that can land safely with the new target disabled. See the [verification matrix](sdk-1-scope.md#verification-matrix) for the evidence to collect. W01 through W05 establish the foundation. Begin the cross-format example in W05. W10 needs the W09 report even if some adapters remain in preview.
+Use small changes that can land safely with the new target disabled. See the [verification matrix](sdk-1-scope.md#verification-matrix) for the evidence to collect. W01 through W05 establish the foundation. Begin the cross-format example in W05. W09 can run alongside the core release work once its prerequisites land. Record any remaining gaps in the support table at W10.
 
 | Work | Depends on | Deliverable | Exit condition |
 | --- | --- | --- | --- |
 | W01 | Start | Freeze the baseline | Inventory deployed dependencies without collecting player data. Pin v1 browser and copied Node graphs alongside the legacy fixture. Capture a current Godot export. Verify baseline launch and save recovery. |
-| W02 | W01 | Define the resolver and documentation rules | Add supported combinations, target defaults, change IDs and conformance vectors. Classify each rule as invariant, versioned contract, default, limit, deferred service or permanent exclusion. |
+| W02 | W01 | Define the resolver and documentation rules | Derive versions from the author’s target. Define the player guarantees, compatibility checks, change IDs and conformance vectors. Classify each rule as invariant, versioned contract, default, limit, deferred service or permanent exclusion. |
 | W03 | W02 | Add safe storage and readers | Add build declarations and permanent ID history. Install readers first. Prove backup, mixed writers, downgrade refusal and no behavior change for old games. |
 | W04 | W03 | Wire the publisher and admission | Negotiate capabilities, validate the declarations, read back effective values and verify on promotion and launch. Test an old CLI, old host, beta, rollback and two export formats. |
-| W05 | W04 | Prove the binding path | Implement capability discovery, result mapping and a real award call through web and both Godot paths against a disposable provider. Freeze the playable race game before developing the live store. |
-| W06 | W05 | Add durable awards | Add scoped union and list routes, privacy rules, deletion and restores. Ship the best-value binding with a fixture provider. Replay W05 unchanged against both host generations. |
+| W05 | W04 | Prove both directions | Prototype the Play pipe. Exercise generated Godot bindings, discovery, host requests, interactive marks, awards and bests on web and native. Freeze the race game and begin catalog replay at the first pilot publish. |
+| W06 | W05 | Store awards and personal bests | Run both real services during the pilot. Verify isolation, discarded betas, retained artwork, deletion, duplicate and concurrent writes. Replay W05 unchanged against both host generations. |
 | W07 | W02 | Ship input and environment helpers | Build the glyph pack, action resolver, environment signals, milestones and local preference integration. Test remapping, disconnect, focus, mute, resizing and accessibility. |
-| W08 | W04, W05, W07 | Finish the author kits | Ship the release-pinned web and Godot starters, save recovery, CLI setup and checks. Publish one dual-format build. Run an independent agent integration without private instructions. |
+| W08 | W04, W05, W07 | Finish the author kits | Ship web and Godot starters, a conflict chooser, setup and built-export checks. Publish a dual-format build. Verify round-trip saves and an independent integration using only the recipe. |
 | W09 | W05, W07 | Bring preview paths through the same checks | Compile Unity Web and run Node, WebRTC and PeerJS fixtures. Attach independent evidence to each support claim. Keep any unproven path in preview. |
-| W10 | W06, W08, W09 report | Certify and release | Rehearse rollback and the unchanged-game upgrade, run the hardware matrix, publish support status and release notes, then enable the new-project default. |
+| W10 | W06, W08 | Freeze the core | Verify the player guarantees, unchanged-game upgrade, catalog comparison and rollback. Publish the support matrix and release notes. Enable the new-project default. Certify each platform separately. |
 
 ## Acceptance and release
 
@@ -345,16 +399,31 @@ The most important test runs the exact game artifacts against two generations of
 3. Switch profiles, create a guest, test a private beta on web, visit a second group and revoke access. Check every boundary server-side. Confirm that an old game with no award call earns nothing automatically.
 4. Disable the service and return to the previous compatible host. Verify startup, previous saves and retained awards on re-enable. An unsafe downgrade must be refused. Repeat with a copied SDK and the currently served module.
 
+### Continuous compatibility testing
+
+A target preserves defaults. The host still supplies JavaScript on every launch. Keep the deep race-game test and use the same harness with real published builds to catch unexpected dependencies.
+
+- **Every PR** runs a representative set of frozen legacy, preview and target 1 fixtures against the candidate, including served and copied helpers.
+- **Every host release candidate**, starting in the pilot, replays each active target 1 web build headlessly on an isolated test installation. Also exercise available older games against their own documented expectations. Use private copies of authorized artifacts, synthetic profiles and saves, fresh credentials, and blocked external traffic. Never run against live player accounts or publish private games as CI fixtures.
+- **Periodically and before claiming support**, rerun physical device, installed engine, sleep, reconnection and extended multiplayer checks. The headless run cannot establish those claims.
+
+Compare the same build digest, scenario and time budget on the previous compatible host and the candidate. Check context, any expected save load, the required target 1 interactive mark and absence of session errors. For games that require input before a transition, supply the recorded test action. Use the same harness in `sdk check` to inject a failed load and verify the game never overwrites that progress.
+
+Block a release for confirmed host regressions. Report known title failures, missing dependencies and inconclusive runs separately with coverage gaps and follow-up owners. A pre-existing failure alone cannot veto a host release. Keep private evidence minimal and exclude player data.
+
 ### Evidence needed for each claim
 
 | Claim | Evidence required |
 | --- | --- |
 | Web core | Legacy, preview and target 1 games on current and previous compatible hosts. Mixed import generations, optional absence, revoked sessions, load conflict, rollback, interrupted activation, production CSP and offline failure. |
-| Cross-format | One unchanged Godot game on Chromium and Firefox, Windows x86-64 and Linux x86-64 including Bazzite Flatpak. Install, pair, cache, update, guest isolation and round-trip saves web to native and back. |
+| Godot contract | Run one frozen Godot export pair on web and native with round-trip saves, both stores and host requests. Verify the pipe on Windows and Linux before freezing that binding. |
+| Desktop certification | For each Windows x86-64 and Linux x86-64 environment, including Bazzite Flatpak, test installed login, pairing, cache, update, guest isolation and web-to-native saves. |
 | Input and accessibility | Physical Xbox, PlayStation and Nintendo-style controllers, two devices, unknown mapping, keyboard and touch. Verify focus recovery, glyphs, readable text, reduced motion, narrow layouts and a complete playable route. |
 | Additional adapters | Unity 6.3 LTS IL2CPP export, callback lifetime and stripping. Independently authored Node and PeerJS games. Physical sleep and full TURN renewal for WebRTC. Test stale admission and relay-only play. |
 
-> Release the core only when the web and cross-format gates pass. Additional preview adapters can graduate later. Publish a per-feature, per-adapter table. An unavailable hardware run stays visibly unverified. Keep the legacy preview field. Use the new support table for precise claims.
+**Core release.** Require the web and Godot contract evidence, working starter kits, common controls and recovery, and the target 1 player guarantees. Exercise a real native export before freezing the wire. Keep these foundations in 1.0 because the earliest games may never rebuild to adopt them.
+
+**Separate certification.** The full installed Windows and Linux journeys, extended hardware matrix and additional adapters gate their respective claims. An unverified OS or adapter stays in preview without delaying core release. Keep the legacy preview field and publish status per feature, adapter and platform.
 
 ## Rollout and long-term ownership
 
@@ -366,7 +435,7 @@ Use the existing [maintainer guide](sdk-contract.md), [versioning guide](sdk-ver
 | --- | --- |
 | Versions and publication | `src/sdk_contract.rs`, `src/manifest.rs`, `src/publisher.rs`, `src/platform.rs`, `src/portal/publication.rs` and both launch paths. Keep declaration persistence outside strict legacy JSON. |
 | Game requests | `src/portal/sdk_v1.rs`, `src/portal.rs` and `sdk/v1/`. Remove the stale connections scaffolding comment. Keep old responses stable. Test the hosted loader and optional connector. |
-| Engine adapters | `examples/godot-web/addons/infuser/`, `sdk/unity/`, `sdk/server/` and `desktop/src/client.rs`. Verify the current claim and envelope before considering any companion protocol change. |
+| Engine adapters | `examples/godot-web/addons/infuser/`, `sdk/unity/`, `sdk/server/` and `desktop/src/client.rs`. Preserve the existing direct HTTPS path while negotiating pipe support separately. |
 | Agent instructions | `docs/agents.md`, `docs/sdk-versioning.md`, `docs/game-controls.md`, `docs/launch-intents.md` and the engine recipes. Correct the advertised-only instruction, exact import rule, Escape scope and co-op example. |
 | Maintenance | `docs/sdk-contract.md`, `docs/developer-testing.md`, `docs/roadmap.md` and the CI journeys. Replace completed plan text with evidence and current limits. Keep obligations close to code. |
 
