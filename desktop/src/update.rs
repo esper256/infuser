@@ -352,8 +352,8 @@ fn prune(dir: &Path, state: &State) {
         let name = entry.file_name().to_string_lossy().into_owned();
         let commit = name.strip_suffix(".exe").unwrap_or(&name);
         if hex(commit, 40)
-            && !state.active.as_ref().is_some_and(|v| v.commit == commit)
-            && !state.previous.as_ref().is_some_and(|v| v.commit == commit)
+            && state.active.as_ref().is_none_or(|v| v.commit != commit)
+            && state.previous.as_ref().is_none_or(|v| v.commit != commit)
         {
             let _ = fs::remove_file(entry.path());
         }
