@@ -31,8 +31,8 @@ console.log(infuser.version); // {major: 1, apiMajor: 1, status: 'preview'}
 
 Infuser does not rewrite a game's bundled JavaScript or its exported
 `index.html`. When opting an existing project into major 1, update its runtime
-import. An old module tag can stay: a page that already has the exact path for
-this manifest is left as it is. Do not load the legacy file and v1, or the same
+import and remove any legacy SDK tag. A module tag may stay only when its URL
+matches the SDK path selected by the manifest. Do not load the legacy file and v1, or the same
 file under two URLs, in one page. That second copy is unsupported. Builds with
 no `sdk` declaration are served `/_infuser/sdk.js`.
 
