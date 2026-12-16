@@ -600,7 +600,16 @@ pub async fn run(args: &[String]) -> Result<()> {
     let native = if native_dirs.is_empty() {
         None
     } else {
-        Some(crate::native::pack(&native_dirs, native_only)?)
+        let sdk_pipe = crate::native::sdk_pipe(parsed.sdk.as_ref())?;
+        if let Some(version) = sdk_pipe {
+            for (platform, _) in &native_dirs {
+                ensure!(
+                    capabilities["sdk_contract"]["native"][platform]["pipe"] == version,
+                    "This host cannot launch target 1 on {platform}. Publish the Web export or keep the preview SDK."
+                );
+            }
+        }
+        Some(crate::native::pack(&native_dirs, native_only, sdk_pipe)?)
     };
     let native_web = tempfile::tempdir()?;
     let mut godot_export = None;

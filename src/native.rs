@@ -53,9 +53,32 @@ pub fn read(root: &Path) -> Result<Option<Manifest>> {
     value.validate()?;
     Ok(Some(value))
 }
-pub fn validate(root: &Path, files: &BTreeMap<String, u64>) -> Result<()> {
+pub fn sdk_pipe(sdk: Option<&crate::sdk_contract::Requirement>) -> Result<Option<u8>> {
+    let Some(sdk) = sdk.filter(|sdk| sdk.target.is_some()) else {
+        return Ok(None);
+    };
+    ensure!(sdk.target == Some(1), "Unsupported native SDK target.");
+    for name in &sdk.required_capabilities {
+        ensure!(
+            infuser_native_protocol::PIPE_CAPABILITIES.contains(&name.as_str()),
+            "Infuser Play cannot provide required capability {name}."
+        );
+    }
+    Ok(Some(1))
+}
+
+pub fn validate(
+    root: &Path,
+    files: &BTreeMap<String, u64>,
+    sdk: Option<&crate::sdk_contract::Requirement>,
+) -> Result<()> {
     if let Some(manifest) = read(root)? {
+        let expected = sdk_pipe(sdk)?;
         for artifact in manifest.platforms.values() {
+            ensure!(
+                artifact.sdk_pipe == expected,
+                "Native SDK transport does not match the build target."
+            );
             ensure!(
                 files.get(&artifact.archive) == Some(&artifact.bytes),
                 "native archive is absent or wrong size"
@@ -72,6 +95,7 @@ pub fn validate(root: &Path, files: &BTreeMap<String, u64>) -> Result<()> {
 pub fn pack(
     exports: &[(String, std::path::PathBuf)],
     native_only: bool,
+    sdk_pipe: Option<u8>,
 ) -> Result<tempfile::TempDir> {
     use infuser_native_protocol::{Artifact, File, MAX_ARCHIVE, MAX_UNPACKED};
     let dir = tempfile::tempdir()?;
@@ -153,6 +177,7 @@ pub fn pack(
         manifest.platforms.insert(
             platform.clone(),
             Artifact {
+                sdk_pipe,
                 archive,
                 sha256: sha256(&path)?,
                 bytes: path.metadata()?.len(),
@@ -169,4 +194,34 @@ pub fn pack(
     );
     std::fs::write(dir.path().join(MANIFEST), bytes)?;
     Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transport_must_match_the_target_and_platform() -> Result<()> {
+        let export = tempfile::tempdir()?;
+        std::fs::write(export.path().join("demo"), b"\x7fELFdemo")?;
+        let mut sdk: crate::sdk_contract::Requirement = serde_json::from_str(r#"{"target":1}"#)?;
+        for (declared, other) in [(None, Some(&sdk)), (Some(&sdk), None)] {
+            let build = pack(
+                &[("linux-x86_64".into(), export.path().to_owned())],
+                false,
+                sdk_pipe(declared)?,
+            )?;
+            let root = build.path();
+            let mut bundle = read(root)?.unwrap();
+            let artifact = &bundle.platforms["linux-x86_64"];
+            let files = BTreeMap::from([(artifact.archive.clone(), artifact.bytes)]);
+            validate(root, &files, declared)?;
+            assert!(validate(root, &files, other).is_err());
+            bundle.platforms.get_mut("linux-x86_64").unwrap().sdk_pipe = Some(2);
+            assert!(bundle.validate().is_err());
+        }
+        sdk.required_capabilities.push("peers.rooms.v1".into());
+        assert!(sdk_pipe(Some(&sdk)).is_err());
+        Ok(())
+    }
 }

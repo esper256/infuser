@@ -402,7 +402,27 @@ full-duration checks](roadmap.md) open.
 
 ## Native Godot
 
-### Windows handoff checklist
+Use Linux x86-64, Godot 4.6.3 with Web and Linux release templates,
+Node 24, Playwright Chromium, OpenSSL and free loopback ports 17877–17878.
+
+```sh
+bash tests/godot_linux_pilot.sh
+bash tests/godot_linux_pilot.sh preview
+```
+
+Both commands use disposable projects, a headless Godot release, a local
+TLS fixture and Play's acceptance runner. They check download, pairing,
+checkpoint reload, guest cleanup and owner isolation. The first saves with awards disabled, restarts the same catalog with
+`sdk-records`, then checks for a single restored award and unchanged game
+file hashes. It also runs a Web release in Chromium, checks an old client
+is turned away without consuming the request and verifies progress across
+Linux → Web → Linux.
+Only the preview game bundles the fixture certificate. The pilot trusts it
+in the acceptance runner. Keep all test keys and probes out of real exports.
+
+These checks do not certify an installed client or browser login handoff.
+
+### Windows handoff checklist (deferred)
 
 1. Open the normal installer under a non-admin Windows account. No unzip step.
 2. Press Play on a native preview in the Library; allow the Infuser Play link handler.
@@ -412,13 +432,6 @@ full-duration checks](roadmap.md) open.
    stays intact. Try a disconnected launch and confirm the error is understandable.
 6. Close the game and confirm Infuser Play exits. Uninstall/reinstall the companion and
    confirm personal saves remain. Check a laptop with scaling enabled too.
-
-For the local `tests/godot_native_journey.mjs` check, use a disposable export of
-the adapted Dodge project. The TLS fixture and `desktop/examples/acceptance.rs`
-use a test CA. Keep its certificate and acceptance autoload out of the shipped
-game. Check verified download, real startup, checkpoint reload, blank guest
-storage and unchanged owner progress. A fixture cannot verify installed login
-handoff or Windows protocol registration.
 
 ## Peer SDK recovery
 

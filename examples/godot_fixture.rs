@@ -23,6 +23,26 @@ async fn main() -> Result<()> {
         .nth(1)
         .context("export directory required")?;
     let dir = tempfile::tempdir()?;
+    // Only the isolated Linux journey reopens the same disposable catalog.
+    let state = if let Some(root) = std::env::var_os("INFUSER_FIXTURE_ROOT") {
+        let root = Path::new(&root);
+        anyhow::ensure!(root.join("disposable").is_file(), "missing fixture marker");
+        root.join("state")
+    } else {
+        dir.path().to_owned()
+    };
+    let resume = args.iter().any(|a| a == "--resume");
+    if resume {
+        anyhow::ensure!(
+            state.join("platform.sqlite").is_file(),
+            "missing fixture catalog"
+        );
+    } else {
+        anyhow::ensure!(
+            !state.join("platform.sqlite").exists(),
+            "fixture already initialized"
+        );
+    }
     let auth = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let auth_url = format!("http://{}/auth", auth.local_addr()?);
     tokio::spawn(async move {
@@ -53,18 +73,23 @@ async fn main() -> Result<()> {
     });
     let mut cfg: Config = toml::from_str(&format!(
         "[controller]\nstate_dir={:?}\nauth_url={auth_url:?}\ndisk_reserve_mb=64",
-        dir.path().display().to_string()
+        state.display().to_string()
     ))?;
     if let Some(index) = args.iter().position(|a| a == "--domain") {
         cfg.controller.domain = args.get(index + 1).context("domain missing")?.clone();
     }
-    platform::member(&cfg, "admin@example.com", "Test Player", true, true)?;
+    if !resume {
+        platform::member(&cfg, "admin@example.com", "Test Player", true, true)?;
+    }
     let p = portal::Platform::open(Arc::new(Controller::open(
         cfg.clone(),
         Arc::new(Docker {
             settings: cfg.controller.clone(),
         }),
     )?))?;
+    if resume {
+        return serve(p).await;
+    }
     let project = args
         .iter()
         .position(|a| a == "--project")
@@ -82,7 +107,7 @@ async fn main() -> Result<()> {
         .remove("cross_origin_isolation");
     // This fixture tests real cloud/guest journeys without pretending to provide TURN.
     manifest["sdk"]["required_capabilities"] = json!(["identity.v1", "cloud_checkpoints.v1"]);
-    let dest = dir.path().join("content/lantern-lake/test");
+    let dest = state.join("content/lantern-lake/test");
     let mut files = BTreeMap::new();
     copy(Path::new(&export), Path::new(&export), &dest, &mut files)?;
     if let Some(index) = args.iter().position(|a| a == "--native-linux") {
@@ -93,7 +118,8 @@ async fn main() -> Result<()> {
                     .context("native directory missing")?
                     .into(),
             )],
-            true,
+            manifest["sdk"]["target"] != 1,
+            (manifest["sdk"]["target"] == 1).then_some(1),
         )?;
         copy(native.path(), native.path(), &dest, &mut files)?;
     }
@@ -121,6 +147,10 @@ async fn main() -> Result<()> {
         );
         Ok(())
     })?;
+    serve(p).await
+}
+
+async fn serve(p: portal::Platform) -> Result<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:17877").await?;
     println!("Godot save fixture ready on 127.0.0.1:17877 (temporary data; no real accounts)");
     axum::serve(listener, portal::router(p)).await?;

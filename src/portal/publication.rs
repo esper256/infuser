@@ -1070,17 +1070,6 @@ impl Platform {
             ))
             .map_err(|e| fault(422, &e.to_string()))?;
         }
-        ensure!(
-            b.manifest
-                .sdk
-                .as_ref()
-                .is_none_or(|sdk| sdk.target.is_none())
-                || !b.files.contains_key(infuser_native_protocol::MANIFEST),
-            fault(
-                422,
-                "Target 1 native exports need the Infuser Play SDK transport. Use a web pilot or keep the preview SDK."
-            )
-        );
         if let Some(size) = b.files.get(crate::card_art::PATH) {
             anyhow::ensure!(
                 *size <= crate::card_art::MAX_BYTES as u64,
@@ -1089,7 +1078,7 @@ impl Platform {
             let bytes = std::fs::read(self.root().join(&key).join(crate::card_art::PATH))?;
             crate::card_art::validate(&bytes).map_err(|e| fault(422, &format!("{e:#}")))?;
         }
-        crate::native::validate(&self.root().join(&key), &b.files)
+        crate::native::validate(&self.root().join(&key), &b.files, b.manifest.sdk.as_ref())
             .map_err(|e| fault(422, &format!("{e:#}")))?;
         let icons = sdk_progress::icons(&self.root().join(&key), b)?;
         if !icons.is_empty() {

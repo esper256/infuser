@@ -32,7 +32,9 @@ Put the play modes, SDK requirement, and cloud groups in `infuser.game.json`
 as in the [existing-project example](../../examples/godot-existing/infuser.game.json).
 Use the same checkpoint calls as the [web recipe](godot-web.md), and the
 same reusable conflict chooser. `ready` provides the player and guest identity.
-Native calls use HTTPS and a scoped game credential, not a browser bridge.
+Preview exports use HTTPS and a scoped game credential. The [target 1 Linux
+pilot](../sdk-versioning.md#linux-play-pilot) keeps that credential in Play.
+Windows exports still use the preview path.
 
 Keep Godot project-setting overrides enabled. Infuser Play writes `override.cfg`
 beside the launched executable **before any autoload or user:// access**, selecting

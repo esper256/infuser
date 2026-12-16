@@ -13,7 +13,7 @@ The goal is for a game published once to keep working after its source disappear
 | Decision | Why I chose it and what it costs |
 | --- | --- |
 | Ship awards and personal bests | Exercise both services in the pilot before freezing the calls into games. Use private, discardable beta records. Defer public boards, trophy displays and feeds. |
-| Put native SDK calls through Infuser Play | Prototype an inherited pipe on Windows and Linux so Play can update transport and keep credentials private. Gameplay traffic stays on the game’s own connection. Existing direct HTTPS exports keep working. |
+| Put native SDK calls through Infuser Play | Use a private pipe on Linux so Play can update transport and keep credentials private. Defer Windows validation. Gameplay traffic stays on the game’s own connection. Existing direct HTTPS exports keep working. |
 | Give authors one version choice | Set `sdk.target` once. Resolve the supported SDK and wire versions internally. Preserve legacy and preview defaults and never raise a target on an ordinary update. |
 | Separate contract and platform certification | Prove the same Godot game works on web and native before freezing the API. Certify installation and handoff on each OS independently. An unverified platform stays in preview. |
 | Support requests in both directions | Games report when players can interact. Infuser can request pause, resume, a checkpoint or shutdown while access is still valid. Games can decline unsafe requests. |
@@ -82,14 +82,14 @@ Keep the current game origin and versioned HTTPS routes. All authenticated opera
 
 ### Native SDK transport
 
-Use a private, bidirectional pipe inherited by the launched process. Keep logs separate from framed messages. Play owns TLS verification, the launch bearer, Origin, deadlines and HTTP error mapping. The game verifies its save namespace and receives only the public context fields needed by the adapter. Never forward a raw context containing credentials.
+Use a private, bidirectional pipe bootstrapped through an inherited handle. Keep logs separate from framed messages. Play owns TLS verification, the launch bearer, Origin, deadlines and HTTP error mapping. The game verifies its save namespace and receives only the public context fields needed by the adapter. Never forward a raw context containing credentials.
 
 - **Through Play** — identity, saves, awards, bests, environment and controller preferences, lifecycle requests, and any supported discovery or admission calls. A future multiplayer adapter may receive a short-lived ticket limited to the admitted connection.
 - **Through the game’s own network connection** — gameplay frames, inputs, simulation state, replication and real-time traffic. The game communicates with its server or peers using the selected transport. Play never relays those bytes. Native multiplayer remains deferred.
 
 Negotiate a framing version and allowed operations at startup. Use length-prefixed messages with request IDs, bounded sizes and outstanding calls, cancellation and one terminal result per request. Handle partial reads, out-of-order replies and a closed pipe without freezing the game. Treat a lost write reply as uncertain. Reuse each operation’s existing retry rules.
 
-Prove this with ordinary Godot release exports on Windows and Linux before freezing the binding. Require no custom networking or native extension from the game author. Test nonblocking reads, engine logging, maximum checkpoint payloads, process exits and Flatpak handle inheritance. If the prototype fails, revisit transport before freezing. Do not silently fall back to passing a token to a pipe-only build.
+Prove this with ordinary Godot release exports on Linux before freezing the Linux binding. Windows validation is deferred and gates only the Windows binding. Require no custom networking or native extension from the game author. Test nonblocking reads, engine logging, maximum checkpoint payloads, process exits and Flatpak handle inheritance. If the prototype fails, revisit transport before freezing. Do not silently fall back to passing a token to a pipe-only build.
 
 Keep direct HTTPS for existing exports. Preserve `INFUSER_LAUNCH_FILE`, envelope v1, the save namespace check and scoped token for that path. Declare the pipe version per export and check it before handing off a launch. For an older Play client, offer an update or an available web export. Document and test which certificate roots each shipped path trusts, certificate rotation and origin changes. Preserve old endpoints where required.
 
@@ -416,7 +416,7 @@ Block a release for confirmed host regressions. Report known title failures, mis
 | Claim | Evidence required |
 | --- | --- |
 | Web core | Legacy, preview and target 1 games on current and previous compatible hosts. Mixed import generations, optional absence, revoked sessions, load conflict, rollback, interrupted activation, production CSP and offline failure. |
-| Godot contract | Run one frozen Godot export pair on web and native with round-trip saves, both stores and host requests. Verify the pipe on Windows and Linux before freezing that binding. |
+| Godot contract | Run one frozen Godot export pair on web and native with round-trip saves, both stores and host requests. Verify the Linux pipe before freezing that binding. Keep Windows on the preview path until validated separately. |
 | Desktop certification | For each Windows x86-64 and Linux x86-64 environment, including Bazzite Flatpak, test installed login, pairing, cache, update, guest isolation and web-to-native saves. |
 | Input and accessibility | Physical Xbox, PlayStation and Nintendo-style controllers, two devices, unknown mapping, keyboard and touch. Verify focus recovery, glyphs, readable text, reduced motion, narrow layouts and a complete playable route. |
 | Additional adapters | Unity 6.3 LTS IL2CPP export, callback lifetime and stripping. Independently authored Node and PeerJS games. Physical sleep and full TURN renewal for WebRTC. Test stale admission and relay-only play. |

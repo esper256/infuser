@@ -7,6 +7,18 @@ pub const MANIFEST: &str = "infuser-native/v1.json";
 pub const MAX_ARCHIVE: u64 = 128 * 1024 * 1024;
 pub const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
 pub const MAX_FILES: usize = 1024;
+/// Only SDK operations implemented by the Linux pipe adapter. The host may
+/// expose a smaller subset for this build, player or deployment.
+pub const PIPE_CAPABILITIES: &[&str] = &[
+    "identity.v1",
+    "cloud_checkpoints.v1",
+    "presence.v1",
+    "launch_intents.v1",
+    "lifecycle.v1",
+    "achievements.v1",
+    "bests.v1",
+];
+
 pub const PLATFORMS: [&str; 2] = ["linux-x86_64", "windows-x86_64"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -21,6 +33,9 @@ pub struct Manifest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Artifact {
+    /// Absent for the original launch-file adapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sdk_pipe: Option<u8>,
     pub archive: String,
     pub sha256: String,
     pub bytes: u64,
@@ -72,6 +87,11 @@ impl Manifest {
             "choose supported desktop platforms"
         );
         for (platform, artifact) in &self.platforms {
+            ensure!(
+                artifact.sdk_pipe.is_none()
+                    || (platform == "linux-x86_64" && artifact.sdk_pipe == Some(1)),
+                "unsupported Infuser Play SDK pipe or platform"
+            );
             ensure!(
                 PLATFORMS.contains(&platform.as_str()),
                 "unsupported native platform"
