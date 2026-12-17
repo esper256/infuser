@@ -38,6 +38,12 @@ Do not add achievements, new permissions or a save migration just to upgrade.
 
 ## Verify either upgrade
 
+> **Help improve Infuser.** If you encounter SDK bugs, unclear instructions,
+> missing examples, unexpected limitations or unnecessary integration work,
+> follow [Reporting platform problems](agents.md#reporting-platform-problems)
+> to file a GitHub issue **even if you found a workaround**. Keep the upgrade
+> prompt and private data out of public reports.
+
 1. Preserve the existing save API, paths, feature IDs, rules and formats.
    For Godot, update the complete add-on together. Never drop an export to
    pass admission.
