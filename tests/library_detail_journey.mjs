@@ -106,6 +106,8 @@ try {
  assert.match(migration,/firefly-drift .*from Legacy to SDK 1\.0/);
  assert.match(migration,/docs\/sdk\/requirements\.md/);
  assert.match(migration,/sdk-upgrades\.md#legacy-to-10/);
+ assert.match(migration,/File a GitHub issue .*even if you found a workaround/);
+ assert.match(migration,/docs\/agents\.md#reporting-platform-problems/);
  assert.match(migration,/Check the old save/);
  assert(!migration.includes(game.description));
  assert(!migration.includes('private beta'));

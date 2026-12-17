@@ -520,7 +520,8 @@ function sdkUpdate(game,wasOpen){
       ...(update.required?['This host requires SDK 1.0 on the next game update. The current build can keep running.']:[]),
       ...update.changes,
       'Keep the app ID, all formats ('+formats.join(', ')+'), save identifiers and existing progress. Never paste or commit credentials.',
-      'Use sdk init for a proposed diff, then sdk check on the built exports. Test an old save, failed load, conflict recovery, controls and launch on every format. Report gaps and ask before publishing or promoting.'
+      'Use sdk init for a proposed diff, then sdk check on the built exports. Test an old save, failed load, conflict recovery, controls and launch on every format. Report gaps and ask before publishing or promoting.',
+      'Help improve Infuser. File a GitHub issue for SDK bugs, unclear instructions, missing examples, unexpected limitations or unnecessary integration work, even if you found a workaround. Keep this prompt and private data out of public reports. Follow https://github.com/esper256/infuser/blob/main/docs/agents.md#reporting-platform-problems'
     ].join('\n');
     try{await navigator.clipboard.writeText(prompt);status.textContent='Copied. Paste into your game agent’s chat.';}
     catch{fallback.value=prompt;fallback.hidden=false;fallback.focus();fallback.select();status.textContent='Copy the selected prompt.';}
