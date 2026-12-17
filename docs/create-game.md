@@ -36,9 +36,10 @@ Play. Your game owns its title screen, controls, rules, and gameplay.
 Wire the features your game needs into its load, save, and multiplayer flows;
 uploading alone does not add them. Services depend on the installation's
 configuration, so check its capabilities when connecting for publication.
-Use [SDK 1.0](sdk-starters.md) for a new Web or single-player Godot Web
-game when **Add a game** recommends it. Read the [support table](sdk-versioning.md#support) before choosing
-a format. Check the host’s SDK requirement before updating an existing game.
+For a new project, [choose a target and explore SDK features](sdk/README.md).
+Plan for [safe saves, comfortable audio, usable controls and recovery](sdk/requirements.md)
+before building menus. The [Web and Godot starters](sdk/getting-started.md)
+show these integration points in a playable game.
 
 ## Choose an engine and player platforms
 

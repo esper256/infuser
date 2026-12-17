@@ -34,8 +34,6 @@ Use the same checkpoint calls as the [web recipe](godot-web.md), and the
 same reusable conflict chooser. `ready` provides the player and guest identity.
 Preview exports use HTTPS and a scoped game credential. Keep production Linux
 and Windows games on preview v1 across every export, including Web.
-The [target 1 Linux binding](../sdk-versioning.md#linux-play-binding)
-is for testing until installed Flatpak validation is complete.
 
 Keep Godot project-setting overrides enabled. Infuser Play writes `override.cfg`
 beside the launched executable **before any autoload or user:// access**, selecting

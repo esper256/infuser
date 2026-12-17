@@ -104,6 +104,7 @@ try {
  await dialog.getByRole('button',{name:'Copy upgrade prompt'}).click();
  const migration=await page.evaluate(()=>navigator.clipboard.readText());
  assert.match(migration,/firefly-drift .*from Legacy to SDK 1\.0/);
+ assert.match(migration,/docs\/sdk\/requirements\.md/);
  assert.match(migration,/sdk-upgrades\.md#legacy-to-10/);
  assert.match(migration,/Check the old save/);
  assert(!migration.includes(game.description));
@@ -779,7 +780,7 @@ try {
  await page.locator('#hidden-games').evaluate(e=>e.open=true);await page.locator('#hidden-game-list [data-app="firefly-drift"] .game-open').click();await dialog.getByLabel('Admin actions',{exact:true}).click();await dialog.getByRole('button',{name:'Unhide game',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('#visible-games .game').length===3);await close();
  // Presence portrait owns the profile menu, which opens User settings (theme/profile/install/notifications).
  await page.locator('#account-trigger').click();await page.locator('#open-settings').click();await page.locator('#open-profile').click();await page.locator('input[name="avatar"][value="byte-gecko"]').check();await page.locator('#save-profile').click();await page.waitForFunction(()=>!document.querySelector('#profile-dialog').open);assert.equal(me.avatar,'byte-gecko');
- await page.locator('#add-game').click();await page.waitForFunction(()=>{const prompt=document.querySelector('#agent-prompt').value;return prompt.includes('TEST-ONLY')&&prompt.includes('requires SDK 1.0 for updates')&&prompt.includes('SDK 1.0 (sdk.target 1)')&&prompt.includes('Godot Web')&&prompt.includes('Linux or Windows')&&prompt.includes('docs/sdk-upgrades.md')&&prompt.includes('not named yet')&&prompt.includes('another project directory must not be reused');});await page.locator('#close-add-game').click();
+ await page.locator('#add-game').click();await page.waitForFunction(()=>{const prompt=document.querySelector('#agent-prompt').value;return prompt.includes('TEST-ONLY')&&prompt.includes('requires SDK 1.0 for updates')&&prompt.includes('SDK 1.0 (sdk.target 1)')&&prompt.includes('Godot Web')&&prompt.includes('Linux or Windows')&&prompt.includes('docs/sdk-upgrades.md')&&prompt.includes('docs/sdk/requirements.md')&&prompt.includes('docs/sdk/getting-started.md')&&prompt.includes('not named yet')&&prompt.includes('another project directory must not be reused');});await page.locator('#close-add-game').click();
  await page.emulateMedia({reducedMotion:'reduce'});assert.equal(await card().evaluate(e=>getComputedStyle(e).transitionDuration),'0s');
  await page.emulateMedia({forcedColors:'active'});await open();assert(await dialog.isVisible());await close();await page.emulateMedia({forcedColors:'none'});
  // The same detail UI works read-only in operator inspection.

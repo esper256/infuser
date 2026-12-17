@@ -1,12 +1,16 @@
 # SDK 1.0 scope and verification
 
-This appendix to the [implementation plan](sdk-1-plan.md) covers 211 items. Feature IDs identify entries in the design inventory. Work IDs refer to the [implementation sequence](sdk-1-plan.md#implementation-sequence).
+Internal design inventory. The 211 feature IDs record design decisions
+and outstanding checks. They do not establish current support. Use the
+[author guide](../sdk/README.md) for availability and
+[release criteria](sdk-release.md) for evidence. W01–W10 identify groups of
+checks in the [verification matrix](#verification-matrix).
 
 [Proposed decisions](#proposed-decisions) · [Existing commitments](#existing-commitments) · [Agreed deferrals](#agreed-deferrals) · [Permanent exclusions](#permanent-exclusions) · [Verification matrix](#verification-matrix)
 
 ## Proposed decisions
 
-These 41 choices are open for review. The work column identifies where to implement a feature or protect the option to add it later.
+These 41 proposals record the original design boundaries. Check the current contract before implementing a change.
 
 | ID | Feature | Proposed boundary | Work |
 | --- | --- | --- | --- |
@@ -258,7 +262,7 @@ These 20 areas stay outside Infuser. The exclusions leave ordinary authenticatio
 
 ## Verification matrix
 
-All checks below are planned. Apply the [core and certification criteria](sdk-1-plan.md#evidence-needed-for-each-claim) separately. Record the host revision, export digest, device and observed result for each run. See [development checks](development.md) for current commands. Preview checks gate only the specific support claim.
+Track evidence separately for each check. Apply the [core and certification criteria](sdk-release.md#evidence-needed-for-each-claim) separately. Record the host revision, export digest, device and observed result for each run. See [development checks](../development.md) for current commands. Preview checks gate only the specific support claim.
 
 | Work | Check | Procedure | Evidence |
 | --- | --- | --- | --- |

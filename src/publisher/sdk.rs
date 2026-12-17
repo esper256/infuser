@@ -84,7 +84,7 @@ fn init(project: &Path, args: &[String]) -> Result<()> {
             let export = settings["web_dir"]
                 .as_str()
                 .or_else(|| match project_engine(project) {
-                    "vite" => Some("dist"),
+                    "vite" => Some(VITE_EXPORT),
                     "web" => Some("."),
                     _ => None,
                 });
@@ -295,9 +295,20 @@ pub async fn command(args: &[String]) -> Result<()> {
         let dir = project.join(
             arg.as_deref()
                 .or(settings["web_dir"].as_str())
-                .unwrap_or("."),
+                .unwrap_or_else(|| {
+                    if project_engine(project) == "vite" {
+                        VITE_EXPORT
+                    } else {
+                        "."
+                    }
+                }),
         );
         files.clear();
+        ensure!(
+            dir.is_dir(),
+            "Missing Web export directory {}. Build first or set --web-dir.",
+            dir.display()
+        );
         walk(&dir, &dir, &mut files)?;
         let entry = fs::read_to_string(dir.join("index.html"))
             .context("Missing built index.html. Build first and check web_dir.")?;

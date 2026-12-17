@@ -360,7 +360,7 @@ Godot AudioWorklets. The journey checks:
 - Two stale writers preserve both conflicting checkpoints.
 - A rejected save stays visibly unsaved; retry reuses the same commit ID.
 
-To repeat with the [target 1 build](sdk-versioning.md#target-1-publishing), stop
+To repeat with the [target 1 build](sdk/api.md#records), stop
 the first server and use the **same** Web export. Change only the fixture's
 manifest in a disposable directory. In one terminal run
 
@@ -376,7 +376,7 @@ cargo run --locked --example godot_fixture -- \
 In the other run `INFUSER_GODOT_TARGET=1 node tests/godot_web_journey.mjs`.
 Check for the interactive mark, first lantern, personal best of three and
 quiet restore as well as the original save tests. This local example inserts
-a prepared build directly. The [changeover test](sdk-versioning.md#replaying-the-compatibility-tests)
+a prepared build directly. The [changeover test](development/sdk-release.md#replaying-the-compatibility-tests)
 exercises publication.
 
 For live TURN, use the operator's `preview-game` command to mint two fresh guest

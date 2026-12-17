@@ -7,9 +7,9 @@ records. Record the build, environment and observed results when closing a gap.
 ## Before declaring support
 
 Follow the [SDK release gates](sdk-contract.md#sdk-release-gates).
-The [SDK 1.0 plan](sdk-1-plan.md#evidence-needed-for-each-claim) separates
+The [SDK acceptance matrix](development/sdk-release.md#evidence-needed-for-each-claim) separates
 core requirements from platform and adapter certification. Run the
-[compatibility checks](sdk-1-plan.md#continuous-compatibility-testing) on
+[compatibility checks](development/sdk-release.md#continuous-compatibility-testing) on
 isolated copies. A fixture alone cannot establish device support.
 
 | Area | Missing evidence | How to test |
@@ -33,7 +33,7 @@ isolated copies. A fixture alone cannot establish device support.
   and visit progress. See [game URLs](game-urls.md).
 - Evaluate more server recipes after independent Node acceptance. Native
   multiplayer needs its own study. Bevy remains paused.
-- Verify the [Play pipe](sdk-1-plan.md#native-sdk-transport) for SDK requests
+- Verify the [Play pipe](development/sdk-release.md#linux-play-binding) for SDK requests
   on Windows and in the installed Linux Flatpak. Keep gameplay on the game’s own connection.
 - Use [load measurements](developer-testing.md#publishing-and-recovery-under-load)
   before replacing the catalog, authentication path or Docker client. Revisit

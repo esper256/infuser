@@ -17,14 +17,19 @@ and project constraints. It does not grant access to their Google account, the
 Infuser host, or other users' games. Keep content family-friendly and follow
 [Content and community](#content-and-community) throughout.
 
+**SDK 1.0** · [What Infuser provides and which games qualify](sdk/README.md) ·
+[What your game must do and why](sdk/requirements.md) ·
+[First integration](sdk/getting-started.md) · [API](sdk/api.md) ·
+[Testing](sdk/testing.md) · [Upgrades](sdk-upgrades.md)
+
 ## How to use these pages
 
 **This page is your main checklist.** Follow these five steps in order:
 
 1. [Connect once](#connect-once): save the publishing connection before its setup
    code expires, so the user will not need another code for each update.
-2. [Choose the integration](#choose-the-integration): read and apply the matching
-   recipe to adapt the existing game. Then return here for step 3.
+2. [Choose the SDK](#choose-the-sdk-before-editing) before adapting the
+   game with its [engine recipe](#choose-the-integration).
 3. [Explicit play modes](#explicit-play-modes): confirm Infuser knows how the game
    actually runs, so it launches the right services and joins the right players.
 4. [Saves and presentation](#saves-and-presentation): protect progress and guest
@@ -68,8 +73,19 @@ keeps updates attached to the same game and its existing progress.
 The connection already assigns the user's private group. Do not ask for a group
 ID or put one in the manifest. Infuser scopes games, players, and saves for you.
 
-**Next:** choose the integration below using the actual project and the server's
-advertised capabilities.
+**Next** · Choose the SDK for this project and host.
+
+## Choose the SDK before editing
+
+Use the [target selection table](sdk/README.md#choose-the-target) with the
+host response and **all** exports. On updates compare the active build
+with the project. Follow the [upgrade guide](sdk-upgrades.md) if a migration
+is required or requested.
+
+For target 1, read the [player requirements](sdk/requirements.md) first.
+Use the [integration guide](sdk/getting-started.md) and
+[API reference](sdk/api.md) alongside the engine recipe. Keep the
+existing gameplay and supported formats.
 
 ## Choose the integration
 
@@ -97,37 +113,6 @@ installation's `server_packaging` capability for source packaging, and
 `sessions.v1` plus `connections.websocket.v1` for the dedicated-session adapter.
 Older installations may offer hosting without these session features; check live
 capabilities before using them.
-
-### Choose the SDK before editing
-
-Read `sdk_contract` from the publisher capabilities on **every publish**.
-For single-player browser games, including Godot Web, use these rules.
-
-- With `required_target: 1`, every new build needs SDK 1.0, including a
-  small fix or an unpublished beta. For an older game, follow the
-  [upgrade guide](sdk-upgrades.md) as part of the update. Metadata-only
-  edits and playing an existing build need no migration.
-- With only `recommended_target: 1`, start new games on SDK 1.0. Keep
-  the existing declaration on updates unless asked to migrate.
-- Without either, use preview v1 (`"sdk":{"major":1,"api_major":1}`) for
-  new games unless the operator requested a pilot. Never remove a target
-  from a game. If the host has paused uploads, keep the project intact.
-
-[Preview integrations](sdk-versioning.md#support) are exempt. Keep the current
-SDK for multiplayer, shared servers, non-Godot WebAssembly (including Unity)
-or any Infuser Play export. For a new game in these categories use preview
-across all formats. Run `infuser validate-game infuser.game.json` and test each
-export. Never drop an export to pass a check.
-
-For **target 1 only**, use the [starter and check commands](sdk-starters.md).
-Declare `"sdk":{"target":1,"required_capabilities":["identity.v1"]}` in
-`infuser.game.json`, adding only essential capabilities. Import exactly
-`/_infuser/sdk/v1.js` in hosted play. Wait for ready, load progress safely
-and mark interactive when the player can act, including a Retry screen
-after a load failure. Keep writes blocked until a valid load. Run
-`infuser sdk check . --offline` and repeat with
-`--credentials .local/GAME.credentials.json` in place of `--offline`
-after building. Test actual play before claiming support.
 
 ## Explicit play modes
 
@@ -188,7 +173,7 @@ exporting or networking. If you already implemented them, check that they match
 the game's real behavior. Prepare listing text now; save metadata after publishing
 in step 5, when the game has a published build.
 
-Wire saves into real load/checkpoint operations. Use conditional writes and show
+For games with persistent progress, wire saves into real load/checkpoint operations. Use conditional writes and show
 conflicts without discarding either version. For related JSON or binary files, use
 [declared checkpoints](cloud-save-design.md). Guest launches must start empty and
 never import or overwrite the owner's progress. Infuser supplies the isolated
@@ -282,6 +267,10 @@ like `"unknown"`. Do not guess the model name. On updates, read existing
 **Next:** publish using the command from your recipe, then verify and hand off below.
 
 ## Publish and verify
+
+Before a target 1 upload, [check the built files and play through the
+requirements](sdk/testing.md). A valid manifest alone cannot confirm
+startup, controls or safe saves.
 
 Make the completed integration available to the user. Use the connection from
 step 1 and the publish command from your engine recipe. The CLI and HTTP recipe

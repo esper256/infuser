@@ -168,6 +168,8 @@ fn http_client(args: &[String], timeout: u64) -> Result<reqwest::Client> {
     Ok(client.build()?)
 }
 
+const VITE_EXPORT: &str = "dist";
+
 fn project_engine(project: &Path) -> &'static str {
     let package: Value = std::fs::read(project.join("package.json"))
         .ok()
@@ -645,7 +647,7 @@ pub async fn run(args: &[String]) -> Result<()> {
             .await
             .context("npm is needed on the game-making machine, not the Infuser server")?;
         ensure!(status.success(), "Vite build failed");
-        project.join("dist")
+        project.join(VITE_EXPORT)
     } else if engine == "godot" {
         let presets=std::fs::read_to_string(project.join("export_presets.cfg")).context("Add a Godot Web export preset, then publish again. The game-making agent can create it; no server/container configuration is needed.")?;
         let mut name = String::new();

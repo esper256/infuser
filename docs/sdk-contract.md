@@ -3,7 +3,7 @@
 Infuser maintainers should assume the source of a published game may be gone.
 An upgrade must keep its identity, progress and launch behavior intact. The target 1 contract is separate from
 the preserved preview major. Update [the migration catalog](../sdk/migrations.json)
-and [agent recipes](sdk-upgrades.md) together for every new target. For current behavior see [version admission](sdk-versioning.md)
+and [agent recipes](sdk-upgrades.md) together for every new target. For current behavior see [version admission](sdk/README.md#choose-the-target)
 and the [public API](public-api.md#game-sdk-and-saves).
 
 ## Before changing a contract
@@ -106,7 +106,7 @@ adapters explicitly in preview, even if the underlying wire contract passes.
   an explicit migration before removing support. If a dependency or security
   failure prevents safe play, explain the unavailable path and preserve data.
 
-The [1.0 acceptance plan](sdk-1-plan.md#acceptance-and-release) includes durable
+The [1.0 release checklist](development/sdk-release.md#acceptance-and-release) includes durable
 awards and personal bests, the target 1 player guarantees and replay of
 unchanged games. Exercise web and native Godot before freezing the contract.
 Certify individual platforms and additional adapters separately. Offline

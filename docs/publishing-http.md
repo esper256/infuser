@@ -89,10 +89,11 @@ Prepare `.local/build.json` with the actual game's manifest. The project's `infu
 
 A manifest accepts only these fields: `schema_version`, `app_id`, `title`, `orientation`, `resolution`, `sdk`, `tags`, `play_modes`, `solo_runtime`, `multiplayer`, `launch_intents`, `server_start`, `cloud_saves`, `sessions`, and `server_connection`.
 
-Check `sdk_contract.recommended_target` first. These examples assume a new
-integration on a target 1 host. Keep the existing game's target on updates,
-including legacy and preview games. Confirm the declaration on the stored
-build before promotion.
+[Choose the SDK from the host response and complete export](sdk/README.md#choose-the-target)
+before staging files. Check `required_target` first. If it applies,
+[upgrade](sdk-upgrades.md) even for a small update or private beta.
+Otherwise keep the current SDK on routine updates. Both examples below
+assume a target 1 game. Confirm the stored declaration before promotion.
 
 Minimal single-player web example (replace APP and title, add real tags and feature declarations):
 
@@ -240,6 +241,11 @@ that job. Do not publish before `ready`. Read `logs`/`error` on failure and foll
 [server diagnostics](server-diagnostics.md). Changed source requires a new build;
 repeating finalization of unchanged inputs does not create a duplicate job.
 
+For target 1, GET `$BUILD_URL` and compare the stored `manifest.sdk` with
+your declaration, allowing for [resolved defaults](sdk-versioning.md#support).
+Check the [target receipt](public-api.md#target-receipt). Stop before
+promotion if the receipt is missing or the declaration differs.
+
 Once all files and any server packaging are ready, write `.local/publish.json` containing
 `{"listed":true}` (`false` for admin-only previews), then:
 
@@ -258,10 +264,9 @@ publish with `"allow_duplicate_title": true` in `.local/publish.json` only when 
 separate copy is intentional. An update to a game that already published does not
 return this code. Titles match after trimming whitespace and ignoring case.
 
-Check `sdk_contract.required_target` before uploading. A value of 1 requires
-[SDK 1.0 for supported builds](sdk-versioning.md#support), including updates
-and betas. Enforcement occurs on publish when all files are available.
-On 422 follow the [migration guide](sdk-upgrades.md) and create a new build.
+The host enforces the target requirement at publish time when it can
+inspect all files. If a 422 identifies a required upgrade, [migrate](sdk-upgrades.md)
+and submit a new build.
 An ordinary publish leaves any separate beta and its saves intact.
 
 Outside that requirement, removing or lowering the active target returns HTTP 409.

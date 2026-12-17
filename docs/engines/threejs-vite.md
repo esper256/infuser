@@ -15,21 +15,25 @@ saves, artwork, publishing, and handoff steps.
 
 ## First publish
 
-For new integrations when the host advertises `sdk_contract.recommended_target: 1`,
-declare `"sdk":{"target":1,
-"required_capabilities":["identity.v1","saves.v1"]}` in `infuser.game.json`.
-Read the [versioning contract](../sdk-versioning.md) before choosing required capabilities.
-If `sdk_contract.required_target` is 1, [migrate older single-player games](../sdk-upgrades.md) with the next update.
+[Choose your SDK](../sdk/README.md#choose-the-target) first. If using
+target 1, [connect your game](../sdk/getting-started.md#connect-a-web-game)
+and [test the Vite output](../sdk/testing.md) before publishing.
 
-Inspect `package.json`. Use the project's existing package manager to install
-its locked dependencies. For a Vite project with its play modes declared in `infuser.game.json`:
+Use the project's existing package manager. For example, with npm and
+a target 1 project, build, check and publish the same files from `dist`.
+Keep the publishing step until the [checklist](../agents.md#publish-and-verify)
+is complete.
 
 ```sh
 npm ci
-infuser publish /private/moon.credentials.json .
+npm run build
+infuser sdk check . --offline
+infuser sdk check . --credentials .local/APP.credentials.json
+infuser publish .local/APP.credentials.json . --web-dir dist
 ```
 
-Infuser detects Vite, runs `npm run build`, uploads only `dist`, and publishes.
+With no `--web-dir` or `web_dir` setting, `publish` detects Vite, runs
+`npm run build` and uploads only `dist`. The check reads the existing export.
 It does not change source files, the built `index.html`, or asset paths, and it
 does not ask for a container. When the page is served for a hosted launch,
 Infuser adds the SDK module. A game is served at its own origin's `/`, so
@@ -43,35 +47,34 @@ should still contain only public game assets.
 
 ## Add cloud saves to the actual gameplay loop
 
-The hosted page includes the SDK for session maintenance. Integrate the game's real save
-and load operations as well; automatically including a script cannot know what
-progress means in your game. Load the SDK at runtime so Vite does not try to
-bundle the server-provided file:
+The [startup example](../sdk/getting-started.md#connect-a-web-game)
+shows the Vite runtime import, readiness, first save load and recovery.
+For target 1, use that example's `marked` flag and call
+`void sdk.lifecycle.mark('interactive')` when the first title screen or
+recovery controls accept input. Keep that call out of the save function.
 
 ```js
-const sdkUrl = new URL('/_infuser/sdk/v1.js', location.origin).href;
-const infuser = await import(/* @vite-ignore */ sdkUrl);
-const session = await infuser.ready;
-let save = await infuser.saves.load('progress');
-const progress = save.data ?? { level: 1, stars: 0 };
-
-// At a checkpoint, after changing progress:
-save = { ...save, ...(await infuser.saves.save('progress', progress, save.version)) };
+// At a later checkpoint, use the version from the last confirmed load or write.
+async function saveProgress(progress, version) {
+  const result = await sdk.saves.save('progress', progress, version);
+  return result.version;
+}
 ```
 
-`session.guest` and `session.name` can label a guest run. The SDK handles which
-save namespace to use. Keep its version value; a `409` means another tab or device
-changed the save. Reload and resolve the game's data deliberately, rather than
-retrying with a guessed version. Include your own save schema version in `data`.
+Keep edits pending while the caller awaits `saveProgress`. Update the
+stored version only on success. `player.guest` and `player.name` can label
+a guest run. The SDK selects the save namespace. A `409` means another tab
+or device changed the save. Reload and resolve the conflict before retrying.
+Include your own schema version in `progress`.
 Handle network/session errors visibly; do not say “saved” until the write succeeds.
-Report pending edits with `infuser.saves.setDirty(true)` so the player can show
+Report pending edits with `sdk.saves.setDirty(true)` so the player can show
 the right notice if someone opens a second copy. Register your autosave routine
-with `infuser.onBeforeLeave()`. See [other tabs and saving before
+with `sdk.onBeforeLeave()`. See [other tabs and saving before
 leaving](../public-api.md#other-tabs-and-saving-before-leaving).
 
-For co-op using the built-in WebRTC adapter, Play calls `infuser.peers.create()` to host a fresh joinable room.
+For co-op using the built-in WebRTC adapter, Play calls `sdk.peers.create()` to host a fresh joinable room.
 Offer Play Solo as an unchecked checkbox if the game supports it. Join Friend uses
-`infuser.peers.join({sessionId, playerId})` with the selected target. See [peer hosting](../peer-hosting.md).
+`sdk.peers.join({sessionId, playerId})` with the selected target. See [peer hosting](../peer-hosting.md).
 
 For standalone play, use [optional platform detection](../peerjs.md#keep-one-project-working-in-both-places)
 to select the existing local save/networking path when Infuser is absent. A failed
@@ -105,7 +108,7 @@ function resizeRenderer(renderer, camera) {
 
 3. Style the canvas with `display: block; width: 100%; height: 100%` in a sized
    container. Use its CSS rectangle, not framebuffer dimensions, for input.
-4. Never call `infuser.saves.save`, `infuser.cloud.commit`, or `infuser.presence.get`
+4. Never call `sdk.saves.save`, `sdk.cloud.commit`, or `sdk.presence.get`
    inside `requestAnimationFrame` or unthrottled tick handlers.
 5. Once verified on large/HiDPI displays, declare `"resolution": "game_managed"`
    in `infuser.game.json`. Infuser won't cap the iframe or offer HD/MAX.

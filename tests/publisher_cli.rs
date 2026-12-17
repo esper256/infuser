@@ -130,6 +130,43 @@ fn sdk_starter_checks_the_export_and_leaves_existing_projects_alone() {
 }
 
 #[test]
+fn sdk_check_uses_vite_output_and_respects_explicit_directories() -> std::io::Result<()> {
+    let binary = env!("CARGO_BIN_EXE_infuser-publisher");
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path();
+    let check = ["sdk", "check", ".", "--offline"];
+    std::fs::write(
+        project.join("package.json"),
+        r#"{"dependencies":{"vite":"1"}}"#,
+    )?;
+    std::fs::write(project.join("index.html"), "source")?;
+    let config = project.join("infuser.game.json");
+    let mut settings = serde_json::json!({"title":"Test", "sdk":{"target":1},
+        "play_modes":["solo"],"solo_runtime":"client_only"});
+    std::fs::write(&config, settings.to_string())?;
+    let missing = run(binary, &check, project);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("dist"));
+    std::fs::create_dir(project.join("dist"))?;
+    std::fs::write(project.join("dist/index.html"), "built")?;
+    std::fs::write(project.join("index.html"), "/_infuser/sdk.js")?;
+    assert!(run(binary, &check, project).status.success());
+    settings["web_dir"] = serde_json::json!(".");
+    std::fs::write(config, settings.to_string())?;
+    assert!(!run(binary, &check, project).status.success());
+    assert!(
+        run(
+            binary,
+            &["sdk", "check", ".", "--offline", "--web-dir", "dist"],
+            project
+        )
+        .status
+        .success()
+    );
+    Ok(())
+}
+
+#[test]
 fn migration_preview_uses_the_published_guide_without_changing_the_project() {
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("infuser.game.json");
