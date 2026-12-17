@@ -100,9 +100,27 @@ menu navigation.
 
 ## Lifecycle
 
-Call `void sdk.lifecycle.mark('interactive')` at the [first usable screen](requirements.md#during-play).
-An optional `gameplay` mark can identify the start of a round. Neither
-report should block play.
+### Startup health reporting
+
+Infuser can tell when it opens your game, but only your game knows when
+the player can act. [Automated playtests](testing.md#exercise-startup-locally)
+wait for this signal so they can catch startup failures before an update
+ships. After release, operators can see how many launches of each build
+reached a usable screen. A sudden drop can flag a problem, though a player
+who closes the game early can also leave a launch unmarked.
+
+After `ready` resolves, call `void sdk.lifecycle.mark('interactive')` once
+per launch, as soon as the [first usable screen](requirements.md#during-play)
+accepts input. Don't wait for the player's first click or for the report
+to succeed.
+
+For example, [Moonhop](../../examples/moonhop/web/game.js#L55-L84) waits
+while “Checking progress…” is on screen. It sends the signal when the
+player can jump or, if the save service is down, when they can press
+**Retry**. Both screens let the player act. To report the start of a
+round separately, use the optional `gameplay` mark.
+
+### Requests from the player
 
 Register `sdk.lifecycle.onRequest(kind, handler)` before accepting input.
 The player may request `pause` and `resume` on visibility changes, `save_now`

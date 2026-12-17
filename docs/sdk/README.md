@@ -54,7 +54,7 @@ Start with the player problem. Add the features your game needs. The
 | Start quietly and read the UI comfortably | [Mute, gain, text scale, motion and contrast](api.md#preferences) | Apply preferences in the mixer and UI. |
 | Switch controllers or remap buttons | [Input tracking](api.md#controls), [labels and glyphs](button-prompts.md) | Clear held actions, supply bindings and draw prompts. |
 | Return from an interruption | [Pause, resume, save and closing requests](api.md#lifecycle) | Respond when safe and save throughout play. |
-| Know the game has started | [Interactive milestone](api.md#lifecycle) | Mark the first usable screen, including recovery. |
+| Catch broken games before players encounter them | [Startup health reporting](api.md#startup-health-reporting) | Tell Infuser when the game first accepts player input. |
 | Recognize accomplishments | [Optional private achievements and personal bests](api.md#records) | Save the facts in your game and report them when available. |
 
 For multiplayer, use the [existing integration recipes](../agents.md#explicit-play-modes)
