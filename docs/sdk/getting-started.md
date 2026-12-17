@@ -36,7 +36,9 @@ infuser sdk check lantern --offline
 
 The Godot starter sets `web_dir` to `export`. Rerun the Godot command
 above after edits. Both the check and the publisher use the files on disk.
-For a hands-on game without a host, use [Pearl Drift's editor preview](../../examples/pearl-drift/README.md#play-offline).
+Run `infuser sdk sandbox lantern` and open the printed URL. Play, save,
+then launch again as the same player. The [offline sandbox](sandbox.md)
+can interrupt a save and let you test Retry without publishing.
 
 [Playtest the export](testing.md) to check Lantern Sprint startup and recovery. Follow one
 button press through [Web](../../sdk/starter/game.js) or

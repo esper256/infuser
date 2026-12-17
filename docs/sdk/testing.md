@@ -3,6 +3,10 @@
 Check the same files you intend to ship. Use disposable profiles and copies
 of old saves. Never experiment on a player's only copy.
 
+For interactive testing use [the offline sandbox](sandbox.md). Run
+`infuser sdk sandbox .` after building. No installation credentials are
+needed. For a quick pass/fail check use the commands below.
+
 ## Check the export
 
 Build first. For Vite, run your build script (usually `npm run build`).
@@ -43,9 +47,8 @@ repeats with unavailable saves and verifies that the game reads without
 writing before the mark.
 
 The check never presses Retry, commits a checkpoint or reopens a save.
-For an offline hands-on check in Godot,
-[interrupt Pearl Drift's first save](../../examples/pearl-drift/README.md#play-offline)
-and try the same recovery steps in your game.
+Use [the sandbox recovery walkthrough](sandbox.md#break-a-save-and-recover)
+to test those behaviors in a running game.
 
 ## Play through the requirements
 

@@ -14,7 +14,7 @@ var connected := false
 var ended := false
 
 # F5 uses temporary progress. A failed Web launch never enters this path.
-var preview := OS.has_feature("editor") and not OS.has_feature("web")
+var preview := OS.has_feature("editor") and not OS.has_feature("web") and not ProjectSettings.has_setting("infuser/sandbox")
 var interrupt_once := "--fail-save" in OS.get_cmdline_user_args()
 
 func _valid(files: Dictionary) -> bool:

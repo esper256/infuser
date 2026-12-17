@@ -1,125 +1,26 @@
 //! Local developer harness using production auth proofs, admission and SDK routes.
 //! Stage examples/dedicated-node first. Never expose this synthetic-login harness.
 use anyhow::{Context, Result};
-use async_trait::async_trait;
 use axum::{
     Router,
     http::{HeaderMap, StatusCode},
     routing::get,
 };
+use infuser::publisher::local_node::Runtime;
 use infuser::{
     config::Config,
     controller::{Controller, now},
-    docker::{Engine, Health},
     platform::{self, App, Build},
     portal,
-    store::Instance,
 };
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::Stdio,
     sync::Arc,
 };
-use tokio::{
-    process::{Child, Command},
-    sync::Mutex,
-};
+use tokio::sync::Mutex;
 
-struct Runtime {
-    node: String,
-    project: PathBuf,
-    state: PathBuf,
-    api: String,
-    port: u16,
-    child: Mutex<Option<(String, Child)>>,
-}
-#[async_trait]
-impl Engine for Runtime {
-    async fn preflight(&self) -> Result<()> {
-        Ok(())
-    }
-    async fn inventory(&self) -> Result<Vec<(String, String)>> {
-        Ok(vec![])
-    }
-    async fn ensure(&self, id: &str, instance: &Instance, owner: &str) -> Result<Health> {
-        let mut child = self.child.lock().await;
-        if child.is_none() {
-            let process = Command::new(&self.node)
-                .arg(self.project.join("server/server.js"))
-                .env("PORT", self.port.to_string())
-                .env("INFUSER_GAME_ID", id)
-                .env("INFUSER_INSTANCE_ID", &instance.attempt)
-                .env("INFUSER_API_URL", &self.api)
-                .env("INFUSER_CONNECTION_ISSUER", "https://games.example.com")
-                .env("INFUSER_DEV", "1")
-                .env(
-                    "INFUSER_CONNECTION_PUBLIC_KEY",
-                    std::fs::read_to_string(
-                        self.state.join(infuser::connections::PUBLIC_KEY_FILE),
-                    )?,
-                )
-                .env(
-                    "INFUSER_INSTANCE_TOKEN",
-                    infuser::connections::instance_token(
-                        &self.state,
-                        owner,
-                        id,
-                        &instance.attempt,
-                    )?,
-                )
-                .stdin(Stdio::null())
-                .stdout(Stdio::inherit())
-                .stderr(Stdio::inherit())
-                .kill_on_drop(true)
-                .spawn()?;
-            *child = Some((instance.attempt.clone(), process));
-            infuser::private_file::replace(
-                &self.state.join("backend.pid"),
-                child
-                    .as_ref()
-                    .unwrap()
-                    .1
-                    .id()
-                    .unwrap()
-                    .to_string()
-                    .as_bytes(),
-            )?;
-        }
-        drop(child);
-        self.health(instance, owner, id).await
-    }
-    async fn health(&self, instance: &Instance, _: &str, _: &str) -> Result<Health> {
-        let mut child = self.child.lock().await;
-        let Some((id, process)) = child.as_mut() else {
-            return Ok(Health::Missing);
-        };
-        if id != &instance.attempt || process.try_wait()?.is_some() {
-            return Ok(Health::Failed);
-        }
-        drop(child);
-        let response = reqwest::Client::new()
-            .get(format!("http://127.0.0.1:{}/healthz", self.port))
-            .timeout(std::time::Duration::from_millis(300))
-            .send()
-            .await;
-        Ok(if response.is_ok_and(|r| r.status().is_success()) {
-            Health::Ready
-        } else {
-            Health::Starting
-        })
-    }
-    async fn remove(&self, _: &str, _: &Instance, _: &str) -> Result<()> {
-        if let Some((_, mut child)) = self.child.lock().await.take() {
-            let _ = child.kill().await;
-        }
-        Ok(())
-    }
-    async fn web_address(&self, _: &str, _: &Instance, _: &str) -> Result<std::net::SocketAddr> {
-        Ok(([127, 0, 0, 1], self.port).into())
-    }
-}
 fn copy(root: &Path, path: &Path, dest: &Path, files: &mut BTreeMap<String, u64>) -> Result<()> {
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
@@ -258,7 +159,8 @@ async fn main() -> Result<()> {
     }
     let engine = Arc::new(Runtime {
         node: std::env::var("INFUSER_TEST_NODE").unwrap_or_else(|_| "node".into()),
-        project: project.clone(),
+        entry: Some(project.join("server/server.js")),
+        health_path: "/healthz".into(),
         state: directory.clone(),
         api: api.clone(),
         port,

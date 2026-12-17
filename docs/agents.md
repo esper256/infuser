@@ -20,7 +20,7 @@ Infuser host, or other users' games. Keep content family-friendly and follow
 **SDK 1.0** · [What Infuser provides and which games qualify](sdk/README.md) ·
 [What your game must do and why](sdk/requirements.md) ·
 [First integration](sdk/getting-started.md) · [API](sdk/api.md) ·
-[Testing](sdk/testing.md) · [Upgrades](sdk-upgrades.md)
+[Offline sandbox](sdk/sandbox.md) · [Testing](sdk/testing.md) · [Upgrades](sdk-upgrades.md)
 
 **Examples** · [Moonhop in JavaScript](../examples/moonhop/README.md) ·
 [Play Pearl Drift offline in Godot](../examples/pearl-drift/README.md) ·

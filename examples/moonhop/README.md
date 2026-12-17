@@ -14,7 +14,10 @@ Identity and saves are essential. Earning the first-crossing badge is optional.
 ## Try it
 
 From the Infuser repository root, use the [publisher](../../docs/publisher-install.md)
-and [local browser setup](../../docs/sdk/testing.md#exercise-startup-locally).
+to run `infuser sdk sandbox examples/moonhop`. Open the printed URL and
+press **Play Web**. Try the controls below or [simulate a lost reply](../../docs/sdk/sandbox.md#break-a-save-and-recover).
+
+For a quick automated startup check, use the [local browser setup](../../docs/sdk/testing.md#exercise-startup-locally).
 
 ```sh
 infuser sdk check examples/moonhop --offline --playtest
@@ -24,7 +27,7 @@ This automated check reaches a playable screen, then simulates a save outage.
 It should reach recovery without writing. It exits without uploading anything.
 Opening the HTML file directly would skip the hosted SDK and launch context.
 
-For a hands-on run, use a **separate test game** on an Infuser host that
+For hosted verification, use a **separate test game** on an Infuser host that
 accepts target 1 and [unpublished betas](../../docs/agents.md#optional-unpublished-beta).
 [Connect that game](../../docs/agents.md#connect-once) and use its credentials
 only. This command uploads a private build to that game.

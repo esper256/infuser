@@ -26,6 +26,10 @@ The API journeys use disposable state and local servers. Leave the
 
 ## Browser journeys
 
+Run `cargo build --locked --bin infuser` and
+`node tests/sdk_sandbox_journey.mjs` to exercise the offline authoring
+sandbox with Chromium, including lost replies and checkpoint conflicts.
+
 Set up Playwright once, or point `INFUSER_PLAYWRIGHT` at an existing
 `index.mjs` and `INFUSER_CHROMIUM` at a Chromium executable.
 

@@ -39,7 +39,8 @@ configuration, so check its capabilities when connecting for publication.
 For a new project, [choose a target and explore SDK features](sdk/README.md).
 Plan for [safe saves, comfortable audio, usable controls and recovery](sdk/requirements.md)
 before building menus. The [Web and Godot starters](sdk/getting-started.md)
-show these integration points in a playable game.
+show these integration points in a playable game. Use the [offline SDK sandbox](sdk/sandbox.md)
+to test progress and recovery before connecting a game.
 
 ## Choose an engine and player platforms
 

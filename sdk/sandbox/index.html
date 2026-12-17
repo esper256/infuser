@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Infuser · SDK sandbox</title>
+<style>
+:root {color-scheme:dark; --line:#304258; --muted:#aabdd1; --mint:#72ebca}
+* {box-sizing:border-box}
+body {background:radial-gradient(ellipse at 20% 0,#152e3e,transparent 65%),#090f1a; color:#eff6ff; font:15px/1.5 system-ui; min-height:100vh; margin:auto; max-width:1120px; padding:36px 5%}
+header,.row {display:flex; flex-wrap:wrap; align-items:center; gap:10px}
+header {justify-content:space-between; font-weight:700}
+header span,small {color:var(--mint); font: bold 12px monospace; letter-spacing:.1em}
+h1 {font-size:clamp(26px,4vw,40px); margin:24px 0 0; letter-spacing:-.04em}
+h2 {margin:0 0 16px; font-size:18px}
+p {color:var(--muted); margin:6px 0 16px}
+main {display:grid; grid-template-columns:minmax(320px, 4fr) minmax(0,5fr); gap:16px}
+section {background:#121e30; padding:22px; border-radius:18px; border:1px solid var(--line); min-width:0}
+#log {max-height:510px; overflow:auto}
+label {display:block; font-size:13px; font-weight:600; color:var(--muted); margin-bottom:12px}
+button,input,select,textarea {border-radius:9px; padding:10px; background:#0a1524; color:inherit; border:1px solid #496078; font:inherit}
+input,select,textarea {display:block; width:100%; margin-top:5px; color:white; font-size:15px; font-weight:400}
+textarea,pre {font:14px/1.5 monospace; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere}
+button {cursor:pointer; background:#243953; font-weight:650; padding-inline:16px}
+button:hover {border-color:var(--mint)}
+button:disabled {opacity:.6; cursor:wait}
+.primary {background:var(--mint); color:#0b2530; border-color:transparent}
+#notice {color:#ffc385; margin-bottom:8px}
+#log div {border-top:1px solid var(--line); padding:10px 0; font:13px/1.6 monospace; overflow-wrap:anywhere}
+b {color:var(--mint)}
+.bad {color:#ffab89}
+#log span {color:var(--muted); display:block}
+.stack {display:grid; gap:16px; min-width:0}
+[hidden] {display:none}
+@media(max-width:800px){main {grid-template-columns:1fr} body{padding:20px 4%}}
+</style>
+<header>infuser &nbsp; / &nbsp; SDK sandbox <span>● LOCAL ONLY</span></header>
+<h1 id="title">Connecting…</h1>
+<p>Open a game window, then switch back here to test recovery. Ctrl+C discards this run.</p>
+<div role="status" id="notice"></div>
+<main>
+<div class="stack">
+<section>
+<h2>Launch a game</h2>
+<label>Player<select id="player"><option value="river">River</option><option value="sky">Sky</option><option value="guest">Guest · fresh every time</option></select></label>
+<label>Start with<select id="initial"></select></label>
+<div class="row"><button id="launch" class="primary">Play Web</button><button id="native">Godot command</button></div>
+<pre id="command" hidden></pre>
+</section>
+<section id="controls" hidden>
+<h2>Control a launch</h2>
+<label>Window<select id="session"></select></label>
+<label>Service conditions<select id="fault">
+<option value="none">Normal</option>
+<option value="startup">Fail startup</option>
+<option value="load">Fail save reads</option>
+<option value="write">Reject writes before saving</option>
+<option value="lost">Save but lose replies</option>
+</select></label>
+<p>Conditions last until you choose Normal. Then retry in the game.</p>
+<h2>Inspect or change progress</h2>
+<label>Save type<select id="kind"><option value="">JSON slot</option></select></label>
+<label id="slotLabel">Slot name<input id="slot" placeholder="e.g. journey"></label>
+<label>JSON data<textarea id="data" rows="5" spellcheck="false"></textarea></label>
+<div class="row"><button id="read">Read</button><button id="save">Write as another device</button></div>
+<p id="result"></p>
+</section>
+</div>
+<section>
+<div class="row" style="justify-content:space-between"><h2>SDK activity</h2><small>LAST 100 CALLS</small></div>
+<div id="log"><p>Waiting for the first game request.</p></div>
+<details><summary>Launch manifest</summary><pre id="manifest"></pre></details>
+</section>
+</main>
+<script type="module">
+const $ = id => document.getElementById(id);
+const show = value => JSON.stringify(value,null,2);
+async function call(action, fields={}) {
+  const response = await fetch('/control',{method:'POST',headers:{'X-Sandbox':location.hash.slice(1),'Content-Type':'application/json'},
+    body:JSON.stringify({action,...fields})});
+  const value = await response.json();
+  if (!response.ok) throw Error(value.error);
+  return value;
+}
+function problem(error) { $('notice').textContent = error.message; }
+function bind(id, handler, event='click') {
+  $(id).addEventListener(event, async () => {
+    $('notice').textContent = '';
+    $(id).disabled = true;
+    try { await handler(); } catch (error) { problem(error); }
+    finally { $(id).disabled = false; }
+  });
+}
+const names = new Map();
+function add(session) {
+  if (names.has(session.id)) return;
+  const label = session.player+' · '+session.id.slice(0,6);
+  names.set(session.id,label);
+  $('session').add(new Option(label,session.id));
+  $('controls').hidden = false;
+}
+let state, previous;
+function selected() {
+  $('fault').value = state.sessions.find(s=>s.id===$('session').value)?.fault || 'none';
+}
+function clear() {
+  $('slotLabel').hidden = !!$('kind').value;
+  $('data').value = '';
+  $('result').textContent = '';
+}
+async function refresh() {
+  state = await call('state');
+  state.sessions.forEach(add);
+  if (!$('fault').disabled) selected();
+  const stamp = JSON.stringify(state.events);
+  if (previous === stamp || !state.events.length) return;
+  previous = stamp;
+  $('log').replaceChildren(...state.events.slice().reverse().map(e=>{
+    const div = document.createElement('div'), status = document.createElement('b'), meta = document.createElement('span');
+    status.textContent = e.status;
+    if (e.status >= 400) status.className = 'bad';
+    meta.textContent = new Date(e.time*1000).toLocaleTimeString()+' · '+names.get(e.id)+(e.lost?' · saved, reply lost':'');
+    div.append(status,' '+e.method+' '+e.path,meta);
+    return div;
+  }));
+}
+async function launch(godot) {
+  const player = $('player').value, fault = $('initial').value;
+  const tab = godot ? null : window.open('about:blank','_blank');
+  const result = await call('launch',{player,fault,godot}).catch(error=>{tab?.close();throw error;});
+  if (tab) tab.location.replace(result.url);
+  $('command').hidden = !!tab;
+  if (!tab) $('command').textContent = godot ? result.argv.map(x=>"'"+x.replaceAll("'","'\\''")+"'").join(' ') : result.url;
+  add({...result,player});
+  $('session').value = result.id;
+  clear();
+  await refresh();
+}
+async function save(action) {
+  const group = $('kind').value;
+  const address = group ? {group} : {slot:$('slot').value};
+  const value = await call(action,{id:$('session').value,...address,...(action==='save'?{data:JSON.parse($('data').value)}:{})});
+  if (action === 'read') $('data').value = show(group ? value.files : value.data);
+  $('result').textContent = (action==='read'?'Loaded ':'Wrote ')+(group?'revision '+(value.revision??'none'):'version '+value.version);
+}
+async function init() {
+  await refresh();
+  const m = state.manifest;
+  $('title').textContent = m.title;
+  $('manifest').textContent = show(m);
+  $('launch').hidden = !state.web;
+  $('native').hidden = !state.godot;
+  for (const option of $('fault').options) $('initial').add(option.cloneNode(true));
+  for (const group of m.cloud_saves?.groups || []) $('kind').add(new Option('Group · '+group.id,group.id));
+  if ($('kind').options.length>1) $('kind').selectedIndex = 1;
+  clear();
+  bind('launch',()=>launch(false));
+  bind('native',()=>launch(true));
+  bind('session',()=>{selected(); clear();},'change');
+  bind('kind',clear,'change');
+  bind('fault',()=>call('fault',{id:$('session').value,fault:$('fault').value}),'change');
+  for (const action of ['read','save']) bind(action,()=>save(action));
+  const poll = async () => {
+    try { await refresh(); setTimeout(poll,1000); }
+    catch { problem(Error('Sandbox stopped. Open a new run from the terminal.')); }
+  };
+  setTimeout(poll,1000);
+}
+init().catch(problem);
+</script>
+</html>

@@ -5,7 +5,7 @@ across host updates. A game can keep working even if its source disappears.
 Your game still decides what progress means and when the player can act.
 
 [Player requirements](requirements.md) · [First integration](getting-started.md) ·
-[API reference](api.md) · [Test a build](testing.md) · [Upgrade an existing game](../sdk-upgrades.md)
+[API reference](api.md) · [Play offline](sandbox.md) · [Test a build](testing.md) · [Upgrade an existing game](../sdk-upgrades.md)
 
 ## Explore working games
 

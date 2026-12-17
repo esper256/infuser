@@ -2228,7 +2228,7 @@ async fn peer_health_admin(State(p): State<Platform>, h: HeaderMap) -> Answer {
     }
     Ok(reply(report))
 }
-async fn proxy_auth(State(p): State<Platform>, h: HeaderMap) -> Answer {
+pub(crate) async fn proxy_auth(State(p): State<Platform>, h: HeaderMap) -> Answer {
     let (_, l) = p.game(&h)?;
     if h.contains_key("origin") {
         p.origin(&h, host(&h))?;
@@ -2425,7 +2425,7 @@ fn hosted_index_response(method: axum::http::Method, body: Vec<u8>, isolated: bo
     game_asset_headers(headers, isolated);
     response
 }
-async fn game_file(State(p): State<Platform>, mut request: Request) -> Answer {
+pub(crate) async fn game_file(State(p): State<Platform>, mut request: Request) -> Answer {
     ensure!(
         !request.uri().path().starts_with("/_infuser/"),
         fault(404, "unsupported Infuser route")

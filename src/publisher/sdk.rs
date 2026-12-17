@@ -4,6 +4,8 @@ use std::{fs, io::Write};
 
 pub(super) const HELP:&str="Usage: infuser sdk init [PROJECT] --engine web|godot --target 1
        infuser sdk check PROJECT (--offline | --credentials FILE) [--web-dir DIR] [--ca-cert FILE] [--playtest]
+       infuser sdk sandbox [PROJECT] [--web-dir DIR] [--node-server | --server-port PORT] [--peerjs-port PORT] [--godot] [--no-records]
+Sandbox serves a trusted export on loopback with disposable saves. --node-server runs the declared Node server. --godot enables native Godot source play.
 Init creates a starter in an empty directory. Existing games get a migration preview.
 Playtest explicitly runs a trusted web export in Playwright with disposable storage.";
 
@@ -199,6 +201,9 @@ pub async fn command(args: &[String]) -> Result<()> {
             .filter(|s| !s.starts_with('-'))
             .map_or(".", String::as_str),
     );
+    if args.get(1).is_some_and(|s| s == "sandbox") {
+        return sandbox::run(project, args).await;
+    }
     if args.get(1).is_some_and(|s| s == "init") {
         return init(project, args);
     }
@@ -334,7 +339,7 @@ pub async fn command(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn check_files(files: &[(String, PathBuf)]) -> Result<u64> {
+pub(super) fn check_files(files: &[(String, PathBuf)]) -> Result<u64> {
     let mut total = 0;
     for (name, path) in files {
         let size = path.metadata()?.len();

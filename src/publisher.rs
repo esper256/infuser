@@ -1,4 +1,6 @@
 //! Agent-facing workflow: an existing web project plus a private connection file.
+pub mod local_node;
+mod sandbox;
 pub mod sdk;
 use crate::{
     artifact::{self, ReuseFile},

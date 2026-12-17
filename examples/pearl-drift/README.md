@@ -29,8 +29,10 @@ These commands use Bash. You can also copy the files manually, import
 the copied files in Git. In your own project, track the add-on and preset
 so another author can rebuild the game.
 
-The editor preview keeps
-progress in memory until you quit. Web builds always require a hosted launch.
+The editor preview keeps progress in memory until you quit. For disposable
+cloud saves, run `infuser sdk sandbox examples/pearl-drift --godot` from
+the repository root. Use **Godot command** for the [native source run](../../docs/sdk/sandbox.md#pick-the-right-launch)
+or **Play Web** after exporting. Web builds require a hosted frame.
 
 1. Press **Enter**, then **Right**. The fish picks up two pearls.
 2. Press **Z** to undo, **R** to reset or **P** to pause and resume.
