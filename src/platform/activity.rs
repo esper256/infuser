@@ -115,9 +115,6 @@ pub(super) fn initialize(c: &mut Connection) -> Result<()> {
         ("intent_manifests", "declaration"),
         ("dedicated_manifests", "declaration"),
     ] {
-        if table == "sdk_targets" && !crate::sdk_contract::PILOT {
-            continue;
-        }
         tx.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS revision_{table}_update AFTER UPDATE ON {table}
             WHEN OLD.{column} != NEW.{column} BEGIN UPDATE catalog_revision SET revision=revision+1; END;
             CREATE TRIGGER IF NOT EXISTS revision_{table}_insert AFTER INSERT ON {table} BEGIN UPDATE catalog_revision SET revision=revision+1; END;

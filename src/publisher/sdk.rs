@@ -74,20 +74,36 @@ fn init(project: &Path, args: &[String]) -> Result<()> {
             .cloned()
             .map(serde_json::from_value)
             .transpose()?;
-        let deferral = if settings.get("native_windows").is_some()
-            || settings.get("native_linux").is_some()
-        {
-            Some(crate::sdk_contract::NATIVE_PREVIEW)
-        } else if project.join("ProjectSettings/ProjectVersion.txt").exists()
-            || project.join("Cargo.toml").is_file()
-        {
-            Some(crate::sdk_contract::WASM_PREVIEW)
-        } else if !settings["multiplayer"].is_null() || settings["solo_runtime"] == "shared_server"
-        {
-            Some(crate::sdk_contract::MULTIPLAYER_PREVIEW)
-        } else {
-            None
-        };
+        // Init can run before an export exists. Never infer Wasm from source
+        // files such as Cargo.toml, which may belong to a build tool.
+        let native = ["native_windows", "native_linux"]
+            .iter()
+            .any(|k| settings[*k].is_string());
+        let mut files = Vec::new();
+        if !native {
+            let export = settings["web_dir"]
+                .as_str()
+                .or_else(|| match project_engine(project) {
+                    "vite" => Some("dist"),
+                    "web" => Some("."),
+                    _ => None,
+                });
+            if let Some(root) = export
+                .map(|dir| project.join(dir))
+                .filter(|dir| dir.join("index.html").is_file())
+            {
+                walk(&root, &root, &mut files)?;
+            } else {
+                println!("No built Web export found. Check SDK eligibility again after exporting.");
+            }
+        }
+        let deferral = crate::sdk_contract::export_deferral(
+            !settings["multiplayer"].is_null() || settings["solo_runtime"] == "shared_server",
+            files
+                .iter()
+                .map(|(path, _)| path.as_str())
+                .chain(native.then_some(infuser_native_protocol::MANIFEST)),
+        );
         let route = crate::sdk_contract::migration(declaration.as_ref(), deferral);
         println!("Existing project unchanged.");
         match route["status"].as_str() {

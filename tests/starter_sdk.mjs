@@ -39,3 +39,19 @@ test('conflicts require an explicit choice using the original head', async()=>{
   assert.equal(selected.candidateRevision,'other');
   assert.equal(selected.files.n,2);
 });
+
+test('a choice settled on another device reloads the winner without resubmitting',async()=>{
+  let settled=false, attempts=0;
+  const save=checkpoint({
+    async load(){return settled?{files:{n:3},revision:'winner'}:
+      {files:{n:1},revision:'head',conflicts:[{candidate_revision:'other'}]};},
+    async read(){return {files:{n:2}};},
+    async resolve(){attempts++;throw Object.assign(Error('settled'),{code:'conflict_already_resolved'});}
+  },'race',files=>Number.isInteger(files?.n));
+  await save.retry();
+  settled=true;
+  assert.deepEqual(await save.choose(1),{files:{n:3}});
+  assert.equal(save.confirmed,true);
+  assert.deepEqual(await save.retry(),{files:{n:3}});
+  assert.equal(attempts,1);
+});

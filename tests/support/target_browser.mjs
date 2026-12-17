@@ -8,6 +8,7 @@ export async function browserJourney(url, transport, startStarter) {
   try {
     const page = await browser.newPage({serviceWorkers:'block'});
     const errors = [];
+    let interruptContext = false;
     page.on('pageerror',error=>errors.push(error.message));
     await page.route('**/*',async route=>{
       const req = route.request();
@@ -16,6 +17,10 @@ export async function browserJourney(url, transport, startStarter) {
         return route.fulfill({contentType:'text/html',body:'Library'});
       }
       if (!dest.hostname.endsWith('.games.example.com') && dest.hostname!=='games.example.com') return route.abort();
+      if (interruptContext && dest.pathname==='/_infuser/api/v1/context') {
+        interruptContext=false;
+        return route.fulfill({status:503,json:{error:'Temporary startup outage'}});
+      }
       const headers = await req.allHeaders();
       headers.host = dest.host;
       delete headers['accept-encoding'];
@@ -94,9 +99,14 @@ export async function browserJourney(url, transport, startStarter) {
     // Use the actual generated Web starter with the same CSP and save service.
     const launchStarter = await startStarter();
     for (const lights of [0,1]) {
+      interruptContext = lights===1;
       const response = await page.goto(await launchStarter());
       assert.ok(response.headers()['content-security-policy']);
       const starter = page.frameLocator('#game');
+      if (lights===1) {
+        await starter.getByRole('button',{name:'Try again'}).click();
+        assert.equal(interruptContext,false);
+      }
       await starter.getByText('Laps · 0 · Lights · '+lights,{exact:true}).waitFor();
       if (!lights) {
         await starter.getByRole('button',{name:'Light a lantern'}).click();

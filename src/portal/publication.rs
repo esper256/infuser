@@ -499,16 +499,14 @@ pub(super) async fn capabilities(State(p): State<Platform>, h: HeaderMap) -> Ans
     if settings.requires_target_1() {
         result["sdk_contract"]["required_target"] = json!(1);
     }
-    if crate::sdk_contract::PILOT {
-        let catalog = p.db.catalog()?;
-        if let Some(target) = catalog
-            .apps
-            .get(&app)
-            .and_then(|active| catalog.builds.get(&build_key(&app, &active.build)))
-            .and_then(|build| build.manifest.sdk.as_ref()?.target)
-        {
-            result["sdk_contract"]["active_target"] = json!(target);
-        }
+    let catalog = p.db.catalog()?;
+    if let Some(target) = catalog
+        .apps
+        .get(&app)
+        .and_then(|active| catalog.builds.get(&build_key(&app, &active.build)))
+        .and_then(|build| build.manifest.sdk.as_ref()?.target)
+    {
+        result["sdk_contract"]["active_target"] = json!(target);
     }
     Ok(reply(result))
 }
@@ -1135,10 +1133,10 @@ impl Platform {
             let retained = b.ready
                 && data.held_build(app) != Some(build)
                 && data.apps.get(app).is_some_and(|a| a.build != build)
-                // A retained rollback can itself be queued. An ordinary
-                // queued upload cannot be relabeled as a rollback.
-                && data.pending_promotions.get(app).is_none_or(|p|
-                    p.build != build || p.allow_sdk_downgrade);
+                && platform::storage_lifecycle::was_live(
+                    &self.db.connection.lock().unwrap(),
+                    &key,
+                )?;
             ensure!(
                 rollback && retained,
                 fault(422, crate::sdk_contract::TARGET_REQUIRED)
@@ -1381,8 +1379,10 @@ impl Platform {
                 .and_then(|active|active.manifest.sdk.as_ref()?.target);
             let next_target = b.manifest.sdk.as_ref().and_then(|sdk|sdk.target);
             ensure!(
-                next_target >= active_target || allow_sdk_downgrade,
-                fault(409, "Restore the active SDK target or explicitly confirm a rollback with allow_sdk_downgrade.")
+                next_target >= active_target || (allow_sdk_downgrade
+                    && d.held_build(app) != Some(build)
+                    && platform::storage_lifecycle::was_live(tx, &key)?),
+                fault(409, "Restore the active SDK target or explicitly confirm a rollback to a previously live build with allow_sdk_downgrade.")
             );
             anyhow::ensure!(
                 d.server_builds.get(&key).is_none_or(|j| j.state
@@ -1399,6 +1399,16 @@ impl Platform {
                 .filter(|c| c.app == app && c.role == "publish" && c.label == "Existing game")
             {
                 credential.label = display.clone();
+            }
+            if let Some(sdk) = b.manifest.sdk.as_ref().filter(|s| s.target.is_some())
+                && !sdk.features.awards().is_empty()
+                && !platform::storage_lifecycle::was_live(tx, &key)?
+            {
+                let current = d.apps.get(app)
+                    .filter(|_| !matches!(d.beta_kind(app), platform::BetaKind::New))
+                    .and_then(|a|d.builds.get(&build_key(app, &a.build)))
+                    .and_then(|b|b.manifest.sdk.as_ref());
+                platform::progress::check_awards(tx, app, current.map(|s| &s.features), &sdk.features)?;
             }
             let changes_server = b.server.is_some()
                 || d.apps
@@ -1510,6 +1520,7 @@ impl Platform {
                 }
             }
             platform::storage_lifecycle::mark_success(tx, &key, now())?;
+            platform::storage_lifecycle::record_live(tx, &key)?;
             Ok(("published", ""))
         })?;
         self.publication_event(app, build, state, reason);

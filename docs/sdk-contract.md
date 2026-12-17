@@ -26,6 +26,20 @@ and the [public API](public-api.md#game-sdk-and-saves).
    A served module can receive compatible fixes. Games may also bundle copies
    of helpers, including lazy imports and server code. Test both paths.
 
+### Target 1 compatibility checks
+
+Keep the [v1 contract assertions](../tests/support/sdk_v1_contract.mjs)
+and the HTTP journeys for slots, checkpoints, lifecycle and records passing
+against the served module. Additive fields are allowed. Keep the old preview
+status for untargeted games. The target and the host's publication policy
+are independent.
+
+The target 1 receipt hashes UTF-8 compact JSON of the validated declaration
+after resolving defaults, sorting object keys recursively and retaining array
+order. Keep the [golden digest](../src/sdk_contract.rs) stable. Stored JSON
+may use a different key order. Compare typed declarations without rewriting
+historical bytes.
+
 ## Hosted startup
 
 Preserve the engine's `index.html` so the same export works outside Infuser.

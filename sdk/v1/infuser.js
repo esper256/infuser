@@ -49,8 +49,30 @@ async function request(path, options = {}) {
   }
   return response.json();
 }
-export const version = Object.freeze({major:1, apiMajor:1, status:'preview'});
-export const ready = request('context');
+let target, retryable = false;
+export const version = Object.freeze({
+  major:1, apiMajor:1, get status() { return target === 1 ? 'stable' : 'preview'; }
+});
+// All consumers share one context attempt. Only an explicit retry after a
+// transient failure replaces it. Never reinitialize a live or ended launch.
+const startup = [heartbeat];
+function startContext() {
+  retryable = false;
+  const attempt = request('context', {signal:globalThis.AbortSignal?.timeout(10000)});
+  attempt.then(context => {
+    if (stopped) return;
+    target = context.manifest?.sdk?.target;
+    for (const initialize of startup) initialize(context);
+  }, error => {
+    retryable = !error.status || error.status >= 500 || [408,429].includes(error.status);
+  });
+  return attempt;
+}
+export let ready = startContext();
+export function retryReady() {
+  if (!stopped && retryable) ready = startContext();
+  return ready;
+}
 // An embedding game can listen for infuser-session-error and show a return-to-Library action.
 let stopped = false;
 let updateAnnounced = false;
@@ -96,7 +118,6 @@ function onDenied(event) {
 }
 sessionDenials.addEventListener('denied', onDenied);
 globalThis.document?.addEventListener('visibilitychange', onVisible);
-ready.then(heartbeat, () => {});
 const timer = setInterval(heartbeat, 25000);
 // BroadcastChannel is scoped to this origin and browser storage partition.
 const otherTabs = new Set();
@@ -226,7 +247,7 @@ export const sessions = {
 import {gamepads} from '/_infuser/sdk/v1/gamepads.js';
 export {gamepads};
 export {device};
-export const Infuser = { gamepads, version, ready, saves, tabs, onBeforeLeave, leave, peers, peerjs, cloud, runtime, presence, launchIntent, sessions, device };
+export const Infuser = { gamepads, version, get ready() { return ready; }, retryReady, saves, tabs, onBeforeLeave, leave, peers, peerjs, cloud, runtime, presence, launchIntent, sessions, device };
 window.Infuser = Infuser;
 // Do not release on visibilitychange/pagehide: refreshing or navigating levels is normal.
 // When a tab closes, the short session lease expires without any unload dependency.

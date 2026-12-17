@@ -5,8 +5,6 @@ use serde_json::{Value, json};
 
 pub mod catalog;
 use catalog::Features;
-pub const STABLE: bool = cfg!(feature = "sdk-stable");
-pub const PILOT: bool = cfg!(feature = "sdk-pilot");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(try_from = "Declaration")]
@@ -71,6 +69,20 @@ pub(crate) fn target_deferral<'a>(
     manifest: &crate::manifest::Manifest,
     files: impl Iterator<Item = &'a str>,
 ) -> Option<&'static str> {
+    export_deferral(
+        manifest.multiplayer.is_some()
+            || matches!(
+                manifest.solo_runtime,
+                Some(crate::manifest::SoloRuntime::SharedServer)
+            ),
+        files,
+    )
+}
+
+pub(crate) fn export_deferral<'a>(
+    server_or_multiplayer: bool,
+    files: impl Iterator<Item = &'a str>,
+) -> Option<&'static str> {
     let (mut wasm, mut godot) = (false, false);
     for path in files {
         if path == infuser_native_protocol::MANIFEST {
@@ -85,12 +97,7 @@ pub(crate) fn target_deferral<'a>(
     if wasm && !godot {
         return Some(WASM_PREVIEW);
     }
-    if manifest.multiplayer.is_some()
-        || matches!(
-            manifest.solo_runtime,
-            Some(crate::manifest::SoloRuntime::SharedServer)
-        )
-    {
+    if server_or_multiplayer {
         return Some(MULTIPLAYER_PREVIEW);
     }
     None
@@ -128,11 +135,10 @@ pub fn migration(sdk: Option<&Requirement>, deferral: Option<&str>) -> Value {
 }
 
 pub fn target_contract(recommend: bool) -> Value {
-    let mut contract = json!({"status":"pilot","native":{"linux-x86_64":{"pipe":1,"status":"preview"}},"targets":[{"target":1,"major":1,"api_major":1}],
+    let mut contract = json!({"status":"stable","native":{"linux-x86_64":{"pipe":1,"status":"preview"}},"targets":[{"target":1,"major":1,"api_major":1}],
         "definitions":["achievements.v1","bests.v1"],"max_definition_bytes":catalog::MAX_BYTES,
         "max_awards":catalog::MAX_AWARDS,"max_bests":catalog::MAX_BESTS});
-    if STABLE && recommend {
-        contract["status"] = json!("stable");
+    if recommend {
         contract["recommended_target"] = json!(1);
     }
     contract
@@ -164,11 +170,18 @@ impl Requirement {
         }
         Ok(())
     }
+    // Target 1 receipts hash compact, normalized JSON with recursively sorted
+    // object keys. Arrays retain their declared order. Never hash struct layout.
+    pub(crate) fn canonical_json(&self) -> String {
+        let mut value = serde_json::to_value(self).expect("typed SDK declaration");
+        value.sort_all_objects();
+        value.to_string()
+    }
     pub fn receipt(&self) -> Value {
-        let digest =
-            crate::platform::hash(&serde_json::to_string(self).expect("typed SDK declaration"));
+        let digest = crate::platform::hash(&self.canonical_json());
         let definitions = serde_json::to_value(&self.features).expect("typed features");
-        let names: Vec<_> = definitions.as_object().unwrap().keys().collect();
+        let mut names: Vec<_> = definitions.as_object().unwrap().keys().collect();
+        names.sort_unstable();
         json!({"target":self.target,"major":self.major,"api_major":self.api_major,"features":names,"sha256":digest})
     }
     // Keep the original strict declaration readable by compatible catalog writers.
@@ -269,6 +282,18 @@ pub fn script(manifest: &crate::manifest::Manifest) -> &'static str {
 mod tests {
     use super::*;
 
+    #[test]
+    fn target_one_receipt_is_stable() {
+        let sdk: Requirement = serde_json::from_value(json!({"target":1,"features":{"achievements.v1":{"items":[{"name":"Won","id":"win"}]}}})).unwrap();
+        assert_eq!(
+            sdk.canonical_json(),
+            r#"{"api_major":1,"features":{"achievements.v1":{"items":[{"hidden":false,"id":"win","name":"Won"}]}},"major":1,"required_capabilities":[],"target":1}"#
+        );
+        assert_eq!(
+            sdk.receipt()["sha256"],
+            "45197116f86316ddb89fb1c6b9e5368f77f5f1b86785bc69098728b100fbbdc4"
+        );
+    }
     #[test]
     fn target_scope_follows_the_export_and_runtime() {
         let mut game:crate::manifest::Manifest = serde_json::from_value(json!({

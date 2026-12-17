@@ -369,7 +369,7 @@ mkdir -p .local/godot/pilot
 node -e 'const m=require("./examples/godot-web/infuser.game.json")
 m.sdk=require("./tests/fixtures/sdk-target-1/lantern-sdk.json")
 console.log(JSON.stringify(m))' > .local/godot/pilot/infuser.game.json
-cargo run --locked --features sdk-stable --example godot_fixture -- \
+cargo run --locked --example godot_fixture -- \
   examples/godot-web/export --project .local/godot/pilot
 ```
 
@@ -412,8 +412,8 @@ bash tests/godot_linux_pilot.sh preview
 
 Both commands use disposable projects, a headless Godot release, a local
 TLS fixture and Play's acceptance runner. They check download, pairing,
-checkpoint reload, guest cleanup and owner isolation. The first saves with awards disabled, restarts the same catalog with
-`sdk-stable`, then checks for a single restored award and unchanged game
+checkpoint reload, guest cleanup and owner isolation. The first saves with awards disabled, restarts the same binary and catalog with
+private records enabled, then checks for a single restored award and unchanged game
 file hashes. It also runs a Web release in Chromium, checks an old client
 is turned away without consuming the request and verifies progress across
 Linux → Web → Linux.

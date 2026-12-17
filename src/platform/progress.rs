@@ -6,9 +6,6 @@ use crate::sdk_contract::catalog::{Features, Order};
 use serde_json::{Value, json};
 
 pub(crate) fn initialize(c: &Connection) -> Result<()> {
-    if !crate::sdk_contract::PILOT {
-        return Ok(());
-    }
     // Previous hosts also update the platform view on open. Reject that
     // transaction before a writer unaware of target 1 can drop declarations.
     c.execute_batch("
@@ -68,20 +65,43 @@ pub(crate) fn art_bytes(c: &Connection) -> Result<u64> {
 }
 
 pub(crate) fn clear_beta(tx: &Transaction<'_>, app: &str) -> Result<()> {
-    if !crate::sdk_contract::PILOT {
-        return Ok(());
-    }
     tx.execute("DELETE FROM sdk_progress WHERE app=?1 AND beta!=''", [app])?;
     Ok(())
 }
 
 pub(crate) fn purge(tx: &Transaction<'_>, app: &str) -> Result<()> {
-    if !crate::sdk_contract::PILOT {
-        return Ok(());
-    }
     tx.execute("DELETE FROM sdk_progress WHERE app=?1", [app])?;
     tx.execute("DELETE FROM sdk_catalog WHERE app=?1", [app])?;
     tx.execute("DELETE FROM sdk_art WHERE app=?1", [app])?;
+    Ok(())
+}
+
+// The catalog outlives individual builds. Active IDs may get presentation
+// edits. A retired ID can return only by restoring a previously live build.
+pub(crate) fn check_awards(
+    tx: &Transaction<'_>,
+    app: &str,
+    current: Option<&Features>,
+    next: &Features,
+) -> Result<()> {
+    let mut known = tx.prepare(
+        "SELECT EXISTS(SELECT 1 FROM sdk_catalog WHERE app=?1 AND kind='award' AND id=?2)",
+    )?;
+    for award in next.awards() {
+        if current.is_some_and(|f| f.awards().iter().any(|a| a.id == award.id)) {
+            continue;
+        }
+        ensure!(
+            !known.query_row(params![app, award.id], |row| row.get::<_, bool>(0))?,
+            fault(
+                409,
+                &format!(
+                    "Achievement ID '{}' is retired. Choose a new ID or restore a previously live build.",
+                    award.id
+                )
+            )
+        );
+    }
     Ok(())
 }
 
@@ -171,9 +191,6 @@ impl Database {
     // Lifetime counters for retained public builds only. The per-launch
     // milestone key makes repeat marks idempotent, even after a lost reply.
     pub(crate) fn sdk_start_counts(&self) -> Result<Vec<Value>> {
-        if !crate::sdk_contract::PILOT {
-            return Ok(Vec::new());
-        }
         let c = self.connection.lock().unwrap();
         let mut query = c.prepare(
             "SELECT build_key,launches,interactive FROM sdk_start_counts ORDER BY build_key",

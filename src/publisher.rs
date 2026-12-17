@@ -168,6 +168,26 @@ fn http_client(args: &[String], timeout: u64) -> Result<reqwest::Client> {
     Ok(client.build()?)
 }
 
+fn project_engine(project: &Path) -> &'static str {
+    let package: Value = std::fs::read(project.join("package.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(json!({}));
+    if project.join("project.godot").exists() {
+        "godot"
+    } else if project.join("ProjectSettings/ProjectVersion.txt").is_file()
+        || project.join("Assets").is_dir() && project.join("ProjectSettings").is_dir()
+    {
+        "unity"
+    } else if package["devDependencies"]["vite"].is_string()
+        || package["dependencies"]["vite"].is_string()
+    {
+        "vite"
+    } else {
+        "web"
+    }
+}
+
 pub(crate) fn walk(root: &Path, path: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<()> {
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
@@ -402,23 +422,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     } else {
         json!({})
     };
-    let package: Value = std::fs::read(project.join("package.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or(json!({}));
-    let engine = if project.join("project.godot").exists() {
-        "godot"
-    } else if project.join("ProjectSettings/ProjectVersion.txt").is_file()
-        || project.join("Assets").is_dir() && project.join("ProjectSettings").is_dir()
-    {
-        "unity"
-    } else if package["devDependencies"]["vite"].is_string()
-        || package["dependencies"]["vite"].is_string()
-    {
-        "vite"
-    } else {
-        "web"
-    };
+    let engine = project_engine(&project);
     let (mut manifest, parsed) = authoring_manifest(&settings, &connection.app_id, args)?;
     let title = &parsed.title;
     let mut server = settings.get("server").cloned().unwrap_or(Value::Null);
@@ -995,7 +999,11 @@ pub async fn run(args: &[String]) -> Result<()> {
         )
         .await?;
         ensure!(
-            status["sdk_contract"] == sdk.receipt(),
+            sdk.receipt()
+                .as_object()
+                .unwrap()
+                .iter()
+                .all(|(key, value)| status["sdk_contract"].get(key) == Some(value)),
             "the host stored a different SDK declaration for {build}. Stopping before promotion."
         );
     }

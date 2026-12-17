@@ -13,6 +13,6 @@ export async function connectInfuser() {
   const sdk = await import(/* @vite-ignore */ '/_infuser/sdk/v1.js');
   // A hosted launch with a failed/expired session must fail, never silently switch
   // to public matchmaking or the owner's standalone saves.
-  await sdk.ready;
+  await (sdk.retryReady?.() ?? sdk.ready);
   return sdk.Infuser;
 }

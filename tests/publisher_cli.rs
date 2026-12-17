@@ -133,12 +133,30 @@ fn sdk_starter_checks_the_export_and_leaves_existing_projects_alone() {
 fn migration_preview_uses_the_published_guide_without_changing_the_project() {
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("infuser.game.json");
+    let export = root.path().join("dist");
+    std::fs::create_dir(&export).unwrap();
+    std::fs::write(export.join("index.html"), "game").unwrap();
+    std::fs::write(root.path().join("Cargo.toml"), "").unwrap();
+    // Vite's source index and an unrelated Wasm file are outside the export.
+    std::fs::write(
+        root.path().join("package.json"),
+        r#"{"devDependencies":{"vite":"1"}}"#,
+    )
+    .unwrap();
+    std::fs::write(root.path().join("index.html"), "source").unwrap();
+    std::fs::write(root.path().join("unused.wasm"), "unused").unwrap();
     for (source, expected) in [
         ("{}", "legacy-to-10"),
         (r#"{"sdk":{"major":1,"api_major":1}}"#, "preview-v1-to-10"),
+        (r#"{"web_dir":"dist"}"#, "legacy-to-10"),
+        ("{}", "WebAssembly"),
+        (r#"{"web_dir":"dist"}"#, "WebAssembly"),
         (r#"{"native_windows":"windows"}"#, "Keep all exports"),
         (r#"{"native_linux":"linux"}"#, "Keep all exports"),
     ] {
+        if expected == "WebAssembly" {
+            std::fs::write(export.join("app.wasm"), "wasm").unwrap();
+        }
         std::fs::write(&config, source).unwrap();
         let output = run(
             env!("CARGO_BIN_EXE_infuser-publisher"),

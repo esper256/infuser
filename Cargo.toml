@@ -55,10 +55,6 @@ rcgen = "0.14"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 
 [features]
-default = ["sdk-stable"]
-sdk-stable = ["sdk-records"]
-sdk-pilot = []
-sdk-records = ["sdk-pilot"]
 fixtures = []
 
 [[example]]

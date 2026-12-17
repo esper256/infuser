@@ -69,6 +69,12 @@ pub(crate) fn initialize(c: &mut Connection) -> Result<()> {
             [],
         )?;
     }
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('build_storage_lifecycle') WHERE name='was_live')",
+        [], |r| r.get::<_, bool>(0),
+    )? {
+        tx.execute("ALTER TABLE build_storage_lifecycle ADD COLUMN was_live INTEGER NOT NULL DEFAULT 0", [])?;
+    }
     reconcile_build_clocks(&tx, now())?;
     tx.commit()?;
     Ok(())
@@ -155,6 +161,24 @@ pub(crate) fn mark_success(tx: &Transaction<'_>, key: &str, time: u64) -> Result
         params![key, time],
     )?;
     Ok(())
+}
+
+// Private betas also have successful storage clocks. Only live activation
+// grants rollback eligibility. Retirement forgets this with the build clock.
+pub(crate) fn record_live(tx: &Transaction<'_>, key: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE build_storage_lifecycle SET was_live=1 WHERE build_key=?1 AND was_live=0",
+        [key],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn was_live(c: &Connection, key: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM build_storage_lifecycle WHERE build_key=?1 AND was_live=1)",
+        [key],
+        |r| r.get(0),
+    )?)
 }
 
 /// Forget the clock at catalog retirement; pending filesystem deletion is a

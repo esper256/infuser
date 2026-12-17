@@ -21,8 +21,14 @@ export function checkpoint(cloud, group, valid) {
     try { return await work(); } finally { busy = false; }
   }
   async function send() {
-    const result = pending.candidateRevision ? await cloud.resolve(group,pending) : await cloud.commit(group,pending);
-    if (!['saved','conflict'].includes(result.status)) throw Error('Save not confirmed.');
+    try {
+      const result = pending.candidateRevision ? await cloud.resolve(group,pending) : await cloud.commit(group,pending);
+      if (!['saved','conflict'].includes(result.status)) throw Error('Save not confirmed.');
+    } catch (error) {
+      // Another device made the choice. Never replay the losing copy as a
+      // new write. Uncertain requests still retain their exact ID and body.
+      if (!pending.candidateRevision || error.code !== 'conflict_already_resolved') throw error;
+    }
     pending = undefined;
     return load();
   }

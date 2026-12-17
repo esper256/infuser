@@ -84,21 +84,36 @@ async fn fixture(
 }
 
 // tests/sdk_changeover.sh reopens just this disposable installation with
-// different binaries. No remote host or application credentials are accepted.
+// different policies. No remote host or application credentials are accepted.
 #[tokio::test]
 #[ignore = "run via tests/sdk_changeover.sh"]
 async fn changeover() -> Result<()> {
     let dir = std::path::PathBuf::from(std::env::var("SDK_TEST_DIR")?);
     anyhow::ensure!(dir.join("disposable").exists());
     let root = dir.join("state");
-    if !cfg!(feature = "sdk-pilot") {
-        let Err(error) = platform::Database::open(&root) else {
-            anyhow::bail!("unsafe downgrade accepted")
-        };
-        anyhow::ensure!(error.to_string().contains("SDK target 1"), "{error}");
+    let phase = std::env::var("SDK_TEST_PHASE")?;
+    if phase == "refuse" {
+        // Reproduce the pre-target writer's unconditional catalog edit on open.
+        // Even a writer that knows only the preview table must fail closed.
+        let db = rusqlite::Connection::open(root.join("platform.sqlite"))?;
+        let error = db
+            .execute("UPDATE platform SET data=data WHERE id=1", [])
+            .unwrap_err();
+        anyhow::ensure!(error.to_string().contains("compatible host"), "{error}");
+        let error = db.execute("DELETE FROM sdk_manifests", []).unwrap_err();
+        anyhow::ensure!(
+            error.to_string().contains("SDK target would be lost"),
+            "{error}"
+        );
+        let restored = platform::Database::open(&root)?.read()?;
+        assert!(
+            restored
+                .builds
+                .values()
+                .any(|b| b.manifest.sdk.as_ref().and_then(|s| s.target) == Some(1))
+        );
         return Ok(());
     }
-    let phase = std::env::var("SDK_TEST_PHASE")?;
     let (rollout, records) = match phase.as_str() {
         "publish" => (TargetRollout::Accept, false),
         "pause" | "rollback" => (TargetRollout::Off, false),
@@ -131,7 +146,38 @@ async fn changeover() -> Result<()> {
         std::fs::create_dir_all(&copy)?;
         let path = copy.join("platform.sqlite");
         db.execute("VACUUM INTO ?1", [path.to_str().unwrap()])?;
-        let restored = platform::Database::open(&copy)?.read()?;
+        // Exercise an equivalent writer on the backup only. The original
+        // installation must remain readable by an earlier release.
+        let backup = rusqlite::Connection::open(&path)?;
+        let raw: String =
+            backup.query_row("SELECT declaration FROM sdk_targets", [], |r| r.get(0))?;
+        let reordered = serde_json::to_string_pretty(&serde_json::from_str::<Value>(&raw)?)?;
+        assert_ne!(raw, reordered);
+        backup.execute("UPDATE sdk_targets SET declaration=?1", [&reordered])?;
+        let reopened = platform::Database::open(&copy)?;
+        let restored = reopened.read()?;
+        assert_eq!(
+            backup.query_row("SELECT declaration FROM sdk_targets", [], |r| r
+                .get::<_, String>(0))?,
+            reordered
+        );
+        let changed = reopened.edit(|d| {
+            let build = d.builds.values_mut().next().unwrap();
+            build
+                .manifest
+                .sdk
+                .as_mut()
+                .unwrap()
+                .required_capabilities
+                .push("identity.v1".into());
+            Ok(())
+        });
+        assert!(
+            changed
+                .unwrap_err()
+                .to_string()
+                .contains("SDK targets are immutable")
+        );
         assert_eq!(
             restored
                 .builds
@@ -157,14 +203,7 @@ async fn changeover() -> Result<()> {
 
 #[tokio::test]
 async fn target_admission_beta_and_player_records() -> Result<()> {
-    let mode = if cfg!(feature = "sdk-records") {
-        "active"
-    } else if cfg!(feature = "sdk-pilot") {
-        "dormant"
-    } else {
-        "preview"
-    };
-    exercise_rollout(TargetRollout::Recommend, true, mode).await
+    exercise_rollout(TargetRollout::Recommend, true, "active").await
 }
 
 #[tokio::test]
@@ -182,17 +221,11 @@ async fn default_release_reads_targets_without_enabling_publication() -> Result<
 
 #[tokio::test]
 async fn acceptance_does_not_require_recommendations_or_records() -> Result<()> {
-    if infuser::sdk_contract::PILOT {
-        exercise_rollout(TargetRollout::Accept, false, "dormant").await?;
-    }
-    Ok(())
+    exercise_rollout(TargetRollout::Accept, false, "dormant").await
 }
 
 #[tokio::test]
 async fn require_is_enforced_only_for_new_publications() -> Result<()> {
-    if !infuser::sdk_contract::STABLE {
-        return Ok(());
-    }
     let dir = tempfile::tempdir()?;
     let cfg: Config = toml::from_str("[controller]\nsdk_target_1='require'")?;
     assert!(cfg.controller.requires_target_1());
@@ -274,12 +307,9 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     let caps = value(publisher(Method::GET, "/api/publisher/capabilities")).await?;
     assert_eq!(caps["sdk"]["majors"], json!([1]));
     assert_eq!(caps["sdk"]["status"], "preview");
-    if infuser::sdk_contract::STABLE {
-        assert_eq!(caps["sdk_contract"]["status"], "stable");
-        assert_eq!(caps["sdk_contract"]["recommended_target"], 1);
-    } else {
-        assert!(caps["sdk_contract"].get("recommended_target").is_none());
-    }
+    assert_eq!(caps["sdk_contract"]["status"], "stable");
+    assert_eq!(caps["sdk_contract"]["recommended_target"], 1);
+
     for sdk in [
         json!({"major":9,"api_major":1}),
         json!({"major":1,"api_major":9}),
@@ -705,10 +735,7 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     // Existing-project onboarding: the user supplies no title; the agent claims
     // its one-use connection and publishes the project's actual name and SDK.
     let setup = value(member("user", Method::POST, "/api/my-games").json(&json!({}))).await?;
-    assert_eq!(
-        setup["recommended_sdk_target"].as_u64(),
-        infuser::sdk_contract::STABLE.then_some(1)
-    );
+    assert_eq!(setup["recommended_sdk_target"].as_u64(), Some(1));
     let app = setup["app_id"].as_str().unwrap();
     assert!(
         setup["supported_engines"]
@@ -754,15 +781,12 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     assert_eq!(games.len(), 1);
     assert_eq!(games[0]["title"], "Lantern Woods");
     assert_eq!(games[0]["build"], "update");
-    if infuser::sdk_contract::STABLE {
-        let update = &games[0]["sdk_update"];
-        assert_eq!(update["from"], "Preview v1");
-        assert_eq!(update["status"], "available");
-        assert_eq!(update["current"], "1.0");
-        assert_eq!(update["guide"], "preview-v1-to-10");
-    } else {
-        assert!(games[0].get("sdk_update").is_none());
-    }
+    let update = &games[0]["sdk_update"];
+    assert_eq!(update["from"], "Preview v1");
+    assert_eq!(update["status"], "available");
+    assert_eq!(update["current"], "1.0");
+    assert_eq!(update["guide"], "preview-v1-to-10");
+
     let other = value(member("admin", Method::GET, "/api/library")).await?;
     let card = other["apps"]
         .as_array()

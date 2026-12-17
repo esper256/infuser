@@ -22,10 +22,12 @@ validated native bundle, multiplayer or shared-server declaration, or a
 non-Godot WebAssembly export (Wasm without a Godot pack) stays on its
 existing integration. The editable engine label does not grant an exemption.
 
-Check `GET /api/publisher/capabilities`. A host recommending target 1 returns
-`sdk_contract.status: "stable"`, `recommended_target: 1` inside that object,
-and the supported target/major pairs. The older `sdk.status` and JavaScript
-`version.status` stay at `preview` for compatibility. Use the launch manifest's
+Check `GET /api/publisher/capabilities`. Every host accepting target 1 advertises
+`sdk_contract.status: "stable"` and the supported target/major pairs. Policy
+controls `recommended_target` and `required_target` independently of stability.
+The older publisher field `sdk.status` remains `preview`. After `ready`, JavaScript
+`version.status` and the launch's `capabilities.sdk.status` are `stable` for
+target 1 and `preview` for untargeted v1. Use the launch manifest's
 `sdk.target` to identify the game's behavior. Check capabilities separately
 before calling optional services. An old host missing the contract cannot
 retain target 1. When the active game already has a target, the publisher
@@ -51,8 +53,17 @@ hosted page, so a local build does not need the script tag:
 const url = new URL('/_infuser/sdk/v1.js', location.origin).href;
 const infuser = await import(/* @vite-ignore */ url);
 const session = await infuser.ready;
-console.log(infuser.version); // {major: 1, apiMajor: 1, status: 'preview'}
+console.log(infuser.version); // {major: 1, apiMajor: 1, status: 'stable'}
 ```
+
+If `ready` rejects during a temporary outage, offer Retry and call
+`await infuser.retryReady()` on that action. Concurrent callers share one
+attempt. After a successful start the same context is returned. A rejected
+promise already saved in a local variable stays rejected. Use the return
+value of `retryReady()` or read `infuser.ready` again. A denied or expired
+launch needs a return to the Library. Never treat a failed launch as an
+empty save. Godot Web retries transient failures on the next
+`Infuser.call_api("ready")`.
 
 Infuser does not rewrite a game's bundled JavaScript or its exported
 `index.html`. When opting an existing project into major 1, update its runtime
@@ -134,6 +145,10 @@ checks host support and compares the stored declaration digest before promotion.
 The server accepts static WebP icons up to 512 × 512 and 64 KiB each. Retained
 icons count against the installation budget with a further 8 MiB limit per game.
 A changed unit, order or rules version needs a new best ID.
+Keep an active achievement ID for spelling, artwork or description changes
+only when the achievement still means the same thing. Removing an ID from a
+live release retires it. A new build cannot reuse it, even after pruning.
+Rolling back to a previously live build restores its original IDs.
 
 Await `Infuser.ready` first. Call `Infuser.lifecycle.mark('interactive')` when
 input is usable. Report records after updating the game's own save. Optional
@@ -213,10 +228,10 @@ losing later writes. Older strict configurations reject the new keys too.
 - Run `bash tests/sdk_changeover.sh` with Node 24. It publishes a JavaScript
   fixture once, restarts the local server with both service configurations,
   checks the served file digest and restores a medal from the original save.
-  It exercises a SQLite backup, an older catalog write and downgrade refusal.
-  It also switches off publication and records on the same release, tests a
-  compatible provider-free binary, and re-enables records without a rebuild
-  of the game.
+  It exercises a SQLite backup with reordered declaration keys and verifies
+  that incompatible catalog writes fail. Each phase starts a new process
+  using the same binary with different runtime settings. Test earlier
+  release binaries separately before relying on a binary rollback.
 - Run `python tests/godot_pipe_probe.py` on Linux with Godot 4.6.3 and its
   release templates. Stock Godot could read inherited stdin, but opening a
   separate inherited output descriptor as a file failed. The probe passes
@@ -274,7 +289,9 @@ and `save_now` followed by `closing` before an in-player return to the Library
 or planned reload. Each handler receives `reason`, milliseconds `remaining`
 and an abort `signal`. Return `completed`, `declined`, `unsupported` or `failed`.
 Only return `completed` for a confirmed save. A game already paused by the
-player should decline a pause request. No request is guaranteed on tab close,
+player should decline a pause request. A timed-out visibility pause may be
+followed by a resume. The SDK passes it to the game only for a completed
+pause. Honor the abort signal and release only pauses owned by Infuser. No request is guaranteed on tab close,
 crash or revocation.
 
 ```js

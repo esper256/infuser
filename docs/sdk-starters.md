@@ -44,5 +44,7 @@ Neither command publishes, installs tools or runs project build scripts.
 Test with disposable data before release. Check the first run, resume,
 two conflicting devices, a lost save reply, controller reconnect, mute and exit.
 In the starters, a failed load locks play until Retry succeeds. The game keeps
-an uncertain write's payload and commit ID in memory for retry. Save at real
+an uncertain write's payload and commit ID in memory for retry. If another
+device already resolved the same conflict, reload the current save instead
+of replaying that choice (`conflict_already_resolved`). Save at real
 progress boundaries because a crash can still discard unsent work.

@@ -30,7 +30,7 @@
         const args = JSON.parse(encoded);
         const api = await sdk;
         let value;
-        if (operation === 'ready') value = await api.ready;
+        if (operation === 'ready') value = await (api.retryReady?.() ?? api.ready);
         else if (operation === 'environment') value = await api.environment?.prepare();
         else if (operation === 'configure') value = await api.environment?.configure(args);
         else if (operation === 'mark') value = await api.lifecycle?.mark(args.phase);

@@ -329,12 +329,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
         None,
     )
     .await?;
-    if infuser::sdk_contract::PILOT {
-        assert!(succeeded(checked)?.contains("Nothing published"));
-    } else {
-        assert!(!checked.status.success());
-        assert!(String::from_utf8_lossy(&checked.stderr).contains("host cannot retain"));
-    }
+    assert!(succeeded(checked)?.contains("Nothing published"));
 
     let project = root.join("Already made game");
     let export = project.join("web export");
@@ -646,7 +641,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
             .unwrap()
             .native_only
     );
-    if infuser::sdk_contract::PILOT {
+    {
         let mut pilot = json!({"play_modes":["solo"], "sdk":{"target":1},
             "native_linux":"linux", "native_windows":"windows"});
         std::fs::write(&config, serde_json::to_vec(&pilot)?)?;

@@ -89,3 +89,63 @@ test('v1 wakes immediately and reports an authorization failure from a save just
   assert.deepEqual(statuses,[403]);assert.deepEqual(posts,[403]);assert.equal(clears,1);
   document.dispatchEvent(new Event('visibilitychange'));assert.equal(beats,2);
 });
+
+test('v1 coalesces explicit startup retries and never retries expired authorization',async()=>{
+  for (const status of [503,401]) {
+    const window=new EventTarget();
+    let contexts=0, beats=0;
+    const fetch=async path=>{
+      if(path.endsWith('/heartbeat')){beats++;return Response.json({});}
+      if(++contexts===1)return Response.json({error:'unavailable'},{status,
+        headers:status===401?{'Infuser-Session':'ended'}:{}});
+      return Response.json({manifest:{sdk:{target:1}}});
+    };
+    vm.runInNewContext(load('../sdk/v1/infuser.js'),{window,fetch,EventTarget,CustomEvent,
+      setInterval:()=>1,clearInterval:()=>{}});
+    const api=window.Infuser;
+    await assert.rejects(api.ready,e=>e.status===status);
+    assert.equal(contexts,1);
+    const retry=api.retryReady();
+    assert.equal(retry,api.retryReady());
+    assert.equal(retry,api.ready);
+    if(status===401){
+      await assert.rejects(retry,e=>e.status===401);
+      assert.equal(contexts,1);
+      assert.equal(beats,0);
+    }else{
+      await retry;
+      assert.equal(api.version.status,'stable');
+      assert.equal(api.retryReady(),retry);
+      assert.equal(contexts,2);
+      assert.equal(beats,1);
+    }
+  }
+});
+
+test('v1 releases an accepted late pause but leaves a player pause alone',async()=>{
+  const window=new EventTarget(), origin='https://game.example.test';
+  const replies=[];
+  window.parent={postMessage:message=>replies.push(message)};
+  const fetch=async path=>Response.json(path.endsWith('/context')?
+    {manifest:{sdk:{target:1}},diagnostic_launch:'launch'}:{});
+  const source=load('../sdk/v1/infuser.js')+'\n'+load('../sdk/v1/pilot.js');
+  vm.runInNewContext(source,{window,fetch,EventTarget,CustomEvent,AbortSignal,location:{origin},
+    setInterval:()=>1,clearInterval:()=>{}});
+  const api=window.Infuser;
+  await api.ready;
+  let finish, resumes=0;
+  api.lifecycle.onRequest('pause',()=>new Promise(resolve=>{finish=resolve;}));
+  api.lifecycle.onRequest('resume',()=>{resumes++;return 'completed';});
+  const send=(kind,id)=>window.dispatchEvent(Object.assign(new Event('message'),{
+    source:window.parent,origin,data:{type:'infuser-request',launch:'launch',reason:'visibility',
+      id,kind,deadline:Date.now()+3000}
+  }));
+  for(const [id,outcome] of [[1,'completed'],[3,'declined']]){
+    send('pause',id);
+    send('resume',id+1);
+    finish(outcome);
+    await new Promise(setImmediate);
+    assert.equal(replies.find(m=>m.id===id+1).status,outcome);
+  }
+  assert.equal(resumes,1);
+});

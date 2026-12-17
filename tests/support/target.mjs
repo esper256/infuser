@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 
+import {assertV1} from './sdk_v1_contract.mjs';
+
 // Run the same game with a preview host, a dormant provider and a live one.
 export async function pilot({mode,open,transport,memberHeaders,json}) {
   const post = data => ({method:'POST',headers:memberHeaders,body:JSON.stringify(data)});
@@ -32,6 +34,7 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
     assert.equal((await call('PUT','one',{manifest})).status,422);
     return;
   }
+  assert.equal(caps.sdk_contract.status,'stable');
   assert.equal(caps.sdk_contract.targets[0].target,1);
   assert.equal(caps.sdk_contract.native['linux-x86_64'].status,'preview');
   if(mode==='dormant')assert.equal(caps.sdk_contract.recommended_target,undefined);
@@ -39,6 +42,8 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   const preview = {...manifest,sdk:{major:1,api_major:1}};
   await ok('PUT','previous',{manifest:preview});
   await ok('PUT','previous/files/index.html','<!doctype html>Preview');
+
+  await ok('POST','previous/publish',{});
 
   async function stage(id) {
     await ok('PUT',id,{manifest});
@@ -51,8 +56,9 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   }
   const receipt = await stage('one');
   await ok('POST','one/publish',{beta:true});
-  const launch = async (guest=false,member='admin') => {
-    const {context,sdk} = await open(guest,'current',null,app_id,member);
+  const launch = async (guest=false,member='admin',beta=false) => {
+    const {context,sdk} = await open(guest,'current',null,app_id,member,beta);
+    await assertV1(sdk,context,mode==='active' && !guest);
     assert.ok(!JSON.stringify(context).includes('Secret champion'));
     assert.equal(sdk.supports('achievements.v1'),mode==='active' && !guest);
     assert.equal((await sdk.lifecycle.mark('interactive')).status,'accepted');
@@ -60,7 +66,7 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
     return sdk.Infuser;
   };
   const starts=async()=>(await json('/api/operator/health',{headers:memberHeaders})).sdk_starts;
-  let game = await launch();
+  let game = await launch(false,'admin',true);
   assert.deepEqual(await starts(),[],'private beta launches are excluded');
   const active = mode==='active';
   const play = () => game.achievements.reportEarned(['forest_win']);
@@ -77,7 +83,10 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   const list = () => game.achievements.list();
   assert.deepEqual(await list(),active?{status:'ok',ids:[]}:{status:'unavailable'});
   assert.deepEqual(await game.achievements.reportEarned([]),{status:'skipped'});
-  await game.saves.save('progress',{medals:['forest_win']},0);
+  assert.deepEqual(await game.saves.load('progress'),{version:0,data:null});
+  assert.deepEqual(await game.saves.save('progress',{medals:['forest_win']},0),{version:1});
+  assert.deepEqual(await game.saves.load('progress'),{version:1,data:{medals:['forest_win']}});
+  await assert.rejects(game.saves.save('progress',{},0),e=>e.status===409);
   if (active) {
     assert.equal((await game.achievements.reportEarned(['start','unknown'])).status,'rejected');
     assert.deepEqual((await list()).ids,[]);
@@ -132,8 +141,28 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
     assert.equal(rejected.status,409);
     assert.match((await rejected.json()).error,/allow_sdk_downgrade/);
   }
+  assert.equal((await call('POST','legacy/publish',{allow_sdk_downgrade:true})).status,409);
   const activeBuild=async()=>(await json('/api/library',{headers:memberHeaders})).apps.find(g=>g.id===app_id).build;
   assert.equal(await activeBuild(),'one');
+  features['bests.v1'].items[0].rules=1;
+  const awards=features['achievements.v1'].items;
+  awards[0].name='Corrected label';
+  await stage('edit');await ok('POST','edit/publish',{});
+  awards.shift();
+  await stage('retire');await ok('POST','retire/publish',{});
+  awards.push({id:'forest_win',name:'Beat the desert'});
+  await stage('reuse');
+  const reassigned=await call('POST','reuse/publish',{});
+  assert.equal(reassigned.status,409);
+  assert.match((await reassigned.json()).error,/retired/);
+  assert.equal(await activeBuild(),'retire');
+  await ok('POST','one/publish',{});
+  assert.equal(await activeBuild(),'one');
+  if (active) {
+    game=await launch();
+    assert.deepEqual((await list()).ids,['forest_win','start']);
+    await game.leave();
+  }
   await ok('POST','previous/publish',{allow_sdk_downgrade:true});
   assert.equal(await activeBuild(),'previous');
 }
@@ -222,6 +251,7 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
     await fs.writeFile(file,JSON.stringify(saved),{mode:0o600});
     const {stage,publish}=client(saved);
     await stage('old');await publish('old');
+    await stage('private');await publish('private',{beta:true});
     await stage('held');await publish('held',{beta:true});
     const {sdk}=await open(false,false,null,saved.app_id);
     await sdk.saves.save('progress',{points:21},0);await sdk.leave();
@@ -257,6 +287,8 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
     assert.deepEqual((await sdk.saves.load('progress')).data,{points:21});
     await sdk.leave();
   }
+  await publish('private',{allow_sdk_downgrade:true},422);
+  assert.equal((await card()).build,'upgrade');
   await publish('old',{},422);
   await publish('old',{allow_sdk_downgrade:true});
   assert.equal((await card()).build,'old');

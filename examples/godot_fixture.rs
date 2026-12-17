@@ -76,7 +76,7 @@ async fn main() -> Result<()> {
         state.display().to_string()
     ))?;
     cfg.controller.sdk_target_1 = infuser::config::TargetRollout::Accept;
-    cfg.controller.sdk_records = true;
+    cfg.controller.sdk_records = std::env::var("INFUSER_RECORDS").as_deref() != Ok("off");
     if let Some(index) = args.iter().position(|a| a == "--domain") {
         cfg.controller.domain = args.get(index + 1).context("domain missing")?.clone();
     }

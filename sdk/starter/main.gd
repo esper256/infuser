@@ -29,7 +29,7 @@ func _advance() -> void:
 	loaded = false
 	var context := await Infuser.call_api("ready")
 	if not context.ok:
-		_failed()
+		_failed(false)
 		return
 	if not marked:
 		var settings := await Infuser.prepare_environment()
@@ -66,8 +66,8 @@ func _advance() -> void:
 	if lights > 0:
 		Infuser.report_best("lights", lights, source)
 
-func _failed() -> void:
-	if not marked:
+func _failed(connected := true) -> void:
+	if connected and not marked:
 		marked = true
 		Infuser.mark("interactive")
 	button.text = "Progress not confirmed · Retry"

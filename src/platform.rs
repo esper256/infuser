@@ -470,10 +470,6 @@ pub(crate) fn decode_catalog(c: &Connection, raw: &str) -> Result<Data> {
             targets.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         {
             let (key, raw) = row?;
-            ensure!(
-                crate::sdk_contract::PILOT,
-                "This database contains SDK target 1 games. Use a compatible host with target 1 support (Infuser SDK 1.0 or later)."
-            );
             let sdk: crate::sdk_contract::Requirement = serde_json::from_str(&raw)?;
             sdk.validate()?;
             let build = data
@@ -586,20 +582,27 @@ fn encode_catalog(tx: &Transaction<'_>, data: &mut Data) -> Result<String> {
         if let Some(sdk) = &build.manifest.sdk {
             tx.execute("INSERT INTO sdk_manifests(build_key,declaration) VALUES(?1,?2) ON CONFLICT(build_key) DO UPDATE SET declaration=excluded.declaration WHERE declaration!=excluded.declaration",params![key,serde_json::to_string(&sdk.preview())?])?;
             if sdk.target.is_some() {
-                ensure!(crate::sdk_contract::PILOT, "SDK pilot is disabled");
+                // Preserve the original write format for earlier readers.
                 let raw = serde_json::to_string(sdk)?;
-                tx.execute(
+                let inserted = tx.execute(
                     "INSERT OR IGNORE INTO sdk_targets(build_key,declaration) VALUES(?1,?2)",
                     params![key, raw],
                 )?;
-                ensure!(
-                    tx.query_row(
-                        "SELECT declaration=?2 FROM sdk_targets WHERE build_key=?1",
-                        params![key, raw],
-                        |r| r.get::<_, bool>(0)
-                    )?,
-                    "SDK targets are immutable"
-                );
+                if inserted == 0 {
+                    let stored: String = tx.query_row(
+                        "SELECT declaration FROM sdk_targets WHERE build_key=?1",
+                        [key],
+                        |r| r.get(0),
+                    )?;
+                    // Compare equivalent declarations without rewriting their bytes.
+                    ensure!(
+                        stored == raw
+                            || serde_json::from_str::<crate::sdk_contract::Requirement>(&stored)?
+                                .canonical_json()
+                                == sdk.canonical_json(),
+                        "SDK targets are immutable"
+                    );
+                }
             }
         }
         value["builds"][key]["manifest"]
@@ -785,9 +788,7 @@ impl Database {
             "INSERT OR IGNORE INTO platform(id,data) VALUES(1,?1)",
             [serde_json::to_string(&Data::default())?],
         )?;
-        if crate::sdk_contract::PILOT {
-            c.execute_batch("CREATE TABLE IF NOT EXISTS sdk_targets(build_key TEXT PRIMARY KEY,declaration TEXT NOT NULL);")?;
-        }
+        c.execute_batch("CREATE TABLE IF NOT EXISTS sdk_targets(build_key TEXT PRIMARY KEY,declaration TEXT NOT NULL);")?;
         activity::initialize(&mut c)?;
         progress::initialize(&c)?;
         storage_lifecycle::initialize(&mut c)?;
@@ -812,6 +813,13 @@ impl Database {
                 .collect();
             for (app, title) in games {
                 crate::game_urls::assign(d, &app, &title);
+            }
+            // An existing installation proves only the current live release.
+            // Earlier ready builds might have been private or merely queued.
+            for (app, active) in &d.apps {
+                if !matches!(d.beta_kind(app), BetaKind::New) {
+                    storage_lifecycle::record_live(tx, &format!("{app}/{}", active.build))?;
+                }
             }
             purge_orphaned_beta_saves(tx, &d.betas)?;
             Ok(())
@@ -873,17 +881,13 @@ impl Database {
         activity::load(&tx, &mut data)?;
         let result = f(&mut data, &tx)?;
         // A writer permit is visible only within this immediate transaction.
-        if crate::sdk_contract::PILOT {
-            tx.execute("INSERT INTO sdk_writer VALUES(1)", [])?;
-            data.sdk_art_bytes = progress::art_bytes(&tx)?;
-        }
+        tx.execute("INSERT INTO sdk_writer VALUES(1)", [])?;
+        data.sdk_art_bytes = progress::art_bytes(&tx)?;
         tx.execute(
             "UPDATE platform SET data=?1 WHERE id=1",
             [encode_catalog(&tx, &mut data)?],
         )?;
-        if crate::sdk_contract::PILOT {
-            tx.execute("DELETE FROM sdk_writer", [])?;
-        }
+        tx.execute("DELETE FROM sdk_writer", [])?;
         let revision: u64 = tx.query_row(
             "SELECT revision FROM catalog_revision WHERE id=1",
             [],
