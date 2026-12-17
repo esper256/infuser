@@ -50,7 +50,7 @@ most established path. Choose another engine when it better suits the game:
 | --- | --- |
 | Three.js/Vite or plain HTML/JavaScript | Browser hosting and SDK integration are supported. [Recipe](engines/threejs-vite.md). |
 | Browser game with a Node HTTP/WebSocket backend | Managed source packaging and dedicated sessions are implemented. [Recipe](engines/node-server.md). |
-| Godot Web | Target 1 supports the single-player starter. The multiplayer preview includes saves, guest play, and WebRTC multiplayer for 2–8 players in one host-relayed room. Check supported exports and outstanding device tests in the [recipe](engines/godot-web.md). |
+| Godot Web | Target 1 supports client-only single-player Web builds. The multiplayer preview includes saves, guest play, and WebRTC multiplayer for 2–8 players in one host-relayed room. Check supported exports and outstanding device tests in the [recipe](engines/godot-web.md). |
 | Unity Web | Experimental hosting and C#/JavaScript adapter. Compiled Unity acceptance is still pending; do not promise a fully tested integration. [Recipe](engines/unity-web.md). |
 | Native Godot | Infuser Play preview for single-player Windows and Linux, including immutable Linux. Physical Windows acceptance remains pending. [Recipe](engines/godot-native.md). |
 | Bevy web (`wasm32-unknown-unknown`, trunk or bevy_cli) | No playtest yet. A reading of the publisher and browser SDK: [publish](engines/bevy.md), [Rust/wasm saves](engines/rust-wasm.md). Do not promise a validated integration. Native Bevy is unsupported. |
@@ -65,7 +65,11 @@ Authors can publish with prebuilt Mac/Linux tools or HTTP requests on
 Windows/Mac/Linux. Only the game's own build tools are needed; no Rust, Docker,
 or Infuser development environment is required.
 
-**Next:** choose how multiplayer will work before writing networking code.
+**Making a solo Godot Web game?** [Start here](engines/godot-web.md#single-player-web-game-on-sdk-10)
+for the starter, GDScript calls and a playable example. Skip the networking
+section and [build the integration](#build-with-integration-points-in-place).
+
+For multiplayer, choose how it will work before writing networking code.
 Read only the relevant engine/networking recipes for design details. Their
 connection and publish commands can wait until the game is ready to upload.
 

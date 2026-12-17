@@ -8,8 +8,9 @@ the game's existing ID and save format.
 
 [Moonhop](../../examples/moonhop/README.md) is a playable Web game with
 [controller prompts](button-prompts.md), pause, audio, guest play and a
-versioned JSON save. Follow a crossing from first input through a lost
-save reply, or generate a smaller starter with file checkpoints below.
+versioned JSON save. [Pearl Drift](../../examples/pearl-drift/README.md)
+is a Godot puzzle game you can play offline. It uses cloud checkpoints
+and a keyboard-accessible save chooser.
 
 ## Try a working game
 
@@ -32,6 +33,10 @@ infuser sdk init lantern --engine godot --target 1
 godot --headless --path lantern --export-release Web "$PWD/lantern/export/index.html"
 infuser sdk check lantern --offline
 ```
+
+The Godot starter sets `web_dir` to `export`. Rerun the Godot command
+above after edits. Both the check and the publisher use the files on disk.
+For a hands-on game without a host, use [Pearl Drift's editor preview](../../examples/pearl-drift/README.md#play-offline).
 
 [Playtest the export](testing.md) to check Lantern Sprint startup and recovery. Follow one
 button press through [Web](../../sdk/starter/game.js) or
@@ -94,18 +99,12 @@ see the [starter's save code](../../sdk/starter/checkpoint.js).
 
 ## Connect Godot Web
 
-Follow the [Godot export recipe](../engines/godot-web.md) for the autoload
-and preset. In GDScript, await `Infuser.call_api("ready")` and check
-`result.ok`. A new call can retry a transient startup failure.
-Use `await Infuser.prepare_environment()` before audio. Call
-`Infuser.mark("interactive")` when the player can act. Keep calls out of
-per-frame processing. The starter shows the matching save and recovery UI.
-
-In the Godot starter, follow [preferences and loading](../../sdk/starter/main.gd#L30-L37),
-[conflict handling](../../sdk/starter/main.gd#L38-L54), then [focus, the interactive
-mark and private records](../../sdk/starter/main.gd#L55-L67). For controls,
-see [showing a Jump label from Input Map](button-prompts.md#godot-web). Keep the same stable IDs between game
-code and [record definitions](api.md#records).
+Follow the [solo export recipe](../engines/godot-web.md#single-player-web-game-on-sdk-10)
+and [GDScript API](godot.md). The generated starter already includes the
+autoload and bridge. In the starter, follow [preferences and startup](../../sdk/starter/main.gd#L30-L37),
+[conflict handling](../../sdk/starter/main.gd#L38-L55), then [focus, records
+and recovery](../../sdk/starter/main.gd#L56-L78). For controls see
+[showing a Jump label from Input Map](button-prompts.md#godot-web).
 
 ## Finish
 

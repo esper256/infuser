@@ -4,7 +4,7 @@
 
 The examples use `sdk` for the browser module imported from
 `/_infuser/sdk/v1.js`. Its `Infuser` object exposes the same services.
-Godot games use the [autoload](../engines/godot-web.md) instead.
+For Godot, see the [GDScript calls, return values and examples](godot.md).
 
 ## Launch
 

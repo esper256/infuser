@@ -36,8 +36,10 @@ Follow the [publishing checklist](agents.md) and use the references for your gam
 | Edit a listing | [Metadata](game-metadata.md) · [URLs](game-urls.md) · [Cover art](card-art-guide.md) · [Art-agent API](art-agent.md) |
 | Investigate a problem | [Diagnostics](server-diagnostics.md) · [Report a platform issue](agents.md#reporting-platform-problems) |
 
-See working examples for [Node/WebSocket](../examples/dedicated-node/README.md),
-[Godot web](../examples/godot-web/README.md) and [adapting an existing Godot game](../examples/godot-existing/README.md).
+See [Moonhop in JavaScript](../examples/moonhop/README.md) and
+[Pearl Drift in Godot](../examples/pearl-drift/README.md) for SDK 1.0.
+For other integrations see [Node/WebSocket](../examples/dedicated-node/README.md),
+[Godot multiplayer preview](../examples/godot-web/README.md) and [adapting an existing Godot game](../examples/godot-existing/README.md).
 The [Unity Web reference project](../examples/unity-web/README.md) is experimental.
 
 ## Server operators

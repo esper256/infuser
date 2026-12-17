@@ -2,6 +2,7 @@ extends Window
 ## Reusable, explicit chooser for one retained JSON save conflict.
 ## The game supplies schema validation; Infuser never guesses how files merge.
 signal finished(result: Dictionary)
+## A choice or Retry is available. This can be the first usable screen.
 signal prepared
 var _group := ""
 var _candidate := ""
@@ -78,6 +79,8 @@ func _load_choices() -> void:
 	if not cloud.ok or not device.ok:
 		_message.text = "Couldn't load both copies. Your progress is safe. Try again."
 		_retry.show()
+		_retry.grab_focus()
+		prepared.emit()
 		return
 	_cloud = cloud.value
 	_device = device.value
@@ -93,7 +96,10 @@ func _load_choices() -> void:
 	_device_button.disabled = not _validate.call(_device.files)
 	if _cloud_button.disabled or _device_button.disabled:
 		_message.text = "A copy needs a different game version. Choose a compatible copy, or return later."
-	_cloud_button.grab_focus()
+	if not _cloud_button.disabled:
+		_cloud_button.grab_focus()
+	elif not _device_button.disabled:
+		_device_button.grab_focus()
 	prepared.emit()
 
 func can_choose() -> bool:

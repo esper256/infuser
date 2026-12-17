@@ -1,0 +1,24 @@
+{
+  "title": "Pearl Drift",
+  "web_dir": "export",
+  "orientation": "landscape",
+  "resolution": "game_managed",
+  "play_modes": ["solo"],
+  "solo_runtime": "client_only",
+  "cloud_saves": {
+    "groups": [{
+      "id": "reef",
+      "label": "Reefs cleared",
+      "files": [{"path": "route.json", "format": "json"}]
+    }]
+  },
+  "sdk": {
+    "target": 1,
+    "required_capabilities": ["identity.v1", "cloud_checkpoints.v1"],
+    "features": {
+      "achievements.v1": {
+        "items": [{"id": "deep_diver", "name": "All eight reefs"}]
+      }
+    }
+  }
+}

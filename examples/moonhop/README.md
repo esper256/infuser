@@ -82,4 +82,4 @@ For branching stories or spent inventory, a larger number can still lose
 the player's choices. See the [checkpoint conflict workflow](../../docs/cloud-save-design.md#revisions-conflicts-and-retries)
 and the [Godot starter's chooser](../../sdk/starter/main.gd#L38-L54).
 
-[All target 1 requirements](../../docs/sdk/requirements.md) · [Test your game](../../docs/sdk/testing.md)
+[Pearl Drift in Godot](../pearl-drift/README.md) · [All target 1 requirements](../../docs/sdk/requirements.md) · [Test your game](../../docs/sdk/testing.md)

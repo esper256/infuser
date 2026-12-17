@@ -1,0 +1,5 @@
+.godot/
+*.gd.uid
+addons/
+export/
+export_presets.cfg

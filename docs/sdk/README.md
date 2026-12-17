@@ -7,10 +7,12 @@ Your game still decides what progress means and when the player can act.
 [Player requirements](requirements.md) · [First integration](getting-started.md) ·
 [API reference](api.md) · [Test a build](testing.md) · [Upgrade an existing game](../sdk-upgrades.md)
 
-**Read a complete game.** [Moonhop](../../examples/moonhop/README.md)
-links each player requirement to the code that implements it. For a single
-task, start with [“Press X to jump”](button-prompts.md) or
-[recovering a lost save reply](../../examples/moonhop/README.md#what-if-the-save-reply-disappears).
+## Explore working games
+
+| Example | Follow the code |
+| --- | --- |
+| [Moonhop · JavaScript](../../examples/moonhop/README.md) | [Draw controller prompts](button-prompts.md) and [recover a lost save reply](../../examples/moonhop/README.md#what-if-the-save-reply-disappears) with JSON slots. |
+| [Pearl Drift · Godot Web](../../examples/pearl-drift/README.md) | [Play offline](../../examples/pearl-drift/README.md#play-offline), interrupt a save and follow the [GDScript checkpoint and conflict workflow](godot.md#save-and-recover). |
 
 ## Choose the target
 

@@ -103,10 +103,10 @@ async fn main() -> Result<()> {
     )?)?;
     manifest["schema_version"] = json!(1);
     manifest["app_id"] = json!("lantern-lake");
-    manifest
-        .as_object_mut()
-        .unwrap()
-        .remove("cross_origin_isolation");
+    // The publisher consumes these settings before sending the manifest.
+    for key in ["cross_origin_isolation", "web_dir"] {
+        manifest.as_object_mut().unwrap().remove(key);
+    }
     // This fixture tests real cloud/guest journeys without pretending to provide TURN.
     manifest["sdk"]["required_capabilities"] = json!(["identity.v1", "cloud_checkpoints.v1"]);
     let dest = state.join("content/lantern-lake/test");

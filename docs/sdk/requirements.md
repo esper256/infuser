@@ -21,8 +21,8 @@ with [its SDK import](../../examples/moonhop/web/game.js#L1-L12).
 
 ## During play
 
-The last column links directly into [Moonhop](../../examples/moonhop/README.md),
-a small Web game. These are examples of how to meet each requirement.
+The last column links to [Moonhop](../../examples/moonhop/README.md) in JavaScript.
+For GDScript, see [the same requirements in Pearl Drift](../../examples/pearl-drift/README.md#follow-a-reef-through-the-code).
 
 | When | Required behavior | Why it matters | Moonhop source |
 | --- | --- | --- | --- |

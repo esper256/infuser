@@ -37,11 +37,15 @@ infuser sdk check . --offline --playtest
 
 Set `INFUSER_CHROMIUM` to an existing Chromium executable if needed. The
 check loads the built game in a hosted frame with disposable storage and
-simulated services. It waits for the interactive mark. If startup reads
-a save or the game declares checkpoints, it repeats with unavailable saves
-and checks for recovery without writes. A game that loads later or needs
-other services requires separate coverage. The check runs your game code
-and cannot establish that a real save, device or host works.
+simulated services. It runs your game code until the first interactive
+mark. If startup reads a save or the game declares checkpoints, the check
+repeats with unavailable saves and verifies that the game reads without
+writing before the mark.
+
+The check never presses Retry, commits a checkpoint or reopens a save.
+For an offline hands-on check in Godot,
+[interrupt Pearl Drift's first save](../../examples/pearl-drift/README.md#play-offline)
+and try the same recovery steps in your game.
 
 ## Play through the requirements
 

@@ -329,6 +329,29 @@ volumes, encrypted restore, packaging and Caddy. Renderer freezing is not physic
 laptop sleep, Chromium is not Safari, and these dedicated WebSocket tests do not
 validate TURN renewal or peer-to-peer recovery.
 
+## Godot SDK 1.0 examples
+
+[Prepare Pearl Drift](../examples/pearl-drift/README.md#play-offline) first.
+Run all eight solutions, simulated save failure and keyboard checks without a server.
+
+```sh
+godot --headless --path examples/pearl-drift --script "$PWD/tests/pearl_drift.gd"
+```
+
+To test the first interactive screen with a real conflict, use the
+[local certificate and browser setup](#godot-web-example). Export the
+[game](../examples/pearl-drift/README.md#check-the-web-export) and run
+the following in separate terminals. The journey writes two competing
+checkpoints, then launches again and selects the second copy by keyboard.
+
+```sh
+cargo run --locked --example godot_fixture -- examples/pearl-drift/export --project examples/pearl-drift --threaded
+INFUSER_GODOT_DEMO=pearl-drift node tests/godot_web_journey.mjs
+```
+
+Repeat with a fresh fixture using the [generated Godot starter](sdk/getting-started.md#try-a-working-game)
+directory and its export, and set `INFUSER_GODOT_DEMO=starter`.
+
 ## Godot web example
 
 Export [Lantern Lake](../examples/godot-web/README.md) before running these checks.

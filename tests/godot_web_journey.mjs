@@ -24,7 +24,9 @@ const proxy=https.createServer({key:await fs.readFile('.local/godot/key.pem'),ce
 await new Promise(resolve=>proxy.listen(17878,'127.0.0.1',resolve));
 const browser = await chromium.launch({headless:true,executablePath:process.env.INFUSER_CHROMIUM,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader','--no-proxy-server','--host-resolver-rules=MAP *.games.example.com 127.0.0.1:17878, MAP games.example.com 127.0.0.1:17878']});
 const errors=[];
-const existing=process.env.INFUSER_GODOT_DEMO==='dodge';
+const demo=process.env.INFUSER_GODOT_DEMO;
+const existing=demo==='dodge';
+const checkpoints=demo==='pearl-drift'||demo==='starter';
 try {
   const context=await browser.newContext({viewport:{width:1000,height:740},ignoreHTTPSErrors:true});
   async function launch(guest=false) {
@@ -33,7 +35,18 @@ try {
     const page=await context.newPage();
     page.on('pageerror',e=>errors.push(e.message));
     page.on('console',m=>{if(m.type()==='error' && /SCRIPT ERROR|Parse Error|Failed to load script/.test(m.text()))errors.push(m.text());});
+    const marks=[];
+    if(checkpoints) page.on('response',r=>{
+      if(r.url().endsWith('/lifecycle/v1/interactive'))marks.push(r.status());
+    });
+    const marked=checkpoints && page.waitForResponse(r=>r.url().endsWith('/lifecycle/v1/interactive'));
     await page.goto(launch.url);
+    if(checkpoints) {
+      await marked;
+      const frame=await (await page.waitForSelector('#game')).contentFrame();
+      await frame.locator('canvas').focus();
+      return {page,frame,marks};
+    }
     const frame=await game(page);
     return {page,frame};
   }
@@ -58,7 +71,32 @@ try {
     await client.page.keyboard.press('s');
     await client.frame.waitForFunction(old=>window.lanternLake.status==='Saved!'&&window.lanternLake.revision!==old,before);
   }
-  if(existing){
+  if(checkpoints){
+    const [group,file,key]=demo==='starter'?['race','race.json','lights']:['reef','route.json','cleared'];
+    // Seed a real conflict before the second launch, as if two devices saved.
+    const first=await launch();
+    const statuses=await first.frame.evaluate(async({group,file,key})=>{
+      const save=n=>window.Infuser.cloud.commit(group,{
+        expectedRevision:null,commitId:crypto.randomUUID(),files:{[file]:{schema:1,[key]:n}},summary:n+' completed'
+      });
+      return [(await save(2)).status,(await save(4)).status];
+    },{group,file,key});
+    assert.deepEqual(statuses,['saved','conflict']);
+    await first.page.close();
+    const {page,frame,marks}=await launch();
+    // The chooser is the first usable screen. No choice yet.
+    assert.deepEqual(marks,[200]);
+    const resolved=page.waitForResponse(r=>r.url().endsWith('/groups/'+group)&&r.request().method()==='POST');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    assert.equal((await resolved).status(),200);
+    const head=await frame.evaluate(group=>window.Infuser.cloud.load(group),group);
+    assert.equal(head.conflicts.length,0);
+    assert.equal(head.files[file][key],4);
+    assert.deepEqual(marks,[200]);
+    assert.deepEqual(errors,[]);
+    console.log('Godot startup conflict marked interactive before selection. Second copy restored by keyboard.');
+  }else if(existing){
     const owner=await launch();
     assert.equal(await owner.frame.evaluate(()=>window.dodgeProbe.best),0);
     await owner.page.keyboard.press('Enter');

@@ -46,6 +46,7 @@ func _advance() -> void:
 	var state := await Infuser.call_api("load", {"group":"race"})
 	while state.ok and not state.value.get("conflicts", []).is_empty():
 		var chooser := Chooser.new()
+		chooser.prepared.connect(_interactive, CONNECT_ONE_SHOT)
 		add_child(chooser)
 		state = await chooser.choose("race", state.value.conflicts[0].candidate_revision, _valid)
 		chooser.queue_free()
@@ -58,18 +59,20 @@ func _advance() -> void:
 	button.text = "Light a lantern · Laps %d · Lights %d" % [floor(lights/10.0), lights]
 	button.disabled = false
 	button.grab_focus()
-	if not marked:
-		marked = true
-		Infuser.mark("interactive")
+	_interactive()
 	if lights >= 10:
 		Infuser.report_earned(["lap"],source)
 	if lights > 0:
 		Infuser.report_best("lights", lights, source)
 
 func _failed(connected := true) -> void:
-	if connected and not marked:
-		marked = true
-		Infuser.mark("interactive")
 	button.text = "Progress not confirmed · Retry"
 	button.disabled = false
 	button.grab_focus()
+	if connected:
+		_interactive()
+
+func _interactive() -> void:
+	if not marked:
+		marked = true
+		Infuser.mark("interactive")

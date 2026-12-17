@@ -22,7 +22,8 @@ Infuser host, or other users' games. Keep content family-friendly and follow
 [First integration](sdk/getting-started.md) · [API](sdk/api.md) ·
 [Testing](sdk/testing.md) · [Upgrades](sdk-upgrades.md)
 
-**Examples** · [Trace a playable game from launch to save](../examples/moonhop/README.md) ·
+**Examples** · [Moonhop in JavaScript](../examples/moonhop/README.md) ·
+[Play Pearl Drift offline in Godot](../examples/pearl-drift/README.md) ·
 [Draw “Press X to jump” with the right controller image](sdk/button-prompts.md)
 
 ## How to use these pages
