@@ -236,6 +236,12 @@ async fn require_is_enforced_only_for_new_publications() -> Result<()> {
         "before-require",
     )
     .await?;
+    // Simulate an upgrade from storage clocks that counted both public and
+    // private successes. Only the current live release can be backfilled.
+    rusqlite::Connection::open(dir.path().join("platform.sqlite"))?.execute(
+        "ALTER TABLE build_storage_lifecycle DROP COLUMN was_live",
+        [],
+    )?;
     run_rollout(dir.path(), cfg.controller.sdk_target_1, false, "require").await
 }
 

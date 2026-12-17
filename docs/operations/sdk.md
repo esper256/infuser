@@ -18,6 +18,14 @@ sdk_target_1 = "off"
 sdk_records = false
 ```
 
+**Check the fallback before allowing the first target 1 update.** When
+Infuser starts tracking live releases, it can verify only the build live
+at that point. Older releases and private betas can share the same storage
+history. Record the live build ID, retain its files and verify that it can
+read saves written by the update. If an earlier, unverified release is
+your only safe fallback, postpone the update until you have a compatible
+recovery build.
+
 1. Before the first upload, verify a backup and restore into disposable
    storage. Keep a release with target 1 readers for recovery. Check authorized
    game copies on a test installation before changing production.
@@ -39,9 +47,10 @@ sdk_records = false
    on older games. Existing launches, metadata edits and separate held betas
    continue normally. Older queued updates wait for replacement or relaxation
    of the policy. [Explicit rollback](../publishing-http.md#sdk-rollback) can
-   still restore a retained build known to have been live. On the first upgrade, only the current live release can be verified.
+   restore a retained build recorded as live.
 
-Return to `"recommend"` to make upgrades optional again.
+Return to `"recommend"` to make upgrades optional again. Relaxing the
+policy does not waive the live-history check for an SDK downgrade.
 To stop recommendations return to `"accept"`. To pause publication select
 `"off"`. Existing games can still launch. Set `sdk_records = false` to
 return `unavailable` without deleting records. None of these changes needs

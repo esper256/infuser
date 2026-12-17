@@ -56,6 +56,24 @@ See [HTML injection](../src/hosted_sdk.rs) for parsing and size limits. Only
 select standalone mode when hosted configuration is absent. Failed hosted
 authorization must remain visible.
 
+### Browser v1 launch context
+
+Preview v1 and target 1 share the [served module](../sdk/v1/infuser.js).
+Importing it starts one context request. Each attempt has a **10-second
+timeout**, including for existing preview games. A timeout rejects
+`ready`. The SDK never retries automatically or switches to standalone play.
+
+After a timeout, network failure, HTTP 408, 429 or 5xx, an explicit
+`retryReady()` starts a new attempt and replaces the exported `ready`
+promise. Concurrent callers share that attempt. Previously captured
+promises keep their original result. Success, permanent denial and a
+stopped session do not start another request.
+
+The target arrives in the context. Until it resolves, `version.status`
+reads `"preview"` even for target 1. After a successful launch it reads
+`"stable"` for target 1 and stays `"preview"` for untargeted v1 games.
+See [launch and recovery](sdk/api.md#launch).
+
 ## What older games depend on
 
 | Contract | Preserve across releases |

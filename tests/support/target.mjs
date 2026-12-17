@@ -247,6 +247,7 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
       const result=await r.json();
       assert.equal(r.status,expected,JSON.stringify(result));
       if(expected===422)assert.match(result.error,/sdk-upgrades.md/);
+      return result;
     };
     return {stage,publish,headers};
   };
@@ -254,6 +255,7 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
     const saved=await reserve();
     await fs.writeFile(file,JSON.stringify(saved),{mode:0o600});
     const {stage,publish}=client(saved);
+    await stage('earlier');await publish('earlier');
     await stage('old');await publish('old');
     await stage('private');await publish('private',{beta:true});
     await stage('held');await publish('held',{beta:true});
@@ -291,6 +293,8 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
     assert.deepEqual((await sdk.saves.load('progress')).data,{points:21});
     await sdk.leave();
   }
+  const unverified=await publish('earlier',{allow_sdk_downgrade:true},422);
+  assert.match(unverified.error,/recorded as live/);
   await publish('private',{allow_sdk_downgrade:true},422);
   assert.equal((await card()).build,'upgrade');
   await publish('old',{},422);

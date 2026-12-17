@@ -1137,9 +1137,13 @@ impl Platform {
                     &self.db.connection.lock().unwrap(),
                     &key,
                 )?;
+            ensure!(rollback, fault(422, crate::sdk_contract::TARGET_REQUIRED));
             ensure!(
-                rollback && retained,
-                fault(422, crate::sdk_contract::TARGET_REQUIRED)
+                retained,
+                fault(
+                    422,
+                    "Rollback requires a different retained build recorded as live. At first upgrade only the active release could be verified. Choose a verified build or follow docs/sdk-upgrades.md."
+                )
             );
         }
         let icons = sdk_progress::icons(&self.root().join(&key), b)?;

@@ -90,6 +90,38 @@ test('v1 wakes immediately and reports an authorization failure from a save just
   document.dispatchEvent(new Event('visibilitychange'));assert.equal(beats,2);
 });
 
+test('v1 gives preview and target 1 the same context deadline and waits for explicit retry',async()=>{
+  for(const target of [undefined,1]){
+    const window=new EventTarget(), deadlines=[];
+    const AbortSignal={timeout(ms){
+      const controller=new AbortController();
+      deadlines.push({ms,controller});
+      return controller.signal;
+    }};
+    let attempts=0;
+    const fetch=async (path,{signal})=>{
+      if(path.endsWith('/heartbeat'))return Response.json({});
+      if(++attempts===1)return new Promise((_,reject)=>{
+        signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+      });
+      return Response.json({manifest:{sdk:{target}}});
+    };
+    vm.runInNewContext(load('../sdk/v1/infuser.js'),{window,fetch,AbortSignal,EventTarget,CustomEvent,
+      setInterval:()=>1,clearInterval:()=>{}});
+    const api=window.Infuser;
+    assert.equal(api.version.status,'preview');
+    assert.equal(deadlines[0].ms,10000);
+    deadlines[0].controller.abort(new DOMException('Timed out','TimeoutError'));
+    await assert.rejects(api.ready,{name:'TimeoutError'});
+    assert.equal(attempts,1);
+    assert.equal(api.version.status,'preview');
+    await api.retryReady();
+    assert.equal(attempts,2);
+    assert.equal(deadlines[1].ms,10000);
+    assert.equal(api.version.status,target===1?'stable':'preview');
+  }
+});
+
 test('v1 coalesces explicit startup retries and never retries expired authorization',async()=>{
   for (const status of [503,401]) {
     const window=new EventTarget();

@@ -319,7 +319,9 @@ retained build's `/publish` route. Include the intended `listed` value.
 Only a retained build known to have been live can use this exception.
 A private beta or queued upload alone never qualifies. When upgrading from
 a host without this history, Infuser can establish only the then-current live
-release. Older unverified builds cannot use the downgrade exception.
+release. Under `require`, an unverified older build that needs target 1
+returns HTTP 422 even with confirmation. Choose a verified fallback or
+publish a compatible update. The active build stays unchanged.
 The confirmation applies only to that promotion, including if it is queued.
 Holding a private beta does not authorize its later promotion. Never add
 this flag to ordinary publish requests or automatic retries.

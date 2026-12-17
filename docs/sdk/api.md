@@ -12,12 +12,16 @@ For Godot, see the [GDScript calls, return values and examples](godot.md).
   `build_id`, `player_id`, `name`, `guest`, `manifest` and `capabilities`.
   Treat IDs as opaque. The SDK handles session renewal. Never ship publishing
   credentials. Guest launches get separate temporary saves.
-- Use `await sdk.retryReady()` when the player retries a transient context
-  failure. Concurrent retries share one request. The original rejected
+- Each context request times out after **10 seconds** on both preview v1
+  and target 1. If `ready` rejects on timeout or another transient failure,
+  offer Retry and call `await sdk.retryReady()` when the player chooses it.
+  Concurrent retries share one request. The original rejected
   promise stays rejected. After success, retries return the same launch.
   A denied or expired launch needs a return to the Library. See
   [session errors and heartbeats](../public-api.md#game-sdk-and-saves).
-- After startup, `sdk.version` reports `major`, `apiMajor` and `status`.
+- `sdk.version` reports `major`, `apiMajor` and `status`. Wait for `ready`
+  before checking `status`. It starts as
+  `"preview"` for everyone and changes to `"stable"` only for target 1.
   Use `context.manifest.sdk.target` for the behavior target and
   `sdk.supports(name)` for services available **on this launch**. Host
   acceptance of a declaration does not guarantee a guest can use it.

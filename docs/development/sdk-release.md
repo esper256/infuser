@@ -37,7 +37,7 @@ Block a release for confirmed host regressions. Report known title failures, mis
 | --- | --- |
 | Web core | Legacy, preview and target 1 games on current and previous compatible hosts. Mixed import generations, optional absence, revoked sessions, load conflict, rollback, interrupted activation, production CSP and offline failure. |
 | Godot contract | Run one frozen Godot export pair on web and native with round-trip saves, both stores and host requests. Verify the Linux pipe before freezing that binding. Keep Windows on the preview path until validated separately. |
-| Desktop certification | For each Windows x86-64 and Linux x86-64 environment, including Bazzite Flatpak, test installed login, pairing, cache, update, guest isolation and web-to-native saves. |
+| Desktop certification | Install the Windows x86-64 app and Linux x86-64 Flatpak. On each platform, test login, pairing, cache, updates, guest isolation and Web-to-native saves. |
 | Input and accessibility | Physical Xbox, PlayStation and Nintendo-style controllers, two devices, unknown mapping, keyboard and touch. Verify focus recovery, glyphs, readable text, reduced motion, narrow layouts and a complete playable route. |
 | Additional adapters | Unity 6.3 LTS IL2CPP export, callback lifetime and stripping. Independently authored Node and PeerJS games. Physical sleep and full TURN renewal for WebRTC. Test stale admission and relay-only play. |
 
