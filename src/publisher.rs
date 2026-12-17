@@ -782,7 +782,13 @@ pub async fn run(args: &[String]) -> Result<()> {
         );
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
-    ensure!(files.len() <= limits::FILE_COUNT, "too many exported files");
+    let max_files = capabilities["max_files"]
+        .as_u64()
+        .unwrap_or(limits::FILE_COUNT as u64);
+    ensure!(
+        files.len() as u64 <= max_files,
+        "too many exported files (max_files: {max_files}). Nothing was uploaded."
+    );
     // Use the limits this server already advertised. A higher operator limit
     // must be accepted; a lower one fails here, naming the file, before upload.
     let max_file = capabilities["max_file_bytes"]
@@ -824,6 +830,19 @@ pub async fn run(args: &[String]) -> Result<()> {
                 .and_then(|sdk| sdk.target)
                 .is_some_and(|target| u64::from(target) >= active),
             "The active game targets SDK level {active}. Restore sdk.target in infuser.game.json before publishing. Nothing was uploaded."
+        );
+    }
+    if capabilities["sdk_contract"]["required_target"] == 1
+        && parsed.sdk.as_ref().and_then(|sdk| sdk.target).is_none()
+        && crate::sdk_contract::target_deferral(
+            &parsed,
+            files.iter().map(|(name, _)| name.as_str()),
+        )
+        .is_none()
+    {
+        anyhow::bail!(
+            "{} Nothing was uploaded.",
+            crate::sdk_contract::TARGET_REQUIRED
         );
     }
     let build = format!("b-{}-{}", crate::controller::now(), &secret()[..8]);
@@ -995,7 +1014,8 @@ pub async fn run(args: &[String]) -> Result<()> {
         );
     } else if promotion["state"] == "beta" {
         println!(
-            "Uploaded {title} ({build}). Unpublished beta: only you can see and play it. Publish this build again without --beta when you want everyone to play it."
+            "Uploaded {title} ({build}). Unpublished beta: only you can see and play it. To promote this exact build, POST {{}} to /api/publisher/apps/{}/builds/{build}/publish (docs/publishing-http.md). A fresh CLI publish creates another build.",
+            connection.app_id
         );
     } else {
         println!(

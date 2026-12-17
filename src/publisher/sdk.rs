@@ -74,11 +74,21 @@ fn init(project: &Path, args: &[String]) -> Result<()> {
             .cloned()
             .map(serde_json::from_value)
             .transpose()?;
-        let route = crate::sdk_contract::migration(
-            declaration.as_ref(),
-            settings.get("native_windows").is_some() || settings.get("native_linux").is_some(),
-            project.join("ProjectSettings/ProjectVersion.txt").exists(),
-        );
+        let deferral = if settings.get("native_windows").is_some()
+            || settings.get("native_linux").is_some()
+        {
+            Some(crate::sdk_contract::NATIVE_PREVIEW)
+        } else if project.join("ProjectSettings/ProjectVersion.txt").exists()
+            || project.join("Cargo.toml").is_file()
+        {
+            Some(crate::sdk_contract::WASM_PREVIEW)
+        } else if !settings["multiplayer"].is_null() || settings["solo_runtime"] == "shared_server"
+        {
+            Some(crate::sdk_contract::MULTIPLAYER_PREVIEW)
+        } else {
+            None
+        };
+        let route = crate::sdk_contract::migration(declaration.as_ref(), deferral);
         println!("Existing project unchanged.");
         match route["status"].as_str() {
             Some("current") => {
@@ -189,7 +199,7 @@ pub async fn command(args: &[String]) -> Result<()> {
         .sdk
         .as_ref()
         .filter(|s| s.target == Some(1))
-        .context("Expected sdk.target 1. See docs/sdk-upgrades.md before migrating.")?;
+        .context("sdk check tests target 1 only. For preview exports use infuser validate-game infuser.game.json and test each export. See docs/sdk-upgrades.md before migrating.")?;
     let caps = if has(args, "--credentials") {
         let caps = host(args, &option(args, "--credentials").context(HELP)?).await?;
         sdk.verify_host(&caps["sdk_contract"])?;

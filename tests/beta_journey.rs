@@ -1750,7 +1750,7 @@ fn beta_launches_ended(platform: &portal::Platform, app: &str, build: &str) -> R
 }
 
 #[tokio::test]
-async fn publishing_a_newer_build_clears_an_older_held_beta() -> Result<()> {
+async fn only_promoting_the_held_build_clears_a_valid_beta() -> Result<()> {
     let lab = lab().await?;
     let fx = &lab.fx;
     let platform = &lab.platform;
@@ -1777,16 +1777,16 @@ async fn publishing_a_newer_build_clears_an_older_held_beta() -> Result<()> {
     let mine = fx.library("uploader").await?;
     let shipped_card = card(&mine, &shipped).expect("uploader lost the published game");
     ensure!(
-        shipped_card["build"] == "ship" && shipped_card["beta"].is_null(),
-        "older beta stayed after a newer live publish: {shipped_card}"
+        shipped_card["build"] == "ship" && shipped_card["beta"]["build"] == "held",
+        "new live publish removed an independent beta: {shipped_card}"
     );
     ensure!(
-        beta_save_count(platform, &shipped)? == 0,
-        "older beta cloud save survived the newer publish"
+        beta_save_count(platform, &shipped)? == 1,
+        "new live publish deleted the beta save"
     );
     ensure!(
-        beta_launches_ended(platform, &shipped, "held")?,
-        "older beta launch stayed open"
+        !beta_launches_ended(platform, &shipped, "held")?,
+        "new live publish ended the beta launch"
     );
 
     let (rolled, key, _) = fx

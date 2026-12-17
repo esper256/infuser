@@ -188,17 +188,55 @@ async fn acceptance_does_not_require_recommendations_or_records() -> Result<()> 
     Ok(())
 }
 
+#[tokio::test]
+async fn require_is_enforced_only_for_new_publications() -> Result<()> {
+    if !infuser::sdk_contract::STABLE {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str("[controller]\nsdk_target_1='require'")?;
+    assert!(cfg.controller.requires_target_1());
+    run_rollout(
+        dir.path(),
+        TargetRollout::Recommend,
+        false,
+        "before-require",
+    )
+    .await?;
+    run_rollout(dir.path(), cfg.controller.sdk_target_1, false, "require").await
+}
+
 async fn exercise_rollout(rollout: TargetRollout, records: bool, mode: &str) -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let (p, _auth) = fixture(dir.path(), rollout, records).await?;
+    run_rollout(dir.path(), rollout, records, mode).await
+}
+
+async fn run_rollout(
+    root: &std::path::Path,
+    rollout: TargetRollout,
+    records: bool,
+    mode: &str,
+) -> Result<()> {
+    let (p, _auth) = fixture(root, rollout, records).await?;
     p.db.edit(|d| {
         d.groups.operators.insert("admin@example.com".into());
         Ok(())
     })?;
-    let (url, _server) = serve(portal::router(p)).await?;
+    // Drain all requests before reopening the same installation in another mode.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let (stop, done) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, portal::router(p))
+            .with_graceful_shutdown(async {
+                let _ = done.await;
+            })
+            .await
+    });
     let status = tokio::process::Command::new(
         std::env::var("INFUSER_TEST_NODE").unwrap_or_else(|_| "node".into()),
     )
+    .env("INFUSER_TEST_ROOT", root)
     .env(
         "INFUSER_TEST_PUBLISHER",
         env!("CARGO_BIN_EXE_infuser-publisher"),
@@ -206,6 +244,8 @@ async fn exercise_rollout(rollout: TargetRollout, records: bool, mode: &str) -> 
     .args(["tests/compat_client.mjs", &url, mode])
     .status()
     .await?;
+    let _ = stop.send(());
+    server.await??;
     anyhow::ensure!(status.success(), "target journey failed");
     Ok(())
 }

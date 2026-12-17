@@ -19,7 +19,7 @@ For new integrations when the host advertises `sdk_contract.recommended_target: 
 declare `"sdk":{"target":1,
 "required_capabilities":["identity.v1","saves.v1"]}` in `infuser.game.json`.
 Read the [versioning contract](../sdk-versioning.md) before choosing required capabilities.
-Existing integrations may retain their legacy SDK until deliberately migrated.
+If `sdk_contract.required_target` is 1, [migrate older single-player games](../sdk-upgrades.md) with the next update.
 
 Inspect `package.json`. Use the project's existing package manager to install
 its locked dependencies. For a Vite project with its play modes declared in `infuser.game.json`:

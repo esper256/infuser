@@ -501,7 +501,7 @@ function sdkUpdate(game,wasOpen){
   details.open=wasOpen;
   const deferred=update.status==='deferred';
   details.append(el('summary',deferred?'SDK '+update.from+' · Update deferred':
-    'SDK update available · '+update.from+' → '+update.current));
+    (update.required?'SDK update required before next publish · ':'SDK update available · ')+update.from+' → '+update.current));
   if(deferred){details.append(el('p',update.reason));return details;}
   const changes=el('ul');
   for(const change of update.changes)changes.append(el('li',change));
@@ -517,8 +517,9 @@ function sdkUpdate(game,wasOpen){
     const prompt=[
       'Upgrade Infuser game '+game.id+' on '+location.origin+' from '+update.from+' to SDK '+update.current+' (target '+update.target+').',
       'Read '+guide.href+' and docs/agents.md in esper256/infuser first. Verify the active build and local declaration match before editing.',
+      ...(update.required?['This host requires SDK 1.0 on the next game update. The current build can keep running.']:[]),
       ...update.changes,
-      'Keep the app ID, all formats ('+formats.join(', ')+'), save identifiers and existing progress. Preserve any private beta work. Never paste or commit credentials.',
+      'Keep the app ID, all formats ('+formats.join(', ')+'), save identifiers and existing progress. Never paste or commit credentials.',
       'Use sdk init for a proposed diff, then sdk check on the built exports. Test an old save, failed load, conflict recovery, controls and launch on every format. Report gaps and ask before publishing or promoting.'
     ].join('\n');
     try{await navigator.clipboard.writeText(prompt);status.textContent='Copied. Paste into your game agent’s chat.';}
@@ -2109,7 +2110,7 @@ ${newGameConnection.setup_code}
 
 First look for this game's existing connection to this server. Reuse it and its original app ID, ignoring this code if already connected. Credentials found for this same app ID in another project directory must not be reused unless the user says it is the same game. Otherwise exchange the code before lengthy editing, using the guide's CLI or HTTP recipe. Save the permanent connection privately under .local/; exclude credentials from Git, exports, and logs. Reuse it for every update.
 
-${newGameConnection.recommended_sdk_target===1?'For a new browser game, including single-player Godot Web (tested with 4.6.3), use SDK 1.0 (sdk.target 1) following docs/sdk-starters.md and docs/sdk-versioning.md. Check host capabilities and run infuser sdk check on the built exports. Keep all exports on preview if shipping Infuser Play (Linux or Windows), Unity or another unverified adapter.':'This host does not recommend SDK 1.0 yet. Keep new games on preview v1 unless the operator requested a target 1 pilot. Check docs/sdk-versioning.md and host capabilities.'} Keep the existing SDK on routine updates. For a requested migration, follow docs/sdk-upgrades.md and preserve every export and old save.
+${newGameConnection.recommended_sdk_target===1?'For a new single-player browser game, including Godot Web (tested with 4.6.3), use SDK 1.0 (sdk.target 1) following docs/sdk-starters.md and docs/sdk-versioning.md.':'Keep new games on preview v1 unless the operator requested a target 1 pilot.'} ${newGameConnection.required_sdk_target===1?'This host also requires SDK 1.0 for updates to supported games. Follow docs/sdk-upgrades.md before publishing even a small change.':'Keep the existing SDK on routine updates. For a requested migration follow docs/sdk-upgrades.md.'} Check host capabilities. Keep existing SDKs or use preview for games shipping Infuser Play (Linux or Windows), Unity, other non-Godot WebAssembly, multiplayer or managed servers. Preserve every export and old save. Run infuser sdk check on target 1 exports only. For preview use infuser validate-game infuser.game.json and test each export.
 
 Declare the actual play modes. For co-op with independent runs, follow the guide’s Play and Join Friend instructions even if this game already uses Infuser matchmaking. Integrate cloud saves and isolated guest play; preserve standalone play if the game supports it. Keep save and presence API calls at deliberate checkpoints or menus, never inside per-frame render or physics loops, and let the game manage its render resolution. Choose default resolution and effects for sustained 30 FPS or better during representative browser gameplay on Radeon 880M- or Intel Arc 140V-class graphics; prefer 60 FPS where practical and report if unverified. Keep layout and input at the browser’s real size. Explain unsupported features rather than silently removing them.
 

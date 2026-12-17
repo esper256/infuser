@@ -38,7 +38,7 @@ uploading alone does not add them. Services depend on the installation's
 configuration, so check its capabilities when connecting for publication.
 Use [SDK 1.0](sdk-starters.md) for a new Web or single-player Godot Web
 game when **Add a game** recommends it. Read the [support table](sdk-versioning.md#support) before choosing
-a format. An existing game can stay on its original SDK.
+a format. Check the host’s SDK requirement before updating an existing game.
 
 ## Choose an engine and player platforms
 

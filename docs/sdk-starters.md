@@ -34,13 +34,14 @@ Neither command publishes, installs tools or runs project build scripts.
 - Add `--playtest` for a **trusted Web export**. Install Node 24, Playwright
   and Chromium as in [Development](development.md). The check runs your
   game in Chromium with disposable storage, a local SDK and simulated
-  endpoints. It waits for the game to mark itself interactive. For games
-  loading checkpoints at startup, it also simulates a load outage and checks
-  that no write precedes recovery UI. A game that loads later or needs other
+  endpoints. It loads the game in a hosted iframe. If it reads a slot or
+  checkpoint before marking interactive, the check repeats with an outage.
+  Mark interactive once Retry is usable, with writes blocked until recovery.
+  A game that loads later or needs other
   services at startup requires its own test harness. This is a smoke test,
   not a security sandbox or a test of live saves.
 
-Play the game in a private beta before promotion. Check the first run, resume,
+Test with disposable data before release. Check the first run, resume,
 two conflicting devices, a lost save reply, controller reconnect, mute and exit.
 In the starters, a failed load locks play until Retry succeeds. The game keeps
 an uncertain write's payload and commit ID in memory for retry. Save at real

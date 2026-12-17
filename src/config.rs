@@ -98,6 +98,7 @@ pub enum TargetRollout {
     Off,
     Accept,
     Recommend,
+    Require,
 }
 
 impl Settings {
@@ -106,7 +107,15 @@ impl Settings {
     }
 
     pub fn recommends_target_1(&self) -> bool {
-        crate::sdk_contract::STABLE && self.sdk_target_1 == TargetRollout::Recommend
+        crate::sdk_contract::STABLE
+            && matches!(
+                self.sdk_target_1,
+                TargetRollout::Recommend | TargetRollout::Require
+            )
+    }
+
+    pub fn requires_target_1(&self) -> bool {
+        crate::sdk_contract::STABLE && self.sdk_target_1 == TargetRollout::Require
     }
 
     pub fn sdk_records_enabled(&self) -> bool {

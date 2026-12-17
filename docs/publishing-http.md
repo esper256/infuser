@@ -258,7 +258,13 @@ publish with `"allow_duplicate_title": true` in `.local/publish.json` only when 
 separate copy is intentional. An update to a game that already published does not
 return this code. Titles match after trimming whitespace and ignoring case.
 
-An attempt to remove or lower the active SDK target returns HTTP 409.
+Check `sdk_contract.required_target` before uploading. A value of 1 requires
+[SDK 1.0 for supported builds](sdk-versioning.md#support), including updates
+and betas. Enforcement occurs on publish when all files are available.
+On 422 follow the [migration guide](sdk-upgrades.md) and create a new build.
+An ordinary publish leaves any separate beta and its saves intact.
+
+Outside that requirement, removing or lowering the active target returns HTTP 409.
 Restore the declaration and rebuild. See [SDK rollback](#sdk-rollback)
 only for a deliberate return to an earlier release.
 
@@ -305,6 +311,7 @@ public issues; include the failing stage, status, sanitized error, and versions.
 After the uploader explicitly requests a rollback and you verify the older
 build can read current saves, POST `{"allow_sdk_downgrade":true}` to the
 retained build's `/publish` route. Include the intended `listed` value.
+Under `require`, only a retained build can use this exception.
 The confirmation applies only to that promotion, including if it is queued.
 Holding a private beta does not authorize its later promotion. Never add
 this flag to ordinary publish requests or automatic retries.

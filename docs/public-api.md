@@ -11,6 +11,10 @@ New Web games should use [SDK 1.0](sdk-versioning.md) on hosts advertising
 `sdk_contract.recommended_target` equal to 1. Only the uploader sees the
 optional `sdk_update` field on their home Library card. It describes the
 displayed build's version and any [upgrade path](sdk-upgrades.md).
+When `sdk_contract.required_target` is 1, the uploader sees
+`sdk_update.required: true` for [eligible](sdk-versioning.md#support)
+older games. Publishers can stage files, but publishing an eligible
+legacy or preview build returns 422. The existing build remains playable.
 Game routes below use major 1 under `/_infuser/api/v1`; older unversioned routes
 remain available for existing builds.
 Public traffic goes through HTTPS/Caddy; `/v1/*` is still private to the host.
@@ -53,7 +57,7 @@ inspect build status before deciding whether to repeat an operation.
 | POST / GET | `/api/publisher/apps/APP/builds/BUILD/server-build` | Seal/queue server packaging, or inspect its state/logs |
 | GET | `/api/publisher/apps/APP/server-diagnostics` | Private live/recent runtime logs, health, exit status and build correlation |
 | GET | `/api/publisher/apps/APP/diagnostic-events` | Read this game’s recent [browser and server events](server-diagnostics.md#browser-and-game-timeline) |
-| POST | `/api/publisher/apps/APP/builds/BUILD/publish` | Validate and promote; optional `{"listed":false}` for admin-only preview. The first publish of a new game can return 409 `duplicate_title`. Dropping or lowering an active SDK target returns 409 unless [explicitly confirmed](publishing-http.md#sdk-rollback). |
+| POST | `/api/publisher/apps/APP/builds/BUILD/publish` | Validate and promote; optional `{"listed":false}` for admin-only preview. The first publish of a new game can return 409 `duplicate_title`. A missing required SDK target returns 422. Otherwise dropping or lowering an active target returns 409 unless [explicitly confirmed](publishing-http.md#sdk-rollback). |
 | DELETE | `/api/publisher/apps/APP/builds/BUILD` | Remove an unused build |
 | DELETE | `/api/publisher/apps/APP` | Unpublish and expire sessions; retain builds/saves |
 

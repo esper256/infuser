@@ -62,7 +62,7 @@ keeps updates attached to the same game and its existing progress.
    Reuse this file for updates. If the code expires, use **Refresh code** for the
    same app; do not reserve another game.
 4. Read `GET /api/publisher/capabilities` with the connection's bearer token.
-   Compare the expected export's largest file, total bytes and file count against the advertised upload limits before integration. Require only capabilities this installation offers. An optional service may be offline if the host accepts its declaration and the game handles unavailability. Never give a game its
+   Compare the expected export with `max_file_bytes`, `max_build_bytes` and `max_files` when advertised. Require only capabilities this installation offers. An optional service may be offline if the host accepts its declaration and the game handles unavailability. Never give a game its
    publishing credential or the operator's control token.
 
 The connection already assigns the user's private group. Do not ask for a group
@@ -100,24 +100,34 @@ capabilities before using them.
 
 ### Choose the SDK before editing
 
-For a new browser game, including single-player Godot Web, use **SDK 1.0** when
-`GET /api/publisher/capabilities` reports `sdk_contract.recommended_target: 1`.
-Start with [the starter and check commands](sdk-starters.md). In an existing
-project integrate the same calls without overwriting gameplay or artwork.
+Read `sdk_contract` from the publisher capabilities on **every publish**.
+For single-player browser games, including Godot Web, use these rules.
+
+- With `required_target: 1`, every new build needs SDK 1.0, including a
+  small fix or an unpublished beta. For an older game, follow the
+  [upgrade guide](sdk-upgrades.md) as part of the update. Metadata-only
+  edits and playing an existing build need no migration.
+- With only `recommended_target: 1`, start new games on SDK 1.0. Keep
+  the existing declaration on updates unless asked to migrate.
+- Without either, use preview v1 (`"sdk":{"major":1,"api_major":1}`) for
+  new games unless the operator requested a pilot. Never remove a target
+  from a game. If the host has paused uploads, keep the project intact.
+
+[Preview integrations](sdk-versioning.md#support) are exempt. Keep the current
+SDK for multiplayer, shared servers, non-Godot WebAssembly (including Unity)
+or any Infuser Play export. For a new game in these categories use preview
+across all formats. Run `infuser validate-game infuser.game.json` and test each
+export. Never drop an export to pass a check.
+
+For **target 1 only**, use the [starter and check commands](sdk-starters.md).
 Declare `"sdk":{"target":1,"required_capabilities":["identity.v1"]}` in
 `infuser.game.json`, adding only essential capabilities. Import exactly
 `/_infuser/sdk/v1.js` in hosted play. Wait for ready, load progress safely
-and mark interactive once the player can act. Run `infuser sdk check . --offline`
-and repeat with `--credentials .local/GAME.credentials.json` in place of
-`--offline` after building. Test actual play before claiming support.
-
-Check [versions and supported formats](sdk-versioning.md#support) first.
-Without the recommendation use preview v1 (`"sdk":{"major":1,"api_major":1}`)
-unless the operator requested a pilot. Keep all exports on preview for a
-game shipping any native Infuser Play build, including Linux. Never drop a
-format to pass a check.
-Routine updates keep the original declaration, including its absence. For
-a requested upgrade, follow the [guide for the game's source version](sdk-upgrades.md).
+and mark interactive when the player can act, including a Retry screen
+after a load failure. Keep writes blocked until a valid load. Run
+`infuser sdk check . --offline` and repeat with
+`--credentials .local/GAME.credentials.json` in place of `--offline`
+after building. Test actual play before claiming support.
 
 ## Explicit play modes
 
@@ -319,8 +329,7 @@ metadata with the publisher credential. Confirm the intended build is active or
 queued, and that the title, tags, description, and art request/cover are correct.
 Successful publication is enough to hand the game back to its player; lack of a
 Google login is **not a publishing blocker**. Do not stop after uploading files:
-complete publication and check its result. Publishing without `--beta` behaves
-exactly as it does today. Only admins can play `--preview`
+complete publication and check its result. A normal publish leaves a separate beta alone. Only admins can play `--preview`
 publications; do not hide a user's game from them by using it. Queued updates wait
 for active rooms or the running backend to finish; do not describe them as live yet.
 
@@ -376,9 +385,10 @@ is visible only to the uploader until promotion. Saving them during an update
 beta changes the live game immediately. Publish the build when
 the new version itself should go live.
 
-Publish that same build again without `--beta` to make it a normal public
-update (`state` `published` or `queued`). Publishing a newer build to live
-automatically clears an older held beta. Discard it with
+To promote the tested build, [POST to its publish route](publishing-http.md#upload-and-publish)
+without `beta`. A fresh CLI publish makes a different build and leaves the
+existing beta and its saves intact. Only upload with `--beta` when the
+uploader wants to create or replace a beta. Discard it with
 `DELETE /api/publisher/apps/APP/beta`. Discarding a brand-new beta removes it
 from the Library. Discarding a beta of a published game leaves the live build
 alone.
@@ -403,6 +413,7 @@ create returns 413. Delete one with
 `DELETE /api/publisher/apps/APP/builds/BUILD`, then create the build again.
 
 “Update it on Infuser” means build and publish with the same connection and app ID.
+[Check the host's SDK requirement](#choose-the-sdk-before-editing) first.
 Keep the export complete and unchanged during publication. The CLI automatically
 [reuses matching files](public-api.md#reuse-unchanged-files) on supporting hosts,
 including on repeated beta uploads. Omitted files disappear from the new build.

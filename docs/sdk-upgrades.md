@@ -3,18 +3,22 @@
 Keep the published game's identity, supported formats and save history.
 Start with a clean working tree and read the current project's manifest.
 Run `infuser sdk init . --engine web --target 1` (or `--engine godot`)
-for a proposed declaration. A target change is a separate migration. A
-routine update should keep the game's existing declaration.
+for a proposed declaration. When the host advertises
+`sdk_contract.required_target: 1`, include this migration in the next
+[supported build](sdk-versioning.md#support), even for a small change.
+Otherwise migrate only when requested. A metadata edit needs no build.
 
 Compare with a [starter](sdk-starters.md) in another directory. Never copy
 the sample game's checkpoint IDs into an existing game. Check an old save
-and retry after a failed load, then test in a private beta before promotion.
+and retry after a failed load. Use disposable data for these checks.
 
-In the Library, open the game's full card under the profile that owns the
-upload. Expand **SDK update available** and copy the upgrade prompt. It
-describes the displayed build. Check any separate private beta before editing.
-Credits or group administration alone do not grant this access. The prompt
-contains no setup code, token or player data.
+If you already have the game's saved connection, use it directly. You
+don't need another prompt, setup code or player login. Verify the build
+ID in publisher metadata and read that build's manifest before editing.
+
+An uploader starting a new agent session can expand the SDK section on
+the full Library card and copy the upgrade prompt. It describes the
+displayed build and contains no setup code, token or player data.
 
 ## Legacy to 1.0
 
@@ -49,7 +53,6 @@ Do not add achievements, new permissions or a save migration just to upgrade.
    `infuser sdk check . --credentials .local/GAME.credentials.json`.
    Exercise real controls, guest play, reconnect and save recovery. Use
    disposable copies of old saves. Test imports from the hosted game.
-4. Ask the uploader before publishing. Use the same app ID and a private
-   beta where supported. Check the target receipt, then verify promoted
-   behavior and the owner's card. Retain the previous export and a compatible
-   save reader. Older games remain playable if the upgrade is postponed.
+4. Publish when authorized, using the same app ID. Check the target receipt,
+   promoted behavior and the owner's card. Retain the previous export and
+   a compatible save reader. An older game remains playable until updated.

@@ -12,8 +12,7 @@ saves, artwork, publishing, and handoff steps.
 For new single-player games, follow the [target 1 Godot starter](../sdk-starters.md)
 using Godot 4.6.3 and matching templates. Target 1 has not been verified
 with 4.7.2. Use 4.6.3 for the tested path on a new project. Avoid downgrading
-an existing project just to change SDK levels. Keep the current project on its
-existing SDK for ordinary updates. The following multiplayer example is
+an existing project just to change SDK levels. For single-player Web updates, [check the host’s SDK requirement](../agents.md#choose-the-sdk-before-editing) first. The following multiplayer example is
 a separate preview.
 
 This preview supports Godot 4.7.2 standard/GDScript with the Compatibility

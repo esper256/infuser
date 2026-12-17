@@ -2664,6 +2664,9 @@ fn setup_response(
     });
     if p.config().controller.recommends_target_1() {
         setup["recommended_sdk_target"] = json!(1);
+        if p.config().controller.requires_target_1() {
+            setup["required_sdk_target"] = json!(1);
+        }
     }
     reply(setup)
 }

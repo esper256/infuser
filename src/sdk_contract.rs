@@ -65,8 +65,46 @@ impl TryFrom<Declaration> for Requirement {
     }
 }
 
+/// Classify the actual export, never the editable engine label on a card.
+/// The native manifest is validated separately before publication.
+pub(crate) fn target_deferral<'a>(
+    manifest: &crate::manifest::Manifest,
+    files: impl Iterator<Item = &'a str>,
+) -> Option<&'static str> {
+    let (mut wasm, mut godot) = (false, false);
+    for path in files {
+        if path == infuser_native_protocol::MANIFEST {
+            return Some(NATIVE_PREVIEW);
+        }
+        godot |= path.ends_with(".pck");
+        wasm |= path.ends_with(".wasm")
+            || path.ends_with(".wasm.unityweb")
+            || path.ends_with(".wasm.gz")
+            || path.ends_with(".wasm.br");
+    }
+    if wasm && !godot {
+        return Some(WASM_PREVIEW);
+    }
+    if manifest.multiplayer.is_some()
+        || matches!(
+            manifest.solo_runtime,
+            Some(crate::manifest::SoloRuntime::SharedServer)
+        )
+    {
+        return Some(MULTIPLAYER_PREVIEW);
+    }
+    None
+}
+
+pub(crate) const NATIVE_PREVIEW: &str = "Keep all exports on the existing SDK until installed Infuser Play is verified for your platforms.";
+pub(crate) const WASM_PREVIEW: &str =
+    "Keep the current SDK until the Unity or custom WebAssembly adapter is verified.";
+pub(crate) const MULTIPLAYER_PREVIEW: &str =
+    "Keep the current SDK until the multiplayer or managed server integration is verified.";
+pub(crate) const TARGET_REQUIRED: &str = "SDK 1.0 is required for new games and updates on this host. Follow docs/sdk-upgrades.md, preserve existing saves and exports, set sdk.target to 1 in infuser.game.json and run infuser sdk check before publishing.";
+
 /// A preview major isn't a behavior target, even when both numbers are 1.
-pub fn migration(sdk: Option<&Requirement>, native: bool, unity: bool) -> Value {
+pub fn migration(sdk: Option<&Requirement>, deferral: Option<&str>) -> Value {
     static CATALOG: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
         serde_json::from_str(include_str!("../sdk/migrations.json")).expect("SDK migration catalog")
     });
@@ -80,13 +118,9 @@ pub fn migration(sdk: Option<&Requirement>, native: bool, unity: bool) -> Value 
     let mut route = CATALOG["sources"][if sdk.is_some() { "preview" } else { "legacy" }].clone();
     route["current"] = current.clone();
     route["target"] = CATALOG["target"].clone();
-    if native || unity {
+    if let Some(reason) = deferral {
         route["status"] = json!("deferred");
-        route["reason"] = json!(if native {
-            "Keep all exports on the existing SDK until installed Infuser Play is verified for your platforms."
-        } else {
-            "Keep the current SDK until the Unity adapter is verified."
-        });
+        route["reason"] = json!(reason);
     } else {
         route["status"] = json!("available");
     }
@@ -234,6 +268,34 @@ pub fn script(manifest: &crate::manifest::Manifest) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn target_scope_follows_the_export_and_runtime() {
+        let mut game:crate::manifest::Manifest = serde_json::from_value(json!({
+            "schema_version":1,"app_id":"demo","title":"Demo","play_modes":["solo"],"solo_runtime":"client_only"
+        })).unwrap();
+        let web = ["index.html", "game.js"];
+        assert_eq!(target_deferral(&game, web.into_iter()), None);
+        assert_eq!(
+            target_deferral(&game, ["index.wasm", "index.pck"].into_iter()),
+            None
+        );
+        for file in ["game.wasm", "Build/web.wasm.unityweb", "Build/web.wasm.br"] {
+            assert_eq!(
+                target_deferral(&game, [file].into_iter()),
+                Some(WASM_PREVIEW)
+            );
+        }
+        assert_eq!(
+            target_deferral(&game, [infuser_native_protocol::MANIFEST].into_iter()),
+            Some(NATIVE_PREVIEW)
+        );
+        game.solo_runtime = Some(crate::manifest::SoloRuntime::SharedServer);
+        assert_eq!(
+            target_deferral(&game, web.into_iter()),
+            Some(MULTIPLAYER_PREVIEW)
+        );
+    }
 
     #[test]
     fn device_settings_are_advertised_with_the_relay_limits() {

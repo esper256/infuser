@@ -4,7 +4,7 @@ A game chooses a behavior target at publish time. Target 1 selects SDK
 major 1 and wire API major 1. Manifest schema 1 and the host build version
 are independent. Installing an Infuser update does not change a game's
 target. Older games keep working without a rebuild. See [starters](sdk-starters.md)
-and [opt-in upgrades](sdk-upgrades.md).
+and [upgrade instructions](sdk-upgrades.md).
 
 ## Support
 
@@ -14,7 +14,13 @@ and [opt-in upgrades](sdk-upgrades.md).
 | Godot Web | Single-player Web export tested with Godot 4.6.3 and matching templates. Use those for the tested path. Version 4.7.2 is documented for the multiplayer preview and remains unverified for target 1. |
 | Infuser Play | Keep all exports of a desktop game on the existing SDK. Linux pipe v1 is experimental and only tested through the acceptance runner. Installed Flatpak and Windows validation are outstanding. |
 | Other adapters | Unity, Rust/wasm, Node, PeerJS and multiplayer-specific bindings keep their existing support levels. No new platform certification. |
-| Existing games | No declaration selects the legacy entry point. A pair of explicit majors without a target keeps preview v1. Both remain accepted. |
+| Existing games | No declaration selects the legacy entry point. A pair of explicit majors without a target keeps preview v1. Both keep launching. The upload policy below applies to new builds. |
+
+The scope of mandatory upgrades is client-only single-player Web, including
+Godot Web. Infuser checks the submitted manifest and complete export. A
+validated native bundle, multiplayer or shared-server declaration, or a
+non-Godot WebAssembly export (Wasm without a Godot pack) stays on its
+existing integration. The editable engine label does not grant an exemption.
 
 Check `GET /api/publisher/capabilities`. A host recommending target 1 returns
 `sdk_contract.status: "stable"`, `recommended_target: 1` inside that object,
@@ -182,7 +188,15 @@ sdk_records = false
    build, excluding private betas. Compare changes in both counters around
    an update. An unmarked launch can also mean an early exit or a game that
    never calls `mark`. These counts cannot replace private catalog replay.
+4. Set `sdk_target_1 = "require"` to advertise `sdk_contract.required_target: 1`
+   alongside the recommendation. Every supported build needs target 1 to
+   publish, including updates and private betas. Owners see the requirement
+   on older games. Existing launches, metadata edits and separate held betas
+   continue normally. Older queued updates wait for replacement or relaxation
+   of the policy. [Explicit rollback](publishing-http.md#sdk-rollback) can
+   still restore a retained build.
 
+Return to `"recommend"` to make upgrades optional again.
 To stop recommendations return to `"accept"`. To pause publication select
 `"off"`. Existing games can still launch. Set `sdk_records = false` to
 return `unavailable` without deleting records. None of these changes needs

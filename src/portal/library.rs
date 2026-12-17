@@ -270,9 +270,16 @@ impl View<'_> {
         {
             card["sdk_update"] = crate::sdk_contract::migration(
                 build.manifest.sdk.as_ref(),
-                desktop.is_some(),
-                card["engine"] == "unity",
+                crate::sdk_contract::target_deferral(
+                    &build.manifest,
+                    build.files.keys().map(String::as_str),
+                ),
             );
+            if p.config().controller.requires_target_1()
+                && card["sdk_update"]["status"] == "available"
+            {
+                card["sdk_update"]["required"] = json!(true);
+            }
         }
         card
     }

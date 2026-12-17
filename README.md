@@ -19,8 +19,9 @@ needed to design or build the game.
 If **Add a game** recommends SDK 1.0, use the [starters](docs/sdk-starters.md)
 for a new Web or single-player Godot Web game.
 For an existing game, open its full Library card as the uploader. If an
-upgrade is available, copy the prompt for your agent. [Upgrades](docs/sdk-upgrades.md)
-are optional. A game can keep its existing SDK.
+upgrade is available, copy the prompt for your agent. The card says when an
+[upgrade](docs/sdk-upgrades.md) is required for your next update.
+Existing games keep running.
 
 When the game is ready, sign in to your Infuser website, click **Add a game**, and
 copy its prompt into the game's existing agent chat. The agent follows the

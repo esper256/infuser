@@ -33,6 +33,10 @@ async function check(failedLoad){
     if(url.origin!==origin)return route.abort();
     const name=decodeURIComponent(url.pathname.slice(1));
     const json=value=>route.fulfill({json:value});
+    // Match the player's same-origin frame so the optional SDK helper
+    // takes the hosted path even for games that also work standalone.
+    if(name==='')return route.fulfill({contentType:'text/html',
+      body:'<script>window.infuserHosted=true</script><iframe id="game" src="/index.html" style="position:fixed;inset:0;width:100%;height:100%"></iframe>'});
     if(name.startsWith('_infuser/sdk/')){
       const key=name.slice('_infuser/sdk/'.length);
       if(!Object.hasOwn(modules,key))return route.abort();
@@ -41,14 +45,15 @@ async function check(failedLoad){
     if(name.startsWith('_infuser/api/v1/')){
       const endpoint=name.slice('_infuser/api/v1/'.length);
       if(endpoint==='context')return json({app_id:'local',player_id:'test',name:'Test',guest:false,manifest,
-        capabilities:{sdk:{capabilities:['identity.v1','cloud_checkpoints.v1','lifecycle.v1']}}});
+        capabilities:{sdk:{capabilities:['identity.v1','saves.v1','cloud_checkpoints.v1','lifecycle.v1']}}});
       if(endpoint==='heartbeat')return json({});
       if(endpoint==='lifecycle/v1/interactive'){interactive=true;return json({status:'accepted'});}
-      if(endpoint.startsWith('cloud/v1/groups/')){
+      const slot=endpoint.startsWith('saves/');
+      if(slot || endpoint.startsWith('cloud/v1/groups/')){
         if(route.request().method()==='GET'){
           reads++;
           if(failedLoad)return route.fulfill({status:503,json:{error:'Simulated unavailable save'}});
-          return json({revision:null,files:{},conflicts:[]});
+          return json(slot?{version:0,data:null}:{revision:null,files:{},conflicts:[]});
         }
         writes++;
         return route.abort();
@@ -61,13 +66,14 @@ async function check(failedLoad){
     return route.fulfill({path:file});
   });
   const marked=page.waitForResponse(r=>r.url()===origin+'/_infuser/api/v1/lifecycle/v1/interactive',{timeout:30000});
-  await Promise.all([marked,page.goto(origin+'/index.html')]);
+  await Promise.all([marked,page.goto(origin+'/')]);
   if(!interactive || errors.length)throw Error('Export failed before interactive. '+errors.join(' '));
-  if(failedLoad && (!reads || writes))throw Error('Expected a checkpoint load with no writes during failed startup.');
-  console.log(failedLoad?'Unavailable checkpoint reached recovery without overwriting progress.':'Reached interactive with a disposable profile.');
+  if(failedLoad && (!reads || writes))throw Error('Expected a save load with no writes during failed startup.');
+  console.log(failedLoad?'Unavailable save reached recovery without overwriting progress.':'Reached interactive with a disposable profile.');
   await page.close();
+  return reads;
 }
 try {
-  await check(false);
-  if(manifest.cloud_saves)await check(true);
+  const reads=await check(false);
+  if(reads || manifest.cloud_saves)await check(true);
 } finally { server.close(); await browser.close(); }
