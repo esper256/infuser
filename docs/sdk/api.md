@@ -25,12 +25,18 @@ Godot games use the [autoload](../engines/godot-web.md) instead.
   can resume, so keep the session alive. Use `sdk.lifecycle` for requests
   from the player.
 
+See [Moonhop's startup and recovery screen](../../examples/moonhop/web/game.js#L55-L84).
+
 ## Progress
 
 | Choose | Read | Write |
 | --- | --- | --- |
 | One JSON value per slot, `saves.v1` | `sdk.saves.load(slot)` returns `{version, data}`. A new slot has version 0 and null data. | `sdk.saves.save(slot, data, version)` returns the new version. On 409, load the competing state and resolve before writing. |
 | Related files, history or binary data, `cloud_checkpoints.v1` | `sdk.cloud.load(group)`, `read` and `history` use declared groups. | `sdk.cloud.commit` writes the entire group. Keep the same payload and commit ID after a lost reply. Use `resolve` for conflicts. |
+
+[Moonhop reads the slot before retrying](../../examples/moonhop/README.md#what-if-the-save-reply-disappears).
+Its single number can only increase, so the game can keep the higher
+unlock after a conflict. Choose a policy that fits your game.
 
 Use the [slot example](../engines/threejs-vite.md#add-cloud-saves-to-the-actual-gameplay-loop)
 or [checkpoint workflow](../cloud-save-design.md#browser-workflow), including
@@ -61,7 +67,14 @@ For other device-local choices, [`sdk.device`](../public-api.md#device-settings)
 offers `get`, `set`, `remove`, `all` and `persisted`. Allow defaults if
 `device_settings.v1` is unavailable. Store progress in saves.
 
+In Moonhop, [prepare and subscribe](../../examples/moonhop/web/game.js#L60-L64)
+before [playing a note](../../examples/moonhop/web/game.js#L22-L32).
+The [mute button](../../examples/moonhop/web/game.js#L86-L90) changes the
+same settings the mixer uses.
+
 ## Controls
+
+[Draw “Press X to jump”](button-prompts.md) · [Inspect the playable game's input loop](../../examples/moonhop/web/controls.js#L36-L54)
 
 `sdk.input.createTracker({onReset})` returns a tracker. Clear the game's held
 actions in `onReset`. In your existing loop, `tracker.sample(pad, seat)`
@@ -73,8 +86,13 @@ receives `{device, seat}` and returns the current `{pad, index, label}` or a
 keyboard or mouse `{label}`. The return value of `bind` removes the binding.
 Use `sdk.input.prompt('jump', {device, seat})` after a remap or device change.
 If there is a prompt, draw `glyph` with `accessibleLabel` or use `text` when
-no image is available. `await sdk.input.rasterize(prompt)` converts a glyph
-to a PNG data URL. Godot uses `Infuser.action_label(action, joypad)`.
+no image is available. An unbound action returns `null`.
+
+`glyph` is a transparent SVG data URL with a 64 × 64 viewBox, or `null`.
+`await sdk.input.rasterize(prompt, size)` returns a square PNG data URL
+(default 64 pixels, integer 16–512) or `null` for an invalid size or missing
+glyph. See [image examples and fallbacks](button-prompts.md#image-formats-and-transparency).
+Godot's [`Infuser.action_label(action, joypad)`](button-prompts.md#godot-web) returns text.
 
 The game decides when to show prompts. See [controls](../game-controls.md)
 for `sdk.gamepads.layout` and `faceButton`, non-standard pads and complete
@@ -93,6 +111,8 @@ Handlers receive `{reason, remaining, signal}` with milliseconds remaining
 and an abort signal. Return `completed`, `declined`, `unsupported` or `failed`.
 Decline a pause if the player already paused. A resume may follow a lost
 pause reply. Resume only a pause owned by Infuser.
+See [Moonhop's pause and resume handlers](../../examples/moonhop/web/game.js#L111-L125)
+and [how it tracks a manual pause](../../examples/moonhop/web/game.js#L93-L95).
 
 ```js
 const off = sdk.lifecycle.onRequest('save_now', async ({signal}) => {
@@ -146,7 +166,8 @@ save, call `void sdk.achievements.reportEarned(['first_lantern'])` or
 | `sdk.bests.report(id, value, {source})` | `{status:"recorded", value}` with the retained minimum or maximum. Use integer units between −2,147,483,647 and 2,147,483,647. |
 
 Use `source: "play"` for a new event and `source: "restore"` when resubmitting
-saved facts. Restore is quiet. The optional helpers return `unavailable`
+saved facts. Restore is quiet. See [Moonhop's saved crossing](../../examples/moonhop/web/progress.js#L30-L35)
+and [quiet restore](../../examples/moonhop/web/progress.js#L15-L18). The optional helpers return `unavailable`
 when the provider is absent, `rejected` for invalid or denied operations,
 and `retryable` for uncertain results. Never erase progress because a read
 is unavailable. Batch restored awards in groups of up to

@@ -7,6 +7,11 @@ Your game still decides what progress means and when the player can act.
 [Player requirements](requirements.md) · [First integration](getting-started.md) ·
 [API reference](api.md) · [Test a build](testing.md) · [Upgrade an existing game](../sdk-upgrades.md)
 
+**Read a complete game.** [Moonhop](../../examples/moonhop/README.md)
+links each player requirement to the code that implements it. For a single
+task, start with [“Press X to jump”](button-prompts.md) or
+[recovering a lost save reply](../../examples/moonhop/README.md#what-if-the-save-reply-disappears).
+
 ## Choose the target
 
 1. **Check every format in the build.** Target 1 is the supported path for
@@ -47,7 +52,7 @@ Start with the player problem. Add the features your game needs. The
 | Recover after a failed save or two devices editing | [Versions, history and conflict choices](../cloud-save-design.md#revisions-conflicts-and-retries) | Keep unsaved work visible and let the player resolve conflicts. |
 | Remember settings on this browser | [Device preferences](api.md#preferences) | Keep device choices separate from progress. |
 | Start quietly and read the UI comfortably | [Mute, gain, text scale, motion and contrast](api.md#preferences) | Apply preferences in the mixer and UI. |
-| Switch controllers or remap buttons | [Input tracking, labels and glyphs](api.md#controls) | Clear held actions, supply bindings and draw prompts. |
+| Switch controllers or remap buttons | [Input tracking](api.md#controls), [labels and glyphs](button-prompts.md) | Clear held actions, supply bindings and draw prompts. |
 | Return from an interruption | [Pause, resume, save and closing requests](api.md#lifecycle) | Respond when safe and save throughout play. |
 | Know the game has started | [Interactive milestone](api.md#lifecycle) | Mark the first usable screen, including recovery. |
 | Recognize accomplishments | [Optional private achievements and personal bests](api.md#records) | Save the facts in your game and report them when available. |

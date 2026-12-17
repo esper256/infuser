@@ -2,6 +2,9 @@
 
 Declare the ways a player can complete your game in its [publisher metadata](game-metadata.md#input-methods). Each entry represents a complete alternative. For a game that needs both a keyboard and a mouse, use `keyboard_mouse`. Use `keyboard` or `mouse` when either works on its own. Declare `touch` after testing on a touch screen.
 
+**Adding a tutorial?** [Show “Press X to jump”](sdk/button-prompts.md)
+with SDK images, sizes, accessible labels, text fallbacks and a Godot example.
+
 ## Do not bind Escape
 
 In a **web export**, provide a pause or back action that works without Escape. In fullscreen the browser uses Escape to exit fullscreen and pointer lock, so the game will not reliably receive it. Infuser's player fullscreens the page around the game and does not use the Keyboard Lock API.
@@ -56,26 +59,10 @@ Use the physical position for the binding and the player's chosen layout for the
 
 For example, a jump bound to button 0 reads **A · Jump**, **× · Jump** or **B · Jump**. If your game changes the logical Confirm binding for Nintendo conventions, update both the action and the displayed prompt. The standard mapping identifies positions. Controller names vary across browsers, adapters and operating systems. Use the supplied layout when hosted. In standalone builds, offer a prompt layout setting or use position names such as **Bottom button**.
 
-A letter or symbol inside a high-contrast outlined circle is enough for a face-button badge. Pair it with the action name. Give symbolic prompts an accessible name such as “Press Cross to jump”, and use shape or text in addition to color. This works with ordinary text, engine UI and local fonts.
-
-For example, this HTML prompt works without an image download. Put the CSS in the game’s stylesheet. When the binding or layout changes, update both the symbol and its accessible name together.
-
-```html
-<p><span class="pad-face" role="img" aria-label="Cross button">×</span> Jump</p>
-```
-
-```css
-.pad-face {
-  display: inline-grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 1.6em;
-  height: 1.6em;
-  border: 0.12em solid currentColor;
-  border-radius: 50%;
-  font: bold 1em/1 system-ui, sans-serif;
-}
-```
+For the Web SDK, [draw the image from the current binding](sdk/button-prompts.md#put-a-prompt-in-the-hud).
+For an engine text label, pair the symbol with the action and give it a
+spoken name such as “Press Cross to jump”. Keep the action readable without
+relying on color.
 
 ## Before publishing
 

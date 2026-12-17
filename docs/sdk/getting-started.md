@@ -4,6 +4,13 @@
 game already uses Infuser, [upgrade in place](../sdk-upgrades.md). Keep
 the game's existing ID and save format.
 
+## Read a complete game
+
+[Moonhop](../../examples/moonhop/README.md) is a playable Web game with
+[controller prompts](button-prompts.md), pause, audio, guest play and a
+versioned JSON save. Follow a crossing from first input through a lost
+save reply, or generate a smaller starter with file checkpoints below.
+
 ## Try a working game
 
 Use a [publisher](../publisher-install.md) with `sdk init`. Pick **one**
@@ -26,7 +33,7 @@ godot --headless --path lantern --export-release Web "$PWD/lantern/export/index.
 infuser sdk check lantern --offline
 ```
 
-[Playtest the export](testing.md) to see Lantern Sprint run. Follow one
+[Playtest the export](testing.md) to check Lantern Sprint startup and recovery. Follow one
 button press through [Web](../../sdk/starter/game.js) or
 [Godot](../../sdk/starter/main.gd). Both save a checkpoint before reporting
 an achievement and a personal best. Replace the sample title, IDs and rules
@@ -94,8 +101,10 @@ Use `await Infuser.prepare_environment()` before audio. Call
 `Infuser.mark("interactive")` when the player can act. Keep calls out of
 per-frame processing. The starter shows the matching save and recovery UI.
 
-For records, see the [Godot starter](../../sdk/starter/main.gd) calls to
-`report_earned` and `report_best`. Keep the same stable IDs between game
+In the Godot starter, follow [preferences and loading](../../sdk/starter/main.gd#L30-L37),
+[conflict handling](../../sdk/starter/main.gd#L38-L54), then [focus, the interactive
+mark and private records](../../sdk/starter/main.gd#L55-L67). For controls,
+see [showing a Jump label from Input Map](button-prompts.md#godot-web). Keep the same stable IDs between game
 code and [record definitions](api.md#records).
 
 ## Finish

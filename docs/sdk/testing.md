@@ -45,6 +45,9 @@ and cannot establish that a real save, device or host works.
 
 ## Play through the requirements
 
+For a known sequence with expected results, try [Moonhop's first lake](../../examples/moonhop/README.md#try-it)
+and compare the [recovery cases](../../examples/moonhop/README.md#what-if-the-save-reply-disappears).
+
 | Exercise | Passing result |
 | --- | --- |
 | Launch fresh, play, save, close and reopen. Repeat on an old save after an update. | The first usable screen marks interactive once. Progress resumes without changing identity. |

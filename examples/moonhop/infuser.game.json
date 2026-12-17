@@ -1,0 +1,16 @@
+{
+  "title": "Moonhop",
+  "orientation": "landscape",
+  "play_modes": ["solo"],
+  "solo_runtime": "client_only",
+  "web_dir": "web",
+  "sdk": {
+    "target": 1,
+    "required_capabilities": ["identity.v1", "saves.v1"],
+    "features": {
+      "achievements.v1": {
+        "items": [{"id": "first_crossing", "name": "Across the moonlit lake"}]
+      }
+    }
+  }
+}
