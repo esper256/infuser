@@ -1,4 +1,6 @@
 //! Agent-facing workflow: an existing web project plus a private connection file.
+pub mod local_node;
+mod sandbox;
 pub mod sdk;
 use crate::{
     artifact::{self, ReuseFile},
@@ -166,6 +168,28 @@ fn http_client(args: &[String], timeout: u64) -> Result<reqwest::Client> {
         client = client.add_root_certificate(reqwest::Certificate::from_pem(&pem)?);
     }
     Ok(client.build()?)
+}
+
+const VITE_EXPORT: &str = "dist";
+
+fn project_engine(project: &Path) -> &'static str {
+    let package: Value = std::fs::read(project.join("package.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(json!({}));
+    if project.join("project.godot").exists() {
+        "godot"
+    } else if project.join("ProjectSettings/ProjectVersion.txt").is_file()
+        || project.join("Assets").is_dir() && project.join("ProjectSettings").is_dir()
+    {
+        "unity"
+    } else if package["devDependencies"]["vite"].is_string()
+        || package["dependencies"]["vite"].is_string()
+    {
+        "vite"
+    } else {
+        "web"
+    }
 }
 
 pub(crate) fn walk(root: &Path, path: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<()> {
@@ -402,23 +426,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     } else {
         json!({})
     };
-    let package: Value = std::fs::read(project.join("package.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or(json!({}));
-    let engine = if project.join("project.godot").exists() {
-        "godot"
-    } else if project.join("ProjectSettings/ProjectVersion.txt").is_file()
-        || project.join("Assets").is_dir() && project.join("ProjectSettings").is_dir()
-    {
-        "unity"
-    } else if package["devDependencies"]["vite"].is_string()
-        || package["dependencies"]["vite"].is_string()
-    {
-        "vite"
-    } else {
-        "web"
-    };
+    let engine = project_engine(&project);
     let (mut manifest, parsed) = authoring_manifest(&settings, &connection.app_id, args)?;
     let title = &parsed.title;
     let mut server = settings.get("server").cloned().unwrap_or(Value::Null);
@@ -608,7 +616,7 @@ pub async fn run(args: &[String]) -> Result<()> {
             for (platform, _) in &native_dirs {
                 ensure!(
                     capabilities["sdk_contract"]["native"][platform]["pipe"] == version,
-                    "This host cannot launch target 1 on {platform}. Publish the Web export or keep the preview SDK."
+                    "This host cannot launch target 1 on {platform}. Keep all exports on the preview SDK."
                 );
             }
         }
@@ -641,7 +649,7 @@ pub async fn run(args: &[String]) -> Result<()> {
             .await
             .context("npm is needed on the game-making machine, not the Infuser server")?;
         ensure!(status.success(), "Vite build failed");
-        project.join("dist")
+        project.join(VITE_EXPORT)
     } else if engine == "godot" {
         let presets=std::fs::read_to_string(project.join("export_presets.cfg")).context("Add a Godot Web export preset, then publish again. The game-making agent can create it; no server/container configuration is needed.")?;
         let mut name = String::new();
@@ -782,7 +790,13 @@ pub async fn run(args: &[String]) -> Result<()> {
         );
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
-    ensure!(files.len() <= limits::FILE_COUNT, "too many exported files");
+    let max_files = capabilities["max_files"]
+        .as_u64()
+        .unwrap_or(limits::FILE_COUNT as u64);
+    ensure!(
+        files.len() as u64 <= max_files,
+        "too many exported files (max_files: {max_files}). Nothing was uploaded."
+    );
     // Use the limits this server already advertised. A higher operator limit
     // must be accepted; a lower one fails here, naming the file, before upload.
     let max_file = capabilities["max_file_bytes"]
@@ -816,6 +830,29 @@ pub async fn run(args: &[String]) -> Result<()> {
             .map(|(name, _)| name.as_str())
             .unwrap_or("none")
     );
+    if let Some(active) = capabilities["sdk_contract"]["active_target"].as_u64() {
+        ensure!(
+            parsed
+                .sdk
+                .as_ref()
+                .and_then(|sdk| sdk.target)
+                .is_some_and(|target| u64::from(target) >= active),
+            "The active game targets SDK level {active}. Restore sdk.target in infuser.game.json before publishing. Nothing was uploaded."
+        );
+    }
+    if capabilities["sdk_contract"]["required_target"] == 1
+        && parsed.sdk.as_ref().and_then(|sdk| sdk.target).is_none()
+        && crate::sdk_contract::target_deferral(
+            &parsed,
+            files.iter().map(|(name, _)| name.as_str()),
+        )
+        .is_none()
+    {
+        anyhow::bail!(
+            "{} Nothing was uploaded.",
+            crate::sdk_contract::TARGET_REQUIRED
+        );
+    }
     let build = format!("b-{}-{}", crate::controller::now(), &secret()[..8]);
     let build_url = format!(
         "{api}/api/publisher/apps/{}/builds/{build}",
@@ -966,7 +1003,11 @@ pub async fn run(args: &[String]) -> Result<()> {
         )
         .await?;
         ensure!(
-            status["sdk_contract"] == sdk.receipt(),
+            sdk.receipt()
+                .as_object()
+                .unwrap()
+                .iter()
+                .all(|(key, value)| status["sdk_contract"].get(key) == Some(value)),
             "the host stored a different SDK declaration for {build}. Stopping before promotion."
         );
     }
@@ -985,7 +1026,8 @@ pub async fn run(args: &[String]) -> Result<()> {
         );
     } else if promotion["state"] == "beta" {
         println!(
-            "Uploaded {title} ({build}). Unpublished beta: only you can see and play it. Publish this build again without --beta when you want everyone to play it."
+            "Uploaded {title} ({build}). Unpublished beta: only you can see and play it. To promote this exact build, POST {{}} to /api/publisher/apps/{}/builds/{build}/publish (docs/publishing-http.md). A fresh CLI publish creates another build.",
+            connection.app_id
         );
     } else {
         println!(

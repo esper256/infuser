@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 
+import {assertV1} from './sdk_v1_contract.mjs';
+
 // Run the same game with a preview host, a dormant provider and a live one.
 export async function pilot({mode,open,transport,memberHeaders,json}) {
   const post = data => ({method:'POST',headers:memberHeaders,body:JSON.stringify(data)});
-  const {app_id,setup_code} = await json('/api/my-games',post({title:'Pilot Race'}));
+  if(mode==='before-require'||mode==='require')return requireJourney({mode,open,transport,json,post,memberHeaders});
+  const {app_id,setup_code,recommended_sdk_target,required_sdk_target} = await json('/api/my-games',post({title:'Pilot Race'}));
   const {token} = await json('/api/publisher/claim',post({app_id,token:setup_code.slice('infuser_setup_'.length)}));
   const headers = {Host:memberHeaders.Host, Authorization:'Bearer '+token, 'Content-Type':'application/json'};
   const base = '/api/publisher/apps/'+app_id+'/builds/';
@@ -22,12 +25,26 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   const manifest = {schema_version:1,app_id,title:'Pilot Race',play_modes:['solo'],solo_runtime:'client_only',
     sdk:{target:1,features}};
   const caps = await json('/api/publisher/capabilities',{headers});
+  assert.equal(recommended_sdk_target,caps.sdk_contract?.recommended_target);
+  assert.equal(required_sdk_target,undefined);
+  assert.equal(caps.sdk_contract?.required_target,undefined);
+  assert.equal(caps.max_files,8192);
   if (mode === 'preview') {
     assert.ok(!('sdk_contract' in caps));
     assert.equal((await call('PUT','one',{manifest})).status,422);
     return;
   }
+  assert.equal(caps.sdk_contract.status,'stable');
   assert.equal(caps.sdk_contract.targets[0].target,1);
+  assert.equal(caps.sdk_contract.native['linux-x86_64'].status,'preview');
+  if(mode==='dormant')assert.equal(caps.sdk_contract.recommended_target,undefined);
+  // Retain a preview build to exercise deliberate and accidental downgrades.
+  const preview = {...manifest,sdk:{major:1,api_major:1}};
+  await ok('PUT','previous',{manifest:preview});
+  await ok('PUT','previous/files/index.html','<!doctype html>Preview');
+
+  await ok('POST','previous/publish',{});
+
   async function stage(id) {
     await ok('PUT',id,{manifest});
     await ok('PUT',id+'/files/index.html','<!doctype html><script type=module src="/_infuser/sdk/v1.js"></script>');
@@ -39,29 +56,37 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   }
   const receipt = await stage('one');
   await ok('POST','one/publish',{beta:true});
-  const launch = async (guest=false,member='admin') => {
-    const {context,sdk} = await open(guest,'current',null,app_id,member);
+  const launch = async (guest=false,member='admin',beta=false) => {
+    const {context,sdk} = await open(guest,'current',null,app_id,member,beta);
+    await assertV1(sdk,context,mode==='active' && !guest);
     assert.ok(!JSON.stringify(context).includes('Secret champion'));
     assert.equal(sdk.supports('achievements.v1'),mode==='active' && !guest);
     assert.equal((await sdk.lifecycle.mark('interactive')).status,'accepted');
     assert.equal((await sdk.lifecycle.mark('interactive')).status,'accepted');
     return sdk.Infuser;
   };
-  let game = await launch();
+  const starts=async()=>(await json('/api/operator/health',{headers:memberHeaders})).sdk_starts;
+  let game = await launch(false,'admin',true);
+  assert.deepEqual(await starts(),[],'private beta launches are excluded');
   const active = mode==='active';
   const play = () => game.achievements.reportEarned(['forest_win']);
   assert.equal((await play()).status,active?'recorded':'unavailable');
   await game.leave();
   await ok('POST','one/publish',{});
   const library = await json('/api/library',{headers:memberHeaders});
-  assert.deepEqual(library.apps.find(game=>game.id===app_id).sdk_update,
-    {status:'current',from:'1.0',current:'1.0'});
+  const card=library.apps.find(game=>game.id===app_id);
+  assert.deepEqual(card.sdk_update,caps.sdk_contract.recommended_target===1
+    ? {status:'current',from:'1.0',current:'1.0'} : undefined);
   assert.deepEqual((await ok('GET','one')).sdk_contract,receipt);
   game = await launch();
+  assert.deepEqual(await starts(),[{build:app_id+'/one',launches:1,interactive:1}],'duplicate marks count once');
   const list = () => game.achievements.list();
   assert.deepEqual(await list(),active?{status:'ok',ids:[]}:{status:'unavailable'});
   assert.deepEqual(await game.achievements.reportEarned([]),{status:'skipped'});
-  await game.saves.save('progress',{medals:['forest_win']},0);
+  assert.deepEqual(await game.saves.load('progress'),{version:0,data:null});
+  assert.deepEqual(await game.saves.save('progress',{medals:['forest_win']},0),{version:1});
+  assert.deepEqual(await game.saves.load('progress'),{version:1,data:{medals:['forest_win']}});
+  await assert.rejects(game.saves.save('progress',{},0),e=>e.status===409);
   if (active) {
     assert.equal((await game.achievements.reportEarned(['start','unknown'])).status,'rejected');
     assert.deepEqual((await list()).ids,[]);
@@ -100,7 +125,7 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   if (active && process.env.INFUSER_SDK_BROWSER==='1') {
     const {browserJourney} = await import('./target_browser.mjs');
     const {url} = await json('/api/apps/'+app_id+'/launch',post({}));
-    await browserJourney(url,transport);
+    await browserJourney(url,transport,example=>starterLaunch(json,post,memberHeaders.Host,example));
     game = await launch();
     assert.deepEqual((await game.saves.load('exit')).data,['save_now','closing']);
     await game.leave();
@@ -108,4 +133,171 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   features['bests.v1'].items[0].rules = 2;
   await stage('changed');
   assert.equal((await call('POST','changed/publish',{})).status,409);
+  const legacy={...manifest};delete legacy.sdk;
+  await ok('PUT','legacy',{manifest:legacy});
+  await ok('PUT','legacy/files/index.html','<!doctype html>Legacy');
+  for (const id of ['previous','legacy']) {
+    const rejected=await call('POST',id+'/publish',{});
+    assert.equal(rejected.status,409);
+    assert.match((await rejected.json()).error,/allow_sdk_downgrade/);
+  }
+  assert.equal((await call('POST','legacy/publish',{allow_sdk_downgrade:true})).status,409);
+  const activeBuild=async()=>(await json('/api/library',{headers:memberHeaders})).apps.find(g=>g.id===app_id).build;
+  assert.equal(await activeBuild(),'one');
+  features['bests.v1'].items[0].rules=1;
+  const awards=features['achievements.v1'].items;
+  awards[0].name='Corrected label';
+  await stage('edit');await ok('POST','edit/publish',{});
+  awards.shift();
+  await stage('retire');await ok('POST','retire/publish',{});
+  awards.push({id:'forest_win',name:'Beat the desert'});
+  await stage('reuse');
+  const reassigned=await call('POST','reuse/publish',{});
+  assert.equal(reassigned.status,409);
+  assert.match((await reassigned.json()).error,/retired/);
+  assert.equal(await activeBuild(),'retire');
+  await ok('POST','one/publish',{});
+  assert.equal(await activeBuild(),'one');
+  if (active) {
+    game=await launch();
+    assert.deepEqual((await list()).ids,['forest_win','start']);
+    await game.leave();
+  }
+  await ok('POST','previous/publish',{allow_sdk_downgrade:true});
+  assert.equal(await activeBuild(),'previous');
+}
+
+// The test controls the publisher binary and the local transport. No author
+// credentials, external hostname or project directory are accepted.
+async function starterLaunch(json,post,Host,example) {
+  const {execFileSync}=await import('node:child_process');
+  const {cp,mkdtemp,readFile,readdir,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const root=await mkdtemp(join(tmpdir(),'infuser-starter-'));
+  try {
+    if (example === 'moonhop') {
+      await cp(new URL('../../examples/moonhop/',import.meta.url),root,{recursive:true});
+    } else {
+      execFileSync(process.env.INFUSER_TEST_PUBLISHER,['sdk','init',root,'--engine','web','--target','1']);
+      if(!process.env.SDK_TEST_PHASE)await checkHostedSlot(root);
+    }
+    const {title,play_modes,sdk,cloud_saves}=JSON.parse(await readFile(join(root,'infuser.game.json')));
+    const {app_id,setup_code}=await json('/api/my-games',post({title}));
+    const {token}=await json('/api/publisher/claim',post({app_id,token:setup_code.slice('infuser_setup_'.length)}));
+    const headers={Host,Authorization:'Bearer '+token,'Content-Type':'application/json'};
+    const base='/api/publisher/apps/'+app_id+'/builds/starter';
+    const manifest={schema_version:1,app_id,title,play_modes,solo_runtime:'client_only',sdk,cloud_saves};
+    await json(base,{method:'PUT',headers,body:JSON.stringify({manifest})});
+    for(const name of await readdir(join(root,'web'))) {
+      await json(base+'/files/'+name,{method:'PUT',headers,body:await readFile(join(root,'web',name))});
+    }
+    await json(base+'/publish',{method:'POST',headers,body:'{}'});
+    return async (guest=false)=>(await json('/api/apps/'+app_id+'/launch',post({guest}))).url;
+  } finally { await rm(root,{recursive:true,force:true}); }
+}
+
+// A standalone-capable game must see the hosted frame during --playtest.
+// Require the actual empty-slot shape on one run and the outage on the other.
+async function checkHostedSlot(root) {
+  const {execFileSync}=await import('node:child_process');
+  const {mkdir,writeFile,copyFile}=await import('node:fs/promises');
+  const dir=root+'/slots';
+  await mkdir(dir+'/web',{recursive:true});
+  await writeFile(dir+'/infuser.game.json',JSON.stringify({title:'Slot',play_modes:['solo'],web_dir:'web',
+    sdk:{target:1,required_capabilities:['identity.v1','saves.v1']}}));
+  await copyFile(new URL('../../sdk/optional.js',import.meta.url),dir+'/web/optional.js');
+  await writeFile(dir+'/web/index.html',`<script type="module">
+    import {connectInfuser} from './optional.js';
+    const sdk=await connectInfuser();
+    if(!sdk?.supports('saves.v1'))throw Error('Not a hosted slot game');
+    try{
+      const slot=await sdk.saves.load('progress');
+      if(slot.data!==null||slot.version!==0)throw Error('Invalid slot');
+    }catch(error){if(error.status!==503)throw error;}
+    await sdk.lifecycle.mark('interactive');
+  </script>`);
+  const output=execFileSync(process.env.INFUSER_TEST_PUBLISHER,
+    ['sdk','check',dir,'--offline','--playtest'],{encoding:'utf8'});
+  assert.match(output,/Reached interactive/);
+  assert.match(output,/Unavailable save reached recovery/);
+}
+
+// Restart the same disposable catalog under strict admission, retaining the
+// publisher credential and a real player's legacy save across the restart.
+async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
+  const fs=await import('node:fs/promises');
+  const file=process.env.INFUSER_TEST_ROOT+'/test-connection.json';
+  const setup=await json('/api/my-games',post({title:mode==='require'?'New Race':'Old Race'}));
+  const reserve=async()=>{
+    const {app_id,setup_code}=setup;
+    const {token}=await json('/api/publisher/claim',post({app_id,token:setup_code.slice('infuser_setup_'.length)}));
+    return {app_id,token};
+  };
+  const client=({app_id,token})=>{
+    const headers={Host:memberHeaders.Host,Authorization:'Bearer '+token,'Content-Type':'application/json'};
+    const root='/api/publisher/apps/'+app_id+'/builds/';
+    const stage=async(id,sdk)=>{
+      const manifest={schema_version:1,app_id,title:app_id,play_modes:['solo'],solo_runtime:'client_only',sdk};
+      await json(root+id,{method:'PUT',headers,body:JSON.stringify({manifest})});
+      await json(root+id+'/files/index.html',{method:'PUT',headers,body:'<!doctype html>Race'});
+    };
+    const publish=async(id,body={},expected=200)=>{
+      const r=await transport(root+id+'/publish',{method:'POST',headers,body:JSON.stringify(body)});
+      const result=await r.json();
+      assert.equal(r.status,expected,JSON.stringify(result));
+      if(expected===422)assert.match(result.error,/sdk-upgrades.md/);
+      return result;
+    };
+    return {stage,publish,headers};
+  };
+  if(mode==='before-require'){
+    const saved=await reserve();
+    await fs.writeFile(file,JSON.stringify(saved),{mode:0o600});
+    const {stage,publish}=client(saved);
+    await stage('earlier');await publish('earlier');
+    await stage('old');await publish('old');
+    await stage('private');await publish('private',{beta:true});
+    await stage('held');await publish('held',{beta:true});
+    const {sdk}=await open(false,false,null,saved.app_id);
+    await sdk.saves.save('progress',{points:21},0);await sdk.leave();
+    return;
+  }
+  assert.equal(setup.required_sdk_target,1);
+  assert.equal(setup.recommended_sdk_target,1);
+  const fresh=client(await reserve());
+  await fresh.stage('old');
+  await fresh.publish('old',{},422);
+  await fresh.stage('new',{target:1});
+  await fresh.publish('new');
+  const saved=JSON.parse(await fs.readFile(file));
+  const {stage,publish,headers}=client(saved);
+  const card=async()=>(await json('/api/library',{headers:memberHeaders})).apps.find(g=>g.id===saved.app_id);
+  const caps=await json('/api/publisher/capabilities',{headers});
+  assert.equal(caps.sdk_contract.required_target,1);
+  assert.equal((await card()).sdk_update.required,true);
+  await json('/api/publisher/apps/'+saved.app_id+'/metadata',{method:'PATCH',headers,
+    body:JSON.stringify({description:'Still playable'})});
+  assert.equal((await card()).description,'Still playable');
+  await stage('preview',{major:1,api_major:1});
+  for(const body of [{},{beta:true},{allow_sdk_downgrade:true}])await publish('preview',body,422);
+  assert.equal((await card()).build,'old');
+  for(const version of [false,'current']){
+    if(version){
+      await stage('upgrade',{target:1});
+      await publish('upgrade');
+      assert.equal((await card()).sdk_update.status,'current');
+      assert.equal((await card()).beta.build,'held','a routine upgrade leaves the previous beta intact');
+    }
+    const {sdk}=await open(false,version,null,saved.app_id);
+    assert.deepEqual((await sdk.saves.load('progress')).data,{points:21});
+    await sdk.leave();
+  }
+  const unverified=await publish('earlier',{allow_sdk_downgrade:true},422);
+  assert.match(unverified.error,/recorded as live/);
+  await publish('private',{allow_sdk_downgrade:true},422);
+  assert.equal((await card()).build,'upgrade');
+  await publish('old',{},422);
+  await publish('old',{allow_sdk_downgrade:true});
+  assert.equal((await card()).build,'old');
 }

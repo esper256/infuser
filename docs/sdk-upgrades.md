@@ -1,26 +1,29 @@
 # Upgrade an existing game to SDK 1.0
 
-Keep the published game's identity, supported formats and save history.
-Start with a clean working tree and read the current project's manifest.
-Run `infuser sdk init . --engine web --target 1` (or `--engine godot`)
-for a proposed declaration. A target change is a separate migration. A
-routine update should keep the game's existing declaration.
+Check [which builds require an upgrade](sdk/README.md#choose-the-target)
+first. Keep the published game's identity, supported formats and save
+history. Compare the project with the active build. Review the
+[player requirements](sdk/requirements.md) even if the import stays the same.
+Run `infuser sdk init . --engine web --target 1` (or `--engine godot`) to
+preview the declaration without changing your project.
 
-Compare with a [starter](sdk-starters.md) in another directory. Never copy
+Compare with a [starter](sdk/getting-started.md) in another directory. Never copy
 the sample game's checkpoint IDs into an existing game. Check an old save
-and retry after a failed load, then test in a private beta before promotion.
+and retry after a failed load. Use disposable data for these checks.
 
-In the Library, open the game's full card under the profile that owns the
-upload. Expand **SDK update available** and copy the upgrade prompt. It
-describes the displayed build. Check any separate private beta before editing.
-Credits or group administration alone do not grant this access. The prompt
-contains no setup code, token or player data.
+If you already have the game's saved connection, use it directly. You
+don't need another prompt, setup code or player login. Verify the build
+ID in publisher metadata and read that build's manifest before editing.
+
+An uploader starting a new agent session can expand the SDK section on
+the full Library card and copy the upgrade prompt. It describes the
+displayed build and contains no setup code, token or player data.
 
 ## Legacy to 1.0
 
 A missing `sdk` means Legacy. Find the legacy script tag, imports, engine
 bridge and any copied helpers. Replace them with a single versioned runtime
-import as shown in [SDK versioning](sdk-versioning.md). Wait for `ready`
+import as shown in [Web startup](sdk/getting-started.md#connect-a-web-game). Wait for `ready`
 before loading progress. Keep the game's existing save API. A slot save does
 not become a checkpoint just because the target changed. Add an `sdk`
 object with `"target": 1` and only the required capabilities, such as
@@ -35,21 +38,14 @@ Do not add achievements, new permissions or a save migration just to upgrade.
 
 ## Verify either upgrade
 
-1. Confirm the intended installation supports target 1. Compare the existing
-   project against the published build and keep every launch format. For
-   Godot, update the complete add-on together. Linux target 1 requires the
-   Play pipe and a compatible player. Keep Windows and Unity projects on
-   their existing path until those adapters are verified. Never drop an
-   export to pass admission.
-2. Mark interactive when the player can act, including a recovery choice.
-   Load known old progress. On unavailable, conflict or newer schema, block
-   writes until resolved. Retry uncertain writes with the same ID and payload.
-   Keep feature IDs, best rules, save paths and multiplayer protocols stable.
-3. Rebuild each export. Run `infuser sdk check . --offline` and
-   `infuser sdk check . --credentials .local/GAME.credentials.json`.
-   Exercise real controls, guest play, reconnect and save recovery. Use
-   disposable copies of old saves. Test imports from the hosted game.
-4. Ask the uploader before publishing. Use the same app ID and a private
-   beta where supported. Check the target receipt, then verify promoted
-   behavior and the owner's card. Retain the previous export and a compatible
-   save reader. Older games remain playable if the upgrade is postponed.
+1. Preserve the existing save API, paths, feature IDs, rules and formats.
+   For Godot, update the complete add-on together. Never drop an export to
+   pass admission.
+2. Check the [first usable screen and recovery behavior](sdk/requirements.md#during-play).
+   Existing preview games also need the interactive mark.
+3. Rebuild and [check the actual exports](sdk/testing.md). Load disposable
+   copies of old saves. Verify that an older reader refuses a newer schema
+   and that a lost commit reply leaves progress recoverable.
+4. Publish when authorized, using the same app ID. Check the [target receipt](public-api.md#target-receipt),
+   promoted behavior and the owner's card. Retain the previous export and
+   a compatible save reader. An older game remains playable until updated.

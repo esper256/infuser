@@ -1,10 +1,10 @@
-// Appended to v1.js only by pilot hosts. No new eager imports for older games.
+// Shared v1 module. Target 1 services are discovered from the launch context.
 let discovery;
 const inFlight = new Set();
 sessionDenials.addEventListener('denied', () => {
   for (const controller of inFlight) controller.abort();
 });
-ready.then(context => { discovery = context.capabilities?.sdk; }, () => {});
+startup.push(context => { discovery = context.capabilities?.sdk; });
 export function supports(name) {
   return !stopped && discovery?.capabilities?.includes(name) === true;
 }
@@ -47,10 +47,10 @@ export const bests = Object.freeze({
 });
 const handlers = new Map();
 const actions = ['pause','resume','save_now','closing'];
-ready.then(context => {
+startup.push(context => {
   const launch = context.diagnostic_launch;
   if (!launch || !window.parent || window.parent === window || context.manifest?.sdk?.target !== 1) return;
-  let latest = 0;
+  let latest = 0, visibilityPause;
   window.addEventListener('message', async event => {
     if (stopped || event.source !== window.parent || event.origin !== location.origin) return;
     const data = event.data;
@@ -61,12 +61,25 @@ ready.then(context => {
     const remaining = data.deadline - Date.now();
     if (!Number.isFinite(remaining) || remaining <= 0 || remaining > 5000) return;
     latest = data.id;
+    // A background tab can lose a reply after actually pausing. Pair
+    // visibility requests locally, even if the parent timed out.
+    const visibility = data.reason === 'visibility';
     const handler = handlers.get(data.kind);
     let status = 'unsupported';
     if (handler) {
       const signal = AbortSignal.timeout(remaining);
       try {
-        status = await handler({reason:data.reason, remaining, signal});
+        if (visibility && data.kind === 'resume') {
+          const pause = visibilityPause;
+          visibilityPause = undefined;
+          if (await pause !== 'completed') status = 'declined';
+          else if (!stopped && !signal.aborted && Date.now() < data.deadline)
+            status = await handler({reason:data.reason, remaining:data.deadline-Date.now(), signal});
+        } else {
+          const result = handler({reason:data.reason, remaining, signal});
+          if (visibility && data.kind === 'pause') visibilityPause = result;
+          status = await result;
+        }
         if (!['completed','declined','unsupported','failed'].includes(status)) status = 'failed';
       } catch { status = 'failed'; }
       if (signal.aborted || stopped || Date.now() >= data.deadline) return;
@@ -74,7 +87,7 @@ ready.then(context => {
     window.parent.postMessage({type:'infuser-request-result',launch,id:data.id,status},location.origin);
   });
   window.parent.postMessage({type:'infuser-requests-ready',launch},location.origin);
-}, () => {});
+});
 export const lifecycle = Object.freeze({
   onRequest(kind, handler) {
     if (!actions.includes(kind) || typeof handler !== 'function') throw new TypeError('Invalid lifecycle handler');

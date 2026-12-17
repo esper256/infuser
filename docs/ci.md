@@ -50,6 +50,12 @@ Infuser Play platforms. It publishes a complete `build-<commit>` release with
 same-commit binaries, installers, manifests and checksums. Existing updater URLs
 and installer aliases are retained. No Mac job is on this critical path.
 
+The amd64 build runs the [SDK changeover](../tests/sdk_changeover.sh)
+with Chromium before packaging. A failure blocks the entire release.
+This checks frozen public fixtures and a generated Web starter. The
+[Godot export pair](developer-testing.md#native-godot) and private catalog
+replay remain separate checks.
+
 Each server release also gets a changelog of the merged pull requests and
 commits since the previous `build-<sha>`. The text is the GitHub release
 notes and a `changelog.json` asset. It is compiled into the server binary

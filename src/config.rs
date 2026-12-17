@@ -43,6 +43,9 @@ pub struct Settings {
     /// Private publication fixture archive; zero disables capture.
     pub publish_capture_mb: u64,
     pub cloud_save_budget_mb: u64,
+    /// Readers stay available even when new target 1 publications are disabled.
+    pub sdk_target_1: TargetRollout,
+    pub sdk_records: bool,
     pub turn: Option<Turn>,
     /// Optional private PeerServer listener on IPv4 loopback; never a public port.
     pub peerjs_port: Option<u16>,
@@ -88,6 +91,37 @@ pub struct Turn {
     pub socket: Option<PathBuf>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetRollout {
+    #[default]
+    Off,
+    Accept,
+    Recommend,
+    Require,
+}
+
+impl Settings {
+    pub fn accepts_target_1(&self) -> bool {
+        self.sdk_target_1 != TargetRollout::Off
+    }
+
+    pub fn recommends_target_1(&self) -> bool {
+        matches!(
+            self.sdk_target_1,
+            TargetRollout::Recommend | TargetRollout::Require
+        )
+    }
+
+    pub fn requires_target_1(&self) -> bool {
+        self.sdk_target_1 == TargetRollout::Require
+    }
+
+    pub fn sdk_records_enabled(&self) -> bool {
+        self.sdk_records
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -112,6 +146,8 @@ impl Default for Settings {
             content_budget_mb: 2048,
             publish_capture_mb: 0,
             cloud_save_budget_mb: 512,
+            sdk_target_1: TargetRollout::Off,
+            sdk_records: false,
             turn: None,
             peerjs_port: None,
             voice: None,

@@ -17,14 +17,23 @@ and project constraints. It does not grant access to their Google account, the
 Infuser host, or other users' games. Keep content family-friendly and follow
 [Content and community](#content-and-community) throughout.
 
+**SDK 1.0** · [What Infuser provides and which games qualify](sdk/README.md) ·
+[What your game must do and why](sdk/requirements.md) ·
+[First integration](sdk/getting-started.md) · [API](sdk/api.md) ·
+[Offline sandbox](sdk/sandbox.md) · [Testing](sdk/testing.md) · [Upgrades](sdk-upgrades.md)
+
+**Examples** · [Moonhop in JavaScript](../examples/moonhop/README.md) ·
+[Play Pearl Drift offline in Godot](../examples/pearl-drift/README.md) ·
+[Draw “Press X to jump” with the right controller image](sdk/button-prompts.md)
+
 ## How to use these pages
 
 **This page is your main checklist.** Follow these five steps in order:
 
 1. [Connect once](#connect-once): save the publishing connection before its setup
    code expires, so the user will not need another code for each update.
-2. [Choose the integration](#choose-the-integration): read and apply the matching
-   recipe to adapt the existing game. Then return here for step 3.
+2. [Choose the SDK](#choose-the-sdk-before-editing) before adapting the
+   game with its [engine recipe](#choose-the-integration).
 3. [Explicit play modes](#explicit-play-modes): confirm Infuser knows how the game
    actually runs, so it launches the right services and joins the right players.
 4. [Saves and presentation](#saves-and-presentation): protect progress and guest
@@ -62,14 +71,25 @@ keeps updates attached to the same game and its existing progress.
    Reuse this file for updates. If the code expires, use **Refresh code** for the
    same app; do not reserve another game.
 4. Read `GET /api/publisher/capabilities` with the connection's bearer token.
-   Compare the expected export's largest file, total bytes and file count against the advertised upload limits before integration. Require only capabilities this installation offers. An optional service may be offline if the host accepts its declaration and the game handles unavailability. Never give a game its
+   Compare the expected export with `max_file_bytes`, `max_build_bytes` and `max_files` when advertised. Require only capabilities this installation offers. An optional service may be offline if the host accepts its declaration and the game handles unavailability. Never give a game its
    publishing credential or the operator's control token.
 
 The connection already assigns the user's private group. Do not ask for a group
 ID or put one in the manifest. Infuser scopes games, players, and saves for you.
 
-**Next:** choose the integration below using the actual project and the server's
-advertised capabilities.
+**Next** · Choose the SDK for this project and host.
+
+## Choose the SDK before editing
+
+Use the [target selection table](sdk/README.md#choose-the-target) with the
+host response and **all** exports. On updates compare the active build
+with the project. Follow the [upgrade guide](sdk-upgrades.md) if a migration
+is required or requested.
+
+For target 1, read the [player requirements](sdk/requirements.md) first.
+Use the [integration guide](sdk/getting-started.md) and
+[API reference](sdk/api.md) alongside the engine recipe. Keep the
+existing gameplay and supported formats.
 
 ## Choose the integration
 
@@ -89,7 +109,7 @@ it is complete rather than repeating the work.
 | Bevy web, single-player wasm | [Build and publish](engines/bevy.md), then [Rust/wasm saves](engines/rust-wasm.md). Untested recipe. No Rust crate or native Bevy support. |
 | Godot Web and Infuser Play, or desktop only (client-only single-player) | [Publish Web and Infuser Play together](engines/godot-native.md#publish-web-and-infuser-play-together) using one game ID and one publish command |
 
-Godot and PeerJS adapters are previews with the limitations in their recipes.
+Godot multiplayer and PeerJS adapters remain previews with the limitations in their recipes.
 Unity hosting and its JavaScript bridge have tests; the C# adapter is experimental
 until a compiled Unity game passes acceptance. Read that recipe's limits before promising support.
 Managed Node hosting and dedicated sessions are implemented and tested. Check this
@@ -97,13 +117,6 @@ installation's `server_packaging` capability for source packaging, and
 `sessions.v1` plus `connections.websocket.v1` for the dedicated-session adapter.
 Older installations may offer hosting without these session features; check live
 capabilities before using them.
-
-For new production integrations, declare [SDK/API major 1 and required capabilities](sdk-versioning.md)
-in `infuser.game.json`. Import exactly `/_infuser/sdk/v1.js` in hosted play.
-Infuser adds the selected module to the hosted page. Remove stale legacy tags
-when migrating and avoid query strings that would initialize a second copy.
-Keep the existing declaration on ordinary updates. Major 1 remains in preview.
-Target 1, achievements and personal bests are [pilot only](sdk-versioning.md#target-1-pilot).
 
 ## Explicit play modes
 
@@ -164,7 +177,7 @@ exporting or networking. If you already implemented them, check that they match
 the game's real behavior. Prepare listing text now; save metadata after publishing
 in step 5, when the game has a published build.
 
-Wire saves into real load/checkpoint operations. Use conditional writes and show
+For games with persistent progress, wire saves into real load/checkpoint operations. Use conditional writes and show
 conflicts without discarding either version. For related JSON or binary files, use
 [declared checkpoints](cloud-save-design.md). Guest launches must start empty and
 never import or overwrite the owner's progress. Infuser supplies the isolated
@@ -259,6 +272,10 @@ like `"unknown"`. Do not guess the model name. On updates, read existing
 
 ## Publish and verify
 
+Before a target 1 upload, [check the built files and play through the
+requirements](sdk/testing.md). A valid manifest alone cannot confirm
+startup, controls or safe saves.
+
 Make the completed integration available to the user. Use the connection from
 step 1 and the publish command from your engine recipe. The CLI and HTTP recipe
 are alternative upload methods; choose one. Do not create a second game or publish
@@ -305,8 +322,7 @@ metadata with the publisher credential. Confirm the intended build is active or
 queued, and that the title, tags, description, and art request/cover are correct.
 Successful publication is enough to hand the game back to its player; lack of a
 Google login is **not a publishing blocker**. Do not stop after uploading files:
-complete publication and check its result. Publishing without `--beta` behaves
-exactly as it does today. Only admins can play `--preview`
+complete publication and check its result. A normal publish leaves a separate beta alone. Only admins can play `--preview`
 publications; do not hide a user's game from them by using it. Queued updates wait
 for active rooms or the running backend to finish; do not describe them as live yet.
 
@@ -362,9 +378,10 @@ is visible only to the uploader until promotion. Saving them during an update
 beta changes the live game immediately. Publish the build when
 the new version itself should go live.
 
-Publish that same build again without `--beta` to make it a normal public
-update (`state` `published` or `queued`). Publishing a newer build to live
-automatically clears an older held beta. Discard it with
+To promote the tested build, [POST to its publish route](publishing-http.md#upload-and-publish)
+without `beta`. A fresh CLI publish makes a different build and leaves the
+existing beta and its saves intact. Only upload with `--beta` when the
+uploader wants to create or replace a beta. Discard it with
 `DELETE /api/publisher/apps/APP/beta`. Discarding a brand-new beta removes it
 from the Library. Discarding a beta of a published game leaves the live build
 alone.
@@ -389,6 +406,7 @@ create returns 413. Delete one with
 `DELETE /api/publisher/apps/APP/builds/BUILD`, then create the build again.
 
 “Update it on Infuser” means build and publish with the same connection and app ID.
+[Check the host's SDK requirement](#choose-the-sdk-before-editing) first.
 Keep the export complete and unchanged during publication. The CLI automatically
 [reuses matching files](public-api.md#reuse-unchanged-files) on supporting hosts,
 including on repeated beta uploads. Omitted files disappear from the new build.

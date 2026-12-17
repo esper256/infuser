@@ -255,6 +255,7 @@ impl Platform {
                             build: latest.build.clone(),
                             listed: latest.listed,
                             queued_at: now(),
+                            allow_sdk_downgrade: false,
                         },
                     );
                 } else {

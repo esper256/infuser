@@ -30,11 +30,12 @@ async function joinFromLibrary(context,avatar=false){
   await main.addLocatorHandler(main.locator('#profile-dialog[open]'),()=>main.getByLabel('Close profile picture picker',{exact:true}).click(),{times:1});
   await main.goto(origin+'/library');
   let menu=main;
-  if(avatar){await main.getByLabel('River · online',{exact:true}).click();}
+  if(avatar){await main.getByLabel('River · Online',{exact:true}).click();}
   else{
     await main.getByRole('button',{name:'About Dedicated Server Lab',exact:true}).click();
     menu=main.getByRole('dialog',{name:'Dedicated Server Lab',exact:true});
     await menu.getByLabel('Play options for Dedicated Server Lab',{exact:true}).click();
+    menu=menu.locator('.play-menu-items');
   }
   const next=context.waitForEvent('page');
   await menu.getByRole('button',{name:avatar?'Join Dedicated Server Lab':'Join River',exact:true}).click();

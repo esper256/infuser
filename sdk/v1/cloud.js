@@ -1,5 +1,5 @@
 import {sessionFetch} from './session-fetch.js';
-// Experimental cloud checkpoint wire format v1. Overall SDK 1.0 is not yet frozen.
+// Cloud checkpoint wire format v1.
 export class CloudSaveError extends Error {
   constructor(message, code, status) { super(message); this.name='CloudSaveError'; this.code=code; this.status=status; }
 }

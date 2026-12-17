@@ -6,10 +6,10 @@ records. Record the build, environment and observed results when closing a gap.
 
 ## Before declaring support
 
-Follow the [SDK release gates](sdk-contract.md#proposed-10-release-gates).
-The [SDK 1.0 plan](sdk-1-plan.md#evidence-needed-for-each-claim) separates
+Follow the [SDK release gates](sdk-contract.md#sdk-release-gates).
+The [SDK acceptance matrix](development/sdk-release.md#evidence-needed-for-each-claim) separates
 core requirements from platform and adapter certification. Run the
-[compatibility checks](sdk-1-plan.md#continuous-compatibility-testing) on
+[compatibility checks](development/sdk-release.md#continuous-compatibility-testing) on
 isolated copies. A fixture alone cannot establish device support.
 
 | Area | Missing evidence | How to test |
@@ -19,7 +19,7 @@ isolated copies. A fixture alone cannot establish device support.
 | PeerJS | An existing user's game with the adapter | [PeerJS tests](developer-testing.md#peerjs) |
 | Godot web and WebRTC | Windows browsers, physical laptop sleep and full-duration TURN renewal | [Web example](developer-testing.md#godot-web-example) |
 | Unity Web | Unity 6.3 LTS IL2CPP build, callbacks, stripping, saves, guests, relay and an existing game | [Unity checks](developer-testing.md#unity-web-foundation) |
-| Infuser Play | Physical Windows installation, browser login handoff, cache and guest saves | [Windows checklist](developer-testing.md#windows-handoff-checklist) |
+| Infuser Play | Physical Windows installation, browser login handoff, cache and guest saves | [Windows checklist](developer-testing.md#windows-handoff-checklist-deferred) |
 
 ## Design before expanding
 
@@ -33,10 +33,8 @@ isolated copies. A fixture alone cannot establish device support.
   and visit progress. See [game URLs](game-urls.md).
 - Evaluate more server recipes after independent Node acceptance. Native
   multiplayer needs its own study. Bevy remains paused.
-- Pilot [awards and personal bests](sdk-1-plan.md#achievement-and-score-rules)
-  with real storage, disposable beta records and unchanged compiled games.
-- Prove the [Play pipe](sdk-1-plan.md#native-sdk-transport) for SDK requests
-  on Windows and Linux. Keep gameplay on the game’s own connection.
+- Verify the [Play pipe](development/sdk-release.md#linux-play-binding) for SDK requests
+  on Windows and in the installed Linux Flatpak. Keep gameplay on the game’s own connection.
 - Use [load measurements](developer-testing.md#publishing-and-recovery-under-load)
   before replacing the catalog, authentication path or Docker client. Revisit
   resource and backup allocation when another project shares the host.

@@ -130,14 +130,70 @@ fn sdk_starter_checks_the_export_and_leaves_existing_projects_alone() {
 }
 
 #[test]
+fn sdk_check_uses_vite_output_and_respects_explicit_directories() -> std::io::Result<()> {
+    let binary = env!("CARGO_BIN_EXE_infuser-publisher");
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path();
+    let check = ["sdk", "check", ".", "--offline"];
+    std::fs::write(
+        project.join("package.json"),
+        r#"{"dependencies":{"vite":"1"}}"#,
+    )?;
+    std::fs::write(project.join("index.html"), "source")?;
+    let config = project.join("infuser.game.json");
+    let mut settings = serde_json::json!({"title":"Test", "sdk":{"target":1},
+        "play_modes":["solo"],"solo_runtime":"client_only"});
+    std::fs::write(&config, settings.to_string())?;
+    let missing = run(binary, &check, project);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("dist"));
+    std::fs::create_dir(project.join("dist"))?;
+    std::fs::write(project.join("dist/index.html"), "built")?;
+    std::fs::write(project.join("index.html"), "/_infuser/sdk.js")?;
+    assert!(run(binary, &check, project).status.success());
+    settings["web_dir"] = serde_json::json!(".");
+    std::fs::write(config, settings.to_string())?;
+    assert!(!run(binary, &check, project).status.success());
+    assert!(
+        run(
+            binary,
+            &["sdk", "check", ".", "--offline", "--web-dir", "dist"],
+            project
+        )
+        .status
+        .success()
+    );
+    Ok(())
+}
+
+#[test]
 fn migration_preview_uses_the_published_guide_without_changing_the_project() {
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("infuser.game.json");
+    let export = root.path().join("dist");
+    std::fs::create_dir(&export).unwrap();
+    std::fs::write(export.join("index.html"), "game").unwrap();
+    std::fs::write(root.path().join("Cargo.toml"), "").unwrap();
+    // Vite's source index and an unrelated Wasm file are outside the export.
+    std::fs::write(
+        root.path().join("package.json"),
+        r#"{"devDependencies":{"vite":"1"}}"#,
+    )
+    .unwrap();
+    std::fs::write(root.path().join("index.html"), "source").unwrap();
+    std::fs::write(root.path().join("unused.wasm"), "unused").unwrap();
     for (source, expected) in [
         ("{}", "legacy-to-10"),
         (r#"{"sdk":{"major":1,"api_major":1}}"#, "preview-v1-to-10"),
+        (r#"{"web_dir":"dist"}"#, "legacy-to-10"),
+        ("{}", "WebAssembly"),
+        (r#"{"web_dir":"dist"}"#, "WebAssembly"),
         (r#"{"native_windows":"windows"}"#, "Keep all exports"),
+        (r#"{"native_linux":"linux"}"#, "Keep all exports"),
     ] {
+        if expected == "WebAssembly" {
+            std::fs::write(export.join("app.wasm"), "wasm").unwrap();
+        }
         std::fs::write(&config, source).unwrap();
         let output = run(
             env!("CARGO_BIN_EXE_infuser-publisher"),

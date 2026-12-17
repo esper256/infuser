@@ -2,7 +2,7 @@
 
 Audience: game authors and their agents.
 
-**Implemented preview; the overall SDK 1.0 contract is not frozen.** Query
+Query
 `capabilities.cloud_checkpoints.version` before adopting this API. The existing
 `saves.load/save` slot API remains available with its original behavior; the new
 checkpoint API is separate and does not silently migrate old slot data.
@@ -164,7 +164,7 @@ preferences use `Infuser.device`; see [Device settings](public-api.md#device-set
 
 ## Wire format and outcomes
 
-The experimental browser adapter is `/_infuser/sdk/v1/cloud.js`. Its wire routes are:
+Use the hosted SDK for [Web](#browser-workflow) or the [Godot bridge](sdk/godot.md#save-and-recover). Both use these routes.
 
 - `GET /_infuser/api/v1/cloud/v1/groups/{group}`: current snapshot and unresolved conflicts.
 - `POST /_infuser/api/v1/cloud/v1/groups/{group}`: complete checkpoint or explicit resolution.
@@ -175,6 +175,8 @@ The SDK uses camelCase arguments; the wire uses `commit_id`, `expected_revision`
 `files`, `summary`, and optional `resolve_candidate`. Explicitly provide
 `expected_revision: null` for an empty group. A snapshot contains `revision`,
 `files`, `summary`, `build_id`, `created_at`, `parents`, and `resolves`.
+For a saved revision, `created_at` is a Unix timestamp in seconds. The
+Godot conflict chooser displays it in UTC.
 
 A successful commit returns HTTP 200 with `{status:"saved", revision}`. A stored
 conflict returns HTTP 409 with `{status:"conflict", current_revision,

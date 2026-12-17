@@ -1,0 +1,46 @@
+* { box-sizing: border-box }
+body {
+  margin: 0; min-height: 100dvh; display: grid; place-items: center;
+  background: radial-gradient(ellipse at 50% 35%, #23366a, #090e26 75%);
+  font: 600 1rem/1.4 system-ui, sans-serif; color: #e8f7ff;
+}
+main { width: min(94vw, 56rem); text-align: center; padding: 1rem 0 }
+header, footer, button { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .5em }
+h1 { margin: 0 auto 0 0; font-size: 1.8em; letter-spacing: -.05em }
+button {
+  color: inherit; font: inherit; background: #19294c; border: 1px solid #728db8;
+  padding: .6em .9em; min-height: 2.9em; border-radius: .9em; cursor: pointer;
+}
+[hidden] { display: none }
+button img { width: 1.65em; height: 1.65em }
+button:hover, button:focus-visible { outline: 3px solid white; outline-offset: 2px }
+footer button { color: #111833; background: #76efcc; border: 0; font-size: 1.1em }
+#leap { background: #ffe29d }
+#lake {
+  position: relative; margin-top: 1rem; border-radius: 1.4rem; overflow: hidden;
+  background: #333775 url(lake.svg) center / 100% 100%; aspect-ratio: 2.3;
+  width: 100%; min-height: 12rem; container-type: inline-size;
+}
+#score { position: absolute; top: .8em; left: .8em; border-radius: 2em; padding: .2em .8em; background: #131d40 }
+#path { display: flex; justify-content: space-between; padding: 0 4%; position: absolute; width: 100%; top: 75% }
+#path span { position: relative; width: 11%; height: 3cqw; border-radius: 50% }
+.stone { background: #60bfb3; border-top: .5cqw solid #98ffcf; box-shadow: 0 1cqw #20415b, 0 1.6cqw #172244 }
+.water { border-bottom: 2px dashed #9db7f6 }
+.beacon::before {
+  content: ''; position: absolute; bottom: 92%; left: 32%; width: 36%; height: 135%;
+  border-radius: 25%; background: #fff4af; box-shadow: 0 0 2cqw 1cqw #ffc956, 0 -.7cqw #aa6026;
+}
+.rabbit::after {
+  content: ''; position: absolute; bottom: 30%; left: 0; width: 100%; aspect-ratio: 1;
+  background: url(rabbit.svg) center / contain no-repeat;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.still) .rabbit::after { animation: land .2s ease-out }
+  @keyframes land { from { transform: translateY(-3cqw) } }
+}
+.contrast button, .contrast .stone { border: 2px solid white }
+.contrast #status { color: white; background: black }
+@media (max-width: 32rem) {
+  h1 { width: 100% }
+  header, footer { font-size: .87em }
+}

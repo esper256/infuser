@@ -1,4 +1,4 @@
-//! Pilot progress is independent of checkpoint history. Authorization and the
+//! SDK progress is independent of checkpoint history. Authorization and the
 //! write use the same SQLite transaction, including beta and visit checks.
 use super::*;
 use crate::portal::fault;
@@ -6,16 +6,13 @@ use crate::sdk_contract::catalog::{Features, Order};
 use serde_json::{Value, json};
 
 pub(crate) fn initialize(c: &Connection) -> Result<()> {
-    if !crate::sdk_contract::PILOT {
-        return Ok(());
-    }
     // Previous hosts also update the platform view on open. Reject that
     // transaction before a writer unaware of target 1 can drop declarations.
     c.execute_batch("
         CREATE TABLE IF NOT EXISTS sdk_writer(id INTEGER PRIMARY KEY CHECK(id=1));
         CREATE TRIGGER IF NOT EXISTS require_sdk_writer INSTEAD OF UPDATE ON platform
           WHEN EXISTS(SELECT 1 FROM sdk_targets) AND NOT EXISTS(SELECT 1 FROM sdk_writer)
-          BEGIN SELECT RAISE(ABORT,'SDK pilot database needs a compatible host'); END;
+          BEGIN SELECT RAISE(ABORT,'This database contains SDK target 1 games. Use a compatible host with target 1 support (Infuser SDK 1.0 or later).'); END;
         CREATE TRIGGER IF NOT EXISTS remove_sdk_target AFTER DELETE ON sdk_manifests
           WHEN EXISTS(SELECT 1 FROM sdk_targets WHERE build_key=OLD.build_key)
           BEGIN
@@ -35,6 +32,25 @@ pub(crate) fn initialize(c: &Connection) -> Result<()> {
           launch TEXT PRIMARY KEY, bucket INTEGER NOT NULL, count INTEGER NOT NULL) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS sdk_milestones(
           launch TEXT, phase TEXT, observed INTEGER NOT NULL, PRIMARY KEY(launch,phase)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS sdk_start_counts(
+          build_key TEXT PRIMARY KEY, launches INTEGER NOT NULL, interactive INTEGER NOT NULL) WITHOUT ROWID;
+        CREATE TRIGGER IF NOT EXISTS count_sdk_start AFTER INSERT ON runtime_launches
+          WHEN NOT coalesce(json_extract(NEW.data,'$.beta'),0)
+          BEGIN
+            INSERT INTO sdk_start_counts(build_key,launches,interactive)
+              SELECT build_key,1,0 FROM sdk_targets
+              WHERE build_key=json_extract(NEW.data,'$.app')||'/'||json_extract(NEW.data,'$.build')
+              ON CONFLICT(build_key) DO UPDATE SET launches=launches+1;
+          END;
+        CREATE TRIGGER IF NOT EXISTS count_sdk_interactive AFTER INSERT ON sdk_milestones
+          WHEN NEW.phase='interactive'
+          BEGIN
+            UPDATE sdk_start_counts SET interactive=interactive+1 WHERE build_key=(
+              SELECT json_extract(data,'$.app')||'/'||json_extract(data,'$.build')
+              FROM runtime_launches WHERE id=NEW.launch AND NOT coalesce(json_extract(data,'$.beta'),0));
+          END;
+        CREATE TRIGGER IF NOT EXISTS forget_sdk_starts AFTER DELETE ON sdk_targets
+          BEGIN DELETE FROM sdk_start_counts WHERE build_key=OLD.build_key; END;
         CREATE TRIGGER IF NOT EXISTS end_sdk_tracking AFTER DELETE ON runtime_launches
           BEGIN DELETE FROM sdk_rates WHERE launch=OLD.id; DELETE FROM sdk_milestones WHERE launch=OLD.id; END;")?;
     Ok(())
@@ -49,20 +65,43 @@ pub(crate) fn art_bytes(c: &Connection) -> Result<u64> {
 }
 
 pub(crate) fn clear_beta(tx: &Transaction<'_>, app: &str) -> Result<()> {
-    if !crate::sdk_contract::PILOT {
-        return Ok(());
-    }
     tx.execute("DELETE FROM sdk_progress WHERE app=?1 AND beta!=''", [app])?;
     Ok(())
 }
 
 pub(crate) fn purge(tx: &Transaction<'_>, app: &str) -> Result<()> {
-    if !crate::sdk_contract::PILOT {
-        return Ok(());
-    }
     tx.execute("DELETE FROM sdk_progress WHERE app=?1", [app])?;
     tx.execute("DELETE FROM sdk_catalog WHERE app=?1", [app])?;
     tx.execute("DELETE FROM sdk_art WHERE app=?1", [app])?;
+    Ok(())
+}
+
+// The catalog outlives individual builds. Active IDs may get presentation
+// edits. A retired ID can return only by restoring a previously live build.
+pub(crate) fn check_awards(
+    tx: &Transaction<'_>,
+    app: &str,
+    current: Option<&Features>,
+    next: &Features,
+) -> Result<()> {
+    let mut known = tx.prepare(
+        "SELECT EXISTS(SELECT 1 FROM sdk_catalog WHERE app=?1 AND kind='award' AND id=?2)",
+    )?;
+    for award in next.awards() {
+        if current.is_some_and(|f| f.awards().iter().any(|a| a.id == award.id)) {
+            continue;
+        }
+        ensure!(
+            !known.query_row(params![app, award.id], |row| row.get::<_, bool>(0))?,
+            fault(
+                409,
+                &format!(
+                    "Achievement ID '{}' is retired. Choose a new ID or restore a previously live build.",
+                    award.id
+                )
+            )
+        );
+    }
     Ok(())
 }
 
@@ -149,7 +188,31 @@ pub(crate) enum Operation {
 }
 
 impl Database {
-    pub(crate) fn progress(&self, token_hash: &str, host: &str, op: Operation) -> Result<Value> {
+    // Lifetime counters for retained public builds only. The per-launch
+    // milestone key makes repeat marks idempotent, even after a lost reply.
+    pub(crate) fn sdk_start_counts(&self) -> Result<Vec<Value>> {
+        let c = self.connection.lock().unwrap();
+        let mut query = c.prepare(
+            "SELECT build_key,launches,interactive FROM sdk_start_counts ORDER BY build_key",
+        )?;
+        Ok(query
+            .query_map([], |row| {
+                Ok(json!({
+                    "build":row.get::<_,String>(0)?,
+                    "launches":row.get::<_,u64>(1)?,
+                    "interactive":row.get::<_,u64>(2)?
+                }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub(crate) fn progress(
+        &self,
+        token_hash: &str,
+        host: &str,
+        op: Operation,
+        records: bool,
+    ) -> Result<Value> {
         let mut c = self.connection.lock().unwrap();
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let d = self.cached_catalog(&tx)?;
@@ -192,7 +255,7 @@ impl Database {
                 )?;
                 return Ok(json!({"status":"accepted"}));
             }
-            if l.guest || !cfg!(feature = "sdk-records") {
+            if l.guest || !records {
                 return Ok(json!({"status":"unavailable"}));
             }
             let beta = if d.launch_is_beta(&l) {

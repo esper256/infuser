@@ -89,6 +89,12 @@ Prepare `.local/build.json` with the actual game's manifest. The project's `infu
 
 A manifest accepts only these fields: `schema_version`, `app_id`, `title`, `orientation`, `resolution`, `sdk`, `tags`, `play_modes`, `solo_runtime`, `multiplayer`, `launch_intents`, `server_start`, `cloud_saves`, `sessions`, and `server_connection`.
 
+[Choose the SDK from the host response and complete export](sdk/README.md#choose-the-target)
+before staging files. Check `required_target` first. If it applies,
+[upgrade](sdk-upgrades.md) even for a small update or private beta.
+Otherwise keep the current SDK on routine updates. Both examples below
+assume a target 1 game. Confirm the stored declaration before promotion.
+
 Minimal single-player web example (replace APP and title, add real tags and feature declarations):
 
 ```json
@@ -100,7 +106,7 @@ Minimal single-player web example (replace APP and title, add real tags and feat
     "orientation": "landscape",
     "play_modes": ["solo"],
     "solo_runtime": "client_only",
-    "sdk": {"major": 1, "api_major": 1, "required_capabilities": ["identity.v1"]}
+    "sdk": {"target": 1, "required_capabilities": ["identity.v1"]}
   },
   "server": null,
   "spa": false,
@@ -127,8 +133,7 @@ Single-player Godot web game with two JSON checkpoints:
     "play_modes": ["solo"],
     "solo_runtime": "client_only",
     "sdk": {
-      "major": 1,
-      "api_major": 1,
+      "target": 1,
       "required_capabilities": ["identity.v1", "cloud_checkpoints.v1"]
     },
     "cloud_saves": {
@@ -236,6 +241,11 @@ that job. Do not publish before `ready`. Read `logs`/`error` on failure and foll
 [server diagnostics](server-diagnostics.md). Changed source requires a new build;
 repeating finalization of unchanged inputs does not create a duplicate job.
 
+For target 1, GET `$BUILD_URL` and compare the stored `manifest.sdk` with
+your declaration, allowing for [resolved defaults](sdk-versioning.md#support).
+Check the [target receipt](public-api.md#target-receipt). Stop before
+promotion if the receipt is missing or the declaration differs.
+
 Once all files and any server packaging are ready, write `.local/publish.json` containing
 `{"listed":true}` (`false` for admin-only previews), then:
 
@@ -253,6 +263,15 @@ update to the existing app instead. The draft build is unchanged. Retry this sam
 publish with `"allow_duplicate_title": true` in `.local/publish.json` only when a
 separate copy is intentional. An update to a game that already published does not
 return this code. Titles match after trimming whitespace and ignoring case.
+
+The host enforces the target requirement at publish time when it can
+inspect all files. If a 422 identifies a required upgrade, [migrate](sdk-upgrades.md)
+and submit a new build.
+An ordinary publish leaves any separate beta and its saves intact.
+
+Outside that requirement, removing or lowering the active target returns HTTP 409.
+Restore the declaration and rebuild. See [SDK rollback](#sdk-rollback)
+only for a deliberate return to an earlier release.
 
 Optional, and not the normal path: if `capabilities.unpublished_beta.version` is
 present and the user wants to try the build privately first, send `"beta": true`
@@ -291,3 +310,18 @@ build ID for each future “update it on Infuser.”
 Report platform trouble following [the agent issue instructions](agents.md#reporting-platform-problems).
 Redact tokens, setup prompts, private hostnames, and player information from
 public issues; include the failing stage, status, sanitized error, and versions.
+
+## SDK rollback
+
+After the uploader explicitly requests a rollback and you verify the older
+build can read current saves, POST `{"allow_sdk_downgrade":true}` to the
+retained build's `/publish` route. Include the intended `listed` value.
+Only a retained build known to have been live can use this exception.
+A private beta or queued upload alone never qualifies. When upgrading from
+a host without this history, Infuser can establish only the then-current live
+release. Under `require`, an unverified older build that needs target 1
+returns HTTP 422 even with confirmation. Choose a verified fallback or
+publish a compatible update. The active build stays unchanged.
+The confirmation applies only to that promotion, including if it is queued.
+Holding a private beta does not authorize its later promotion. Never add
+this flag to ordinary publish requests or automatic retries.

@@ -1896,7 +1896,7 @@ async fn context(State(p): State<Platform>, h: HeaderMap) -> Answer {
         sdk.remove("features");
     }
     Ok(reply(
-        json!({"chat_launch":(!l.guest && !d.members[&l.email].limited_communication).then_some(&id),"diagnostic_launch":telemetry::launch_ref(&id),"app_id":l.app,"deployment_id":l.runtime_id(),"visit":l.visit.as_ref().and_then(|id|d.visits.get(id)).map(|v|json!({"expires_at":v.expires,"authorization_seconds":30})),"build_id":l.build,"library_url":format!("https://{}/library",p.domain()),"guest":l.guest,"player_id":player,"name":if l.guest {"Guest"}else{&d.members[&l.email].name},"player_ticket":game_token(&h),"network_path":p.network_label(&id,&l),"manifest":manifest,"graphics_resolution":graphics_resolution,"capabilities":{"sessions":crate::dedicated::capabilities(),"sdk":sdk_progress::context(&b.manifest,l.guest,crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some())),"runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"device_settings":crate::sdk_contract::device_settings()},"runtime":p.refresh(&id)?}),
+        json!({"chat_launch":(!l.guest && !d.members[&l.email].limited_communication).then_some(&id),"diagnostic_launch":telemetry::launch_ref(&id),"app_id":l.app,"deployment_id":l.runtime_id(),"visit":l.visit.as_ref().and_then(|id|d.visits.get(id)).map(|v|json!({"expires_at":v.expires,"authorization_seconds":30})),"build_id":l.build,"library_url":format!("https://{}/library",p.domain()),"guest":l.guest,"player_id":player,"name":if l.guest {"Guest"}else{&d.members[&l.email].name},"player_ticket":game_token(&h),"network_path":p.network_label(&id,&l),"manifest":manifest,"graphics_resolution":graphics_resolution,"capabilities":{"sessions":crate::dedicated::capabilities(),"sdk":sdk_progress::context(&b.manifest,l.guest,p.config().controller.sdk_records_enabled(),crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some())),"runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"device_settings":crate::sdk_contract::device_settings()},"runtime":p.refresh(&id)?}),
     ))
 }
 fn client_ip(h: &HeaderMap) -> Option<IpAddr> {
@@ -2228,7 +2228,7 @@ async fn peer_health_admin(State(p): State<Platform>, h: HeaderMap) -> Answer {
     }
     Ok(reply(report))
 }
-async fn proxy_auth(State(p): State<Platform>, h: HeaderMap) -> Answer {
+pub(crate) async fn proxy_auth(State(p): State<Platform>, h: HeaderMap) -> Answer {
     let (_, l) = p.game(&h)?;
     if h.contains_key("origin") {
         p.origin(&h, host(&h))?;
@@ -2425,7 +2425,7 @@ fn hosted_index_response(method: axum::http::Method, body: Vec<u8>, isolated: bo
     game_asset_headers(headers, isolated);
     response
 }
-async fn game_file(State(p): State<Platform>, mut request: Request) -> Answer {
+pub(crate) async fn game_file(State(p): State<Platform>, mut request: Request) -> Answer {
     ensure!(
         !request.uri().path().starts_with("/_infuser/"),
         fault(404, "unsupported Infuser route")
@@ -2652,7 +2652,7 @@ fn setup_response(
         .filter(|name| !name.trim().is_empty())
         .or_else(|| reservation_title(label, app));
     let slug = catalog.game_urls.get(app).map(|url| url.slug.clone());
-    reply(json!({
+    let mut setup = json!({
         "app_id": app,
         "api_url": format!("https://{}", p.domain()),
         "setup_code": code,
@@ -2661,7 +2661,14 @@ fn setup_response(
         "slug": slug,
         "supported_engines": crate::publisher::supported_engines(),
         "tag_catalog": crate::tags::catalog_in_group(catalog, false, catalog.groups.member(email)),
-    }))
+    });
+    if p.config().controller.recommends_target_1() {
+        setup["recommended_sdk_target"] = json!(1);
+        if p.config().controller.requires_target_1() {
+            setup["required_sdk_target"] = json!(1);
+        }
+    }
+    reply(setup)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

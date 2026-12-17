@@ -18,8 +18,8 @@ function transport(path,{method='GET',headers={},body}={}){
 }
 async function json(path,options){const r=await transport(path,options);const v=await r.json();assert.ok(r.ok,JSON.stringify(v));return v;}
 const memberHeaders={Host:host,Origin:'https://'+host,Cookie:'member=admin','Content-Type':'application/json'};
-async function open(guest,versioned=false,previous,app="pond",member="admin"){
- const launch=previous||await json('/api/apps/'+app+'/launch',{method:'POST',headers:{...memberHeaders,Cookie:'member='+member},body:JSON.stringify({guest})});
+async function open(guest,versioned=false,previous,app="pond",member="admin",beta){
+ const launch=previous||await json('/api/apps/'+app+'/launch',{method:'POST',headers:{...memberHeaders,Cookie:'member='+member},body:JSON.stringify({guest,beta})});
  const u=new URL(launch.url),token=new URLSearchParams(u.hash.slice(1)).get('infuser');
  const headers={Host:u.host,Origin:u.origin,Authorization:'Bearer '+token};
  if(!previous)await json('/_infuser/session',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({token})});
@@ -53,7 +53,7 @@ assert.equal((await game.sdk.saves.load('progress')).data,null);await game.sdk.s
 // Reload the same guest launch: its ephemeral save must survive, without merging.
 const original=game.sdk;game=await open(true,false,game.launch);assert.equal(game.context.player_id,firstGuest);assert.equal((await game.sdk.saves.load('progress')).data.level,99);await game.sdk.leave();timers.clear();
 game=await open(true);assert.notEqual(game.context.player_id,firstGuest);assert.equal((await game.sdk.saves.load('progress')).data,null);await game.sdk.leave();
-game=await open(false,'served');assert.equal(game.context.player_id,owner);assert.equal((await game.sdk.saves.load('progress')).data.level,13);await game.sdk.saves.save('progress',{level:14},1);
+game=await open(false,'served');assert.equal(game.sdk.version.status,'preview');assert.equal(game.context.player_id,owner);assert.equal((await game.sdk.saves.load('progress')).data.level,13);await game.sdk.saves.save('progress',{level:14},1);
 // Follow the documented main-import workflow, not the standalone cloud module.
 const bytes=Uint8Array.from([0,255,128,1]);
 const binary=game.sdk.cloud.encodeBinary(bytes);

@@ -45,6 +45,9 @@ jobs:
           INFUSER_GROUP_BROWSER_NODE: node
           INFUSER_GAME_CHAT_BROWSER_NODE: node
         run: cargo test --locked
+      - name: Play through offline SDK recovery
+        if: matrix.check == 'fast-tests'
+        run: node tests/sdk_sandbox_journey.mjs
       - name: Replay frozen game through SDK upgrade and rollback
         if: matrix.check == 'fast-tests'
         env:

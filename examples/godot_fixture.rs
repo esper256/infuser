@@ -75,6 +75,8 @@ async fn main() -> Result<()> {
         "[controller]\nstate_dir={:?}\nauth_url={auth_url:?}\ndisk_reserve_mb=64",
         state.display().to_string()
     ))?;
+    cfg.controller.sdk_target_1 = infuser::config::TargetRollout::Accept;
+    cfg.controller.sdk_records = std::env::var("INFUSER_RECORDS").as_deref() != Ok("off");
     if let Some(index) = args.iter().position(|a| a == "--domain") {
         cfg.controller.domain = args.get(index + 1).context("domain missing")?.clone();
     }
@@ -101,10 +103,10 @@ async fn main() -> Result<()> {
     )?)?;
     manifest["schema_version"] = json!(1);
     manifest["app_id"] = json!("lantern-lake");
-    manifest
-        .as_object_mut()
-        .unwrap()
-        .remove("cross_origin_isolation");
+    // The publisher consumes these settings before sending the manifest.
+    for key in ["cross_origin_isolation", "web_dir"] {
+        manifest.as_object_mut().unwrap().remove(key);
+    }
     // This fixture tests real cloud/guest journeys without pretending to provide TURN.
     manifest["sdk"]["required_capabilities"] = json!(["identity.v1", "cloud_checkpoints.v1"]);
     let dest = state.join("content/lantern-lake/test");

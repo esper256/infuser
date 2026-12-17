@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 
 pub mod catalog;
 use catalog::Features;
-pub const PILOT: bool = cfg!(feature = "sdk-pilot");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(try_from = "Declaration")]
@@ -64,8 +63,55 @@ impl TryFrom<Declaration> for Requirement {
     }
 }
 
+/// Classify the actual export, never the editable engine label on a card.
+/// The native manifest is validated separately before publication.
+pub(crate) fn target_deferral<'a>(
+    manifest: &crate::manifest::Manifest,
+    files: impl Iterator<Item = &'a str>,
+) -> Option<&'static str> {
+    export_deferral(
+        manifest.multiplayer.is_some()
+            || matches!(
+                manifest.solo_runtime,
+                Some(crate::manifest::SoloRuntime::SharedServer)
+            ),
+        files,
+    )
+}
+
+pub(crate) fn export_deferral<'a>(
+    server_or_multiplayer: bool,
+    files: impl Iterator<Item = &'a str>,
+) -> Option<&'static str> {
+    let (mut wasm, mut godot) = (false, false);
+    for path in files {
+        if path == infuser_native_protocol::MANIFEST {
+            return Some(NATIVE_PREVIEW);
+        }
+        godot |= path.ends_with(".pck");
+        wasm |= path.ends_with(".wasm")
+            || path.ends_with(".wasm.unityweb")
+            || path.ends_with(".wasm.gz")
+            || path.ends_with(".wasm.br");
+    }
+    if wasm && !godot {
+        return Some(WASM_PREVIEW);
+    }
+    if server_or_multiplayer {
+        return Some(MULTIPLAYER_PREVIEW);
+    }
+    None
+}
+
+pub(crate) const NATIVE_PREVIEW: &str = "Keep all exports on the existing SDK until installed Infuser Play is verified for your platforms.";
+pub(crate) const WASM_PREVIEW: &str =
+    "Keep the current SDK until the Unity or custom WebAssembly adapter is verified.";
+pub(crate) const MULTIPLAYER_PREVIEW: &str =
+    "Keep the current SDK until the multiplayer or managed server integration is verified.";
+pub(crate) const TARGET_REQUIRED: &str = "SDK 1.0 is required for new games and updates on this host. Follow docs/sdk-upgrades.md, preserve existing saves and exports, set sdk.target to 1 in infuser.game.json and run infuser sdk check before publishing.";
+
 /// A preview major isn't a behavior target, even when both numbers are 1.
-pub fn migration(sdk: Option<&Requirement>, windows: bool, unity: bool) -> Value {
+pub fn migration(sdk: Option<&Requirement>, deferral: Option<&str>) -> Value {
     static CATALOG: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
         serde_json::from_str(include_str!("../sdk/migrations.json")).expect("SDK migration catalog")
     });
@@ -79,23 +125,23 @@ pub fn migration(sdk: Option<&Requirement>, windows: bool, unity: bool) -> Value
     let mut route = CATALOG["sources"][if sdk.is_some() { "preview" } else { "legacy" }].clone();
     route["current"] = current.clone();
     route["target"] = CATALOG["target"].clone();
-    if windows || unity {
+    if let Some(reason) = deferral {
         route["status"] = json!("deferred");
-        route["reason"] = json!(if windows {
-            "Keep all exports on the existing SDK until Windows supports target 1."
-        } else {
-            "Keep the current SDK until the Unity adapter is verified."
-        });
+        route["reason"] = json!(reason);
     } else {
         route["status"] = json!("available");
     }
     route
 }
 
-pub fn pilot_contract() -> Value {
-    json!({"status":"pilot","native":{"linux-x86_64":{"pipe":1}},"targets":[{"target":1,"major":1,"api_major":1}],
+pub fn target_contract(recommend: bool) -> Value {
+    let mut contract = json!({"status":"stable","native":{"linux-x86_64":{"pipe":1,"status":"preview"}},"targets":[{"target":1,"major":1,"api_major":1}],
         "definitions":["achievements.v1","bests.v1"],"max_definition_bytes":catalog::MAX_BYTES,
-        "max_awards":catalog::MAX_AWARDS,"max_bests":catalog::MAX_BESTS})
+        "max_awards":catalog::MAX_AWARDS,"max_bests":catalog::MAX_BESTS});
+    if recommend {
+        contract["recommended_target"] = json!(1);
+    }
+    contract
 }
 
 impl Requirement {
@@ -107,7 +153,7 @@ impl Requirement {
                     .is_some_and(|targets| targets.iter().any(|v| v["target"] == target
                         && v["major"] == self.major
                         && v["api_major"] == self.api_major)),
-                "host cannot retain SDK target {target}. Upgrade Infuser before publishing."
+                "host cannot retain SDK target {target}. Check the host version and its rollout settings before publishing."
             );
             for name in serde_json::to_value(&self.features)?
                 .as_object()
@@ -124,11 +170,18 @@ impl Requirement {
         }
         Ok(())
     }
+    // Target 1 receipts hash compact, normalized JSON with recursively sorted
+    // object keys. Arrays retain their declared order. Never hash struct layout.
+    pub(crate) fn canonical_json(&self) -> String {
+        let mut value = serde_json::to_value(self).expect("typed SDK declaration");
+        value.sort_all_objects();
+        value.to_string()
+    }
     pub fn receipt(&self) -> Value {
-        let digest =
-            crate::platform::hash(&serde_json::to_string(self).expect("typed SDK declaration"));
+        let digest = crate::platform::hash(&self.canonical_json());
         let definitions = serde_json::to_value(&self.features).expect("typed features");
-        let names: Vec<_> = definitions.as_object().unwrap().keys().collect();
+        let mut names: Vec<_> = definitions.as_object().unwrap().keys().collect();
+        names.sort_unstable();
         json!({"target":self.target,"major":self.major,"api_major":self.api_major,"features":names,"sha256":digest})
     }
     // Keep the original strict declaration readable by compatible catalog writers.
@@ -228,6 +281,46 @@ pub fn script(manifest: &crate::manifest::Manifest) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn target_one_receipt_is_stable() {
+        let sdk: Requirement = serde_json::from_value(json!({"target":1,"features":{"achievements.v1":{"items":[{"name":"Won","id":"win"}]}}})).unwrap();
+        assert_eq!(
+            sdk.canonical_json(),
+            r#"{"api_major":1,"features":{"achievements.v1":{"items":[{"hidden":false,"id":"win","name":"Won"}]}},"major":1,"required_capabilities":[],"target":1}"#
+        );
+        assert_eq!(
+            sdk.receipt()["sha256"],
+            "45197116f86316ddb89fb1c6b9e5368f77f5f1b86785bc69098728b100fbbdc4"
+        );
+    }
+    #[test]
+    fn target_scope_follows_the_export_and_runtime() {
+        let mut game:crate::manifest::Manifest = serde_json::from_value(json!({
+            "schema_version":1,"app_id":"demo","title":"Demo","play_modes":["solo"],"solo_runtime":"client_only"
+        })).unwrap();
+        let web = ["index.html", "game.js"];
+        assert_eq!(target_deferral(&game, web.into_iter()), None);
+        assert_eq!(
+            target_deferral(&game, ["index.wasm", "index.pck"].into_iter()),
+            None
+        );
+        for file in ["game.wasm", "Build/web.wasm.unityweb", "Build/web.wasm.br"] {
+            assert_eq!(
+                target_deferral(&game, [file].into_iter()),
+                Some(WASM_PREVIEW)
+            );
+        }
+        assert_eq!(
+            target_deferral(&game, [infuser_native_protocol::MANIFEST].into_iter()),
+            Some(NATIVE_PREVIEW)
+        );
+        game.solo_runtime = Some(crate::manifest::SoloRuntime::SharedServer);
+        assert_eq!(
+            target_deferral(&game, web.into_iter()),
+            Some(MULTIPLAYER_PREVIEW)
+        );
+    }
 
     #[test]
     fn device_settings_are_advertised_with_the_relay_limits() {

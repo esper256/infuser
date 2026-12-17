@@ -29,7 +29,7 @@ func _advance() -> void:
 	loaded = false
 	var context := await Infuser.call_api("ready")
 	if not context.ok:
-		_failed()
+		_failed(false)
 		return
 	if not marked:
 		var settings := await Infuser.prepare_environment()
@@ -46,6 +46,7 @@ func _advance() -> void:
 	var state := await Infuser.call_api("load", {"group":"race"})
 	while state.ok and not state.value.get("conflicts", []).is_empty():
 		var chooser := Chooser.new()
+		chooser.prepared.connect(_interactive, CONNECT_ONE_SHOT)
 		add_child(chooser)
 		state = await chooser.choose("race", state.value.conflicts[0].candidate_revision, _valid)
 		chooser.queue_free()
@@ -55,21 +56,23 @@ func _advance() -> void:
 	revision = state.value.revision
 	lights = int(state.value.files.get("race.json", {}).get("lights",0))
 	loaded = true
-	button.text = "Light a lantern · %d laps · %d lights" % [floor(lights/10.0), lights]
+	button.text = "Light a lantern · Laps %d · Lights %d" % [floor(lights/10.0), lights]
 	button.disabled = false
 	button.grab_focus()
-	if not marked:
-		marked = true
-		Infuser.mark("interactive")
+	_interactive()
 	if lights >= 10:
 		Infuser.report_earned(["lap"],source)
 	if lights > 0:
 		Infuser.report_best("lights", lights, source)
 
-func _failed() -> void:
-	if not marked:
-		marked = true
-		Infuser.mark("interactive")
+func _failed(connected := true) -> void:
 	button.text = "Progress not confirmed · Retry"
 	button.disabled = false
 	button.grab_focus()
+	if connected:
+		_interactive()
+
+func _interactive() -> void:
+	if not marked:
+		marked = true
+		Infuser.mark("interactive")

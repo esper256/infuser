@@ -1,8 +1,9 @@
 # Changing the game SDK
 
 Infuser maintainers should assume the source of a published game may be gone.
-An upgrade must keep its identity, progress and launch behavior intact. The SDK
-still advertises **preview**. For current behavior see [version admission](sdk-versioning.md)
+An upgrade must keep its identity, progress and launch behavior intact. The target 1 contract is separate from
+the preserved preview major. Update [the migration catalog](../sdk/migrations.json)
+and [agent recipes](sdk-upgrades.md) together for every new target. For current behavior see [version admission](sdk/README.md#choose-the-target)
 and the [public API](public-api.md#game-sdk-and-saves).
 
 ## Before changing a contract
@@ -25,6 +26,20 @@ and the [public API](public-api.md#game-sdk-and-saves).
    A served module can receive compatible fixes. Games may also bundle copies
    of helpers, including lazy imports and server code. Test both paths.
 
+### Target 1 compatibility checks
+
+Keep the [v1 contract assertions](../tests/support/sdk_v1_contract.mjs)
+and the HTTP journeys for slots, checkpoints, lifecycle and records passing
+against the served module. Additive fields are allowed. Keep the old preview
+status for untargeted games. The target and the host's publication policy
+are independent.
+
+The target 1 receipt hashes UTF-8 compact JSON of the validated declaration
+after resolving defaults, sorting object keys recursively and retaining array
+order. Keep the [golden digest](../src/sdk_contract.rs) stable. Stored JSON
+may use a different key order. Compare typed declarations without rewriting
+historical bytes.
+
 ## Hosted startup
 
 Preserve the engine's `index.html` so the same export works outside Infuser.
@@ -40,6 +55,24 @@ New helpers can check the host flag and import the SDK directly.
 See [HTML injection](../src/hosted_sdk.rs) for parsing and size limits. Only
 select standalone mode when hosted configuration is absent. Failed hosted
 authorization must remain visible.
+
+### Browser v1 launch context
+
+Preview v1 and target 1 share the [served module](../sdk/v1/infuser.js).
+Importing it starts one context request. Each attempt has a **10-second
+timeout**, including for existing preview games. A timeout rejects
+`ready`. The SDK never retries automatically or switches to standalone play.
+
+After a timeout, network failure, HTTP 408, 429 or 5xx, an explicit
+`retryReady()` starts a new attempt and replaces the exported `ready`
+promise. Concurrent callers share that attempt. Previously captured
+promises keep their original result. Success, permanent denial and a
+stopped session do not start another request.
+
+The target arrives in the context. Until it resolves, `version.status`
+reads `"preview"` even for target 1. After a successful launch it reads
+`"stable"` for target 1 and stays `"preview"` for untargeted v1 games.
+See [launch and recovery](sdk/api.md#launch).
 
 ## What older games depend on
 
@@ -69,7 +102,7 @@ distinctions in compatibility tests.
 | Exact join/resume | Keep the target on every attempt. Ended/full/departed/draining outcomes never create a replacement world |
 | Cancel/startup timeout | Bound pending work even when cleanup cannot reach the server. Never admit a cancelled player later. |
 
-## Proposed 1.0 release gates
+## SDK release gates
 
 No capability becomes stable by appearing on this list. Keep unverified
 adapters explicitly in preview, even if the underlying wire contract passes.
@@ -91,7 +124,7 @@ adapters explicitly in preview, even if the underlying wire contract passes.
   an explicit migration before removing support. If a dependency or security
   failure prevents safe play, explain the unavailable path and preserve data.
 
-The [1.0 proposal](sdk-1-plan.md#acceptance-and-release) includes durable
+The [1.0 release checklist](development/sdk-release.md#acceptance-and-release) includes durable
 awards and personal bests, the target 1 player guarantees and replay of
 unchanged games. Exercise web and native Godot before freezing the contract.
 Certify individual platforms and additional adapters separately. Offline

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 400" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#191952"/><stop offset=".56" stop-color="#9a64ac"/><stop offset=".8" stop-color="#3c549a"/><stop offset="1" stop-color="#182555"/>
+    </linearGradient>
+    <radialGradient id="glow"><stop stop-color="#ffb6af"/><stop offset="1" stop-color="#ff9899" stop-opacity="0"/></radialGradient>
+    <pattern id="skyline" width="230" height="112" patternUnits="userSpaceOnUse">
+      <path fill="#f9ebff" d="M26 40l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>
+      <path stroke="#d6dbff" stroke-width="3" stroke-linecap="round" d="M128 30h0m-38 50h0m112 -37h0m-35 37h0"/>
+    </pattern>
+    <path id="pine" d="M0 0L-19 46H-9L-30 82H-17L-42 120H42L17 82H30L9 46H19Z"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h920v400H0z"/>
+  <path fill="url(#skyline)" d="M0 0h920v205H0z"/>
+  <circle cx="585" cy="128" r="202" fill="url(#glow)"/>
+  <circle cx="585" cy="128" r="68" fill="#ffeabb"/>
+  <path fill="#554995" d="M0 228V130L143 175L246 105L422 192L461 166L511 195L671 147L750 181L879 89L920 122V228Z"/>
+  <path fill="#293266" d="M0 228V90Q166 157 280 191T536 219Q750 201 920 105V228Z"/>
+  <g fill="#14204b">
+    <use href="#pine" x="45" y="84"/><use href="#pine" x="94" y="125"/><use href="#pine" x="881" y="75"/><use href="#pine" x="813" y="116"/>
+    <path d="M0 164Q143 163 318 233L0 250ZM920 153L669 234L920 250Z"/>
+  </g>
+  <path stroke="#f5b0c8" stroke-width="4" stroke-linecap="round" opacity=".7" d="M527 232h93m-74 9h110m-94 9h41m-100 12h86m-22 15h51"/>
+  <path stroke="#80bdda" stroke-width="4" opacity=".42" d="M214 257h80m24 90h91m383 29h62m-310-40h83M8 351h130M686 267h84M301 244h59"/>
+</svg>

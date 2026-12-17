@@ -5,6 +5,7 @@ use axum::{
     routing::get,
 };
 use base64::Engine;
+use infuser::config::TargetRollout;
 use infuser::{config::Config, controller::Controller, docker::Docker, platform, portal};
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -33,7 +34,11 @@ async fn value(r: reqwest::RequestBuilder) -> Result<Value> {
     anyhow::ensure!(status.is_success(), "{status}: {v}");
     Ok(v)
 }
-async fn fixture(root: &std::path::Path) -> Result<(portal::Platform, Running)> {
+async fn fixture(
+    root: &std::path::Path,
+    rollout: TargetRollout,
+    records: bool,
+) -> Result<(portal::Platform, Running)> {
     let (auth_url, _auth) = serve(Router::new().route(
         "/auth",
         get(|h: HeaderMap| async move {
@@ -60,11 +65,13 @@ async fn fixture(root: &std::path::Path) -> Result<(portal::Platform, Running)> 
         }),
     ))
     .await?;
-    let cfg: Config = toml::from_str(&format!(
+    let mut cfg: Config = toml::from_str(&format!(
         "[controller]\nstate_dir={:?}\nauth_url={:?}\ndisk_reserve_mb=64",
         root.display().to_string(),
         format!("{auth_url}/auth")
     ))?;
+    cfg.controller.sdk_target_1 = rollout;
+    cfg.controller.sdk_records = records;
     platform::member(&cfg, "admin@example.com", "Admin", true, true)?;
     platform::member(&cfg, "user@example.com", "User", false, true)?;
     let p = portal::Platform::open(Arc::new(Controller::open(
@@ -77,23 +84,44 @@ async fn fixture(root: &std::path::Path) -> Result<(portal::Platform, Running)> 
 }
 
 // tests/sdk_changeover.sh reopens just this disposable installation with
-// different binaries. No remote host or application credentials are accepted.
+// different policies. No remote host or application credentials are accepted.
 #[tokio::test]
 #[ignore = "run via tests/sdk_changeover.sh"]
 async fn changeover() -> Result<()> {
     let dir = std::path::PathBuf::from(std::env::var("SDK_TEST_DIR")?);
     anyhow::ensure!(dir.join("disposable").exists());
     let root = dir.join("state");
-    if !cfg!(feature = "sdk-pilot") {
-        let Err(error) = platform::Database::open(&root) else {
-            anyhow::bail!("unsafe downgrade accepted")
-        };
-        anyhow::ensure!(error.to_string().contains("pilot binary"), "{error}");
+    let phase = std::env::var("SDK_TEST_PHASE")?;
+    if phase == "refuse" {
+        // Reproduce the pre-target writer's unconditional catalog edit on open.
+        // Even a writer that knows only the preview table must fail closed.
+        let db = rusqlite::Connection::open(root.join("platform.sqlite"))?;
+        let error = db
+            .execute("UPDATE platform SET data=data WHERE id=1", [])
+            .unwrap_err();
+        anyhow::ensure!(error.to_string().contains("compatible host"), "{error}");
+        let error = db.execute("DELETE FROM sdk_manifests", []).unwrap_err();
+        anyhow::ensure!(
+            error.to_string().contains("SDK target would be lost"),
+            "{error}"
+        );
+        let restored = platform::Database::open(&root)?.read()?;
+        assert!(
+            restored
+                .builds
+                .values()
+                .any(|b| b.manifest.sdk.as_ref().and_then(|s| s.target) == Some(1))
+        );
         return Ok(());
     }
-    let (p, _auth) = fixture(&root).await?;
+    let (rollout, records) = match phase.as_str() {
+        "publish" => (TargetRollout::Accept, false),
+        "pause" | "rollback" => (TargetRollout::Off, false),
+        "upgrade" | "reenable" => (TargetRollout::Recommend, true),
+        _ => anyhow::bail!("unexpected phase"),
+    };
+    let (p, _auth) = fixture(&root, rollout, records).await?;
     let (url, _server) = serve(portal::router(p)).await?;
-    let phase = std::env::var("SDK_TEST_PHASE")?;
     let status = tokio::process::Command::new(
         std::env::var("INFUSER_TEST_NODE").unwrap_or_else(|_| "node".into()),
     )
@@ -118,7 +146,38 @@ async fn changeover() -> Result<()> {
         std::fs::create_dir_all(&copy)?;
         let path = copy.join("platform.sqlite");
         db.execute("VACUUM INTO ?1", [path.to_str().unwrap()])?;
-        let restored = platform::Database::open(&copy)?.read()?;
+        // Exercise an equivalent writer on the backup only. The original
+        // installation must remain readable by an earlier release.
+        let backup = rusqlite::Connection::open(&path)?;
+        let raw: String =
+            backup.query_row("SELECT declaration FROM sdk_targets", [], |r| r.get(0))?;
+        let reordered = serde_json::to_string_pretty(&serde_json::from_str::<Value>(&raw)?)?;
+        assert_ne!(raw, reordered);
+        backup.execute("UPDATE sdk_targets SET declaration=?1", [&reordered])?;
+        let reopened = platform::Database::open(&copy)?;
+        let restored = reopened.read()?;
+        assert_eq!(
+            backup.query_row("SELECT declaration FROM sdk_targets", [], |r| r
+                .get::<_, String>(0))?,
+            reordered
+        );
+        let changed = reopened.edit(|d| {
+            let build = d.builds.values_mut().next().unwrap();
+            build
+                .manifest
+                .sdk
+                .as_mut()
+                .unwrap()
+                .required_capabilities
+                .push("identity.v1".into());
+            Ok(())
+        });
+        assert!(
+            changed
+                .unwrap_err()
+                .to_string()
+                .contains("SDK targets are immutable")
+        );
         assert_eq!(
             restored
                 .builds
@@ -144,25 +203,88 @@ async fn changeover() -> Result<()> {
 
 #[tokio::test]
 async fn target_admission_beta_and_player_records() -> Result<()> {
+    exercise_rollout(TargetRollout::Recommend, true, "active").await
+}
+
+#[tokio::test]
+async fn default_release_reads_targets_without_enabling_publication() -> Result<()> {
+    let cfg: Config = toml::from_str("[controller]")?;
+    assert!(!cfg.controller.accepts_target_1());
+    assert!(!cfg.controller.sdk_records_enabled());
+    exercise_rollout(
+        cfg.controller.sdk_target_1,
+        cfg.controller.sdk_records,
+        "preview",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn acceptance_does_not_require_recommendations_or_records() -> Result<()> {
+    exercise_rollout(TargetRollout::Accept, false, "dormant").await
+}
+
+#[tokio::test]
+async fn require_is_enforced_only_for_new_publications() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let (p, _auth) = fixture(dir.path()).await?;
-    let (url, _server) = serve(portal::router(p)).await?;
+    let cfg: Config = toml::from_str("[controller]\nsdk_target_1='require'")?;
+    assert!(cfg.controller.requires_target_1());
+    run_rollout(
+        dir.path(),
+        TargetRollout::Recommend,
+        false,
+        "before-require",
+    )
+    .await?;
+    // Simulate an upgrade from storage clocks that counted both public and
+    // private successes. Only the current live release can be backfilled.
+    rusqlite::Connection::open(dir.path().join("platform.sqlite"))?.execute(
+        "ALTER TABLE build_storage_lifecycle DROP COLUMN was_live",
+        [],
+    )?;
+    run_rollout(dir.path(), cfg.controller.sdk_target_1, false, "require").await
+}
+
+async fn exercise_rollout(rollout: TargetRollout, records: bool, mode: &str) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    run_rollout(dir.path(), rollout, records, mode).await
+}
+
+async fn run_rollout(
+    root: &std::path::Path,
+    rollout: TargetRollout,
+    records: bool,
+    mode: &str,
+) -> Result<()> {
+    let (p, _auth) = fixture(root, rollout, records).await?;
+    p.db.edit(|d| {
+        d.groups.operators.insert("admin@example.com".into());
+        Ok(())
+    })?;
+    // Drain all requests before reopening the same installation in another mode.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let (stop, done) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, portal::router(p))
+            .with_graceful_shutdown(async {
+                let _ = done.await;
+            })
+            .await
+    });
     let status = tokio::process::Command::new(
         std::env::var("INFUSER_TEST_NODE").unwrap_or_else(|_| "node".into()),
     )
-    .args([
-        "tests/compat_client.mjs",
-        &url,
-        if cfg!(feature = "sdk-records") {
-            "active"
-        } else if cfg!(feature = "sdk-pilot") {
-            "dormant"
-        } else {
-            "preview"
-        },
-    ])
+    .env("INFUSER_TEST_ROOT", root)
+    .env(
+        "INFUSER_TEST_PUBLISHER",
+        env!("CARGO_BIN_EXE_infuser-publisher"),
+    )
+    .args(["tests/compat_client.mjs", &url, mode])
     .status()
     .await?;
+    let _ = stop.send(());
+    server.await??;
     anyhow::ensure!(status.success(), "target journey failed");
     Ok(())
 }
@@ -170,7 +292,7 @@ async fn target_admission_beta_and_player_records() -> Result<()> {
 #[tokio::test]
 async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let (p, _auth) = fixture(dir.path()).await?;
+    let (p, _auth) = fixture(dir.path(), TargetRollout::Recommend, true).await?;
     let db = p.db.clone();
     let token = db.edit(|d| Ok(platform::credential(d, "pond", "publish", "Pond")?.1))?;
     let (url, _server) = serve(portal::router(p.clone())).await?;
@@ -191,6 +313,9 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     let caps = value(publisher(Method::GET, "/api/publisher/capabilities")).await?;
     assert_eq!(caps["sdk"]["majors"], json!([1]));
     assert_eq!(caps["sdk"]["status"], "preview");
+    assert_eq!(caps["sdk_contract"]["status"], "stable");
+    assert_eq!(caps["sdk_contract"]["recommended_target"], 1);
+
     for sdk in [
         json!({"major":9,"api_major":1}),
         json!({"major":1,"api_major":9}),
@@ -616,6 +741,7 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     // Existing-project onboarding: the user supplies no title; the agent claims
     // its one-use connection and publishes the project's actual name and SDK.
     let setup = value(member("user", Method::POST, "/api/my-games").json(&json!({}))).await?;
+    assert_eq!(setup["recommended_sdk_target"].as_u64(), Some(1));
     let app = setup["app_id"].as_str().unwrap();
     assert!(
         setup["supported_engines"]
@@ -661,15 +787,12 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     assert_eq!(games.len(), 1);
     assert_eq!(games[0]["title"], "Lantern Woods");
     assert_eq!(games[0]["build"], "update");
-    if infuser::sdk_contract::PILOT {
-        let update = &games[0]["sdk_update"];
-        assert_eq!(update["from"], "Preview v1");
-        assert_eq!(update["status"], "available");
-        assert_eq!(update["current"], "1.0");
-        assert_eq!(update["guide"], "preview-v1-to-10");
-    } else {
-        assert!(games[0].get("sdk_update").is_none());
-    }
+    let update = &games[0]["sdk_update"];
+    assert_eq!(update["from"], "Preview v1");
+    assert_eq!(update["status"], "available");
+    assert_eq!(update["current"], "1.0");
+    assert_eq!(update["guide"], "preview-v1-to-10");
+
     let other = value(member("admin", Method::GET, "/api/library")).await?;
     let card = other["apps"]
         .as_array()

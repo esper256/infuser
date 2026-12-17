@@ -2,7 +2,7 @@
 
 Audience: game authors and their agents.
 
-Infuser's game SDK is a **pre-1.0 preview** in JavaScript:
+Rust/wasm integration remains a preview. In JavaScript,
 [`sdk/v1/infuser.js`](../../sdk/v1/infuser.js) sets `window.Infuser`. The other
 in-tree adapter is the [Unity bridge](../../sdk/unity/Assets/Infuser/Web/bridge.mjs).
 There is no Rust crate. The block below is example glue a wasm game can copy,

@@ -1,0 +1,17 @@
+config_version=5
+[application]
+config/name="Pearl Drift"
+run/main_scene="res://main.tscn"
+
+[autoload]
+Infuser="*res://addons/infuser/infuser.gd"
+
+[display]
+window/size/viewport_width=1080
+window/size/viewport_height=648
+window/stretch/mode="viewport"
+window/stretch/aspect="keep"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.027,0.063,0.13,1)

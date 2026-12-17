@@ -4,6 +4,8 @@ use std::{fs, io::Write};
 
 pub(super) const HELP:&str="Usage: infuser sdk init [PROJECT] --engine web|godot --target 1
        infuser sdk check PROJECT (--offline | --credentials FILE) [--web-dir DIR] [--ca-cert FILE] [--playtest]
+       infuser sdk sandbox [PROJECT] [--web-dir DIR] [--node-server | --server-port PORT] [--peerjs-port PORT] [--godot] [--no-records]
+Sandbox serves a trusted export on loopback with disposable saves. --node-server runs the declared Node server. --godot enables native Godot source play.
 Init creates a starter in an empty directory. Existing games get a migration preview.
 Playtest explicitly runs a trusted web export in Playwright with disposable storage.";
 
@@ -74,11 +76,37 @@ fn init(project: &Path, args: &[String]) -> Result<()> {
             .cloned()
             .map(serde_json::from_value)
             .transpose()?;
-        let route = crate::sdk_contract::migration(
-            declaration.as_ref(),
-            settings.get("native_windows").is_some(),
-            project.join("ProjectSettings/ProjectVersion.txt").exists(),
+        // Init can run before an export exists. Never infer Wasm from source
+        // files such as Cargo.toml, which may belong to a build tool.
+        let native = ["native_windows", "native_linux"]
+            .iter()
+            .any(|k| settings[*k].is_string());
+        let mut files = Vec::new();
+        if !native {
+            let export = settings["web_dir"]
+                .as_str()
+                .or_else(|| match project_engine(project) {
+                    "vite" => Some(VITE_EXPORT),
+                    "web" => Some("."),
+                    _ => None,
+                });
+            if let Some(root) = export
+                .map(|dir| project.join(dir))
+                .filter(|dir| dir.join("index.html").is_file())
+            {
+                walk(&root, &root, &mut files)?;
+            } else {
+                println!("No built Web export found. Check SDK eligibility again after exporting.");
+            }
+        }
+        let deferral = crate::sdk_contract::export_deferral(
+            !settings["multiplayer"].is_null() || settings["solo_runtime"] == "shared_server",
+            files
+                .iter()
+                .map(|(path, _)| path.as_str())
+                .chain(native.then_some(infuser_native_protocol::MANIFEST)),
         );
+        let route = crate::sdk_contract::migration(declaration.as_ref(), deferral);
         println!("Existing project unchanged.");
         match route["status"].as_str() {
             Some("current") => {
@@ -173,6 +201,9 @@ pub async fn command(args: &[String]) -> Result<()> {
             .filter(|s| !s.starts_with('-'))
             .map_or(".", String::as_str),
     );
+    if args.get(1).is_some_and(|s| s == "sandbox") {
+        return sandbox::run(project, args).await;
+    }
     if args.get(1).is_some_and(|s| s == "init") {
         return init(project, args);
     }
@@ -189,7 +220,7 @@ pub async fn command(args: &[String]) -> Result<()> {
         .sdk
         .as_ref()
         .filter(|s| s.target == Some(1))
-        .context("Expected sdk.target 1. See docs/sdk-upgrades.md before migrating.")?;
+        .context("sdk check tests target 1 only. For preview exports use infuser validate-game infuser.game.json and test each export. See docs/sdk-upgrades.md before migrating.")?;
     let caps = if has(args, "--credentials") {
         let caps = host(args, &option(args, "--credentials").context(HELP)?).await?;
         sdk.verify_host(&caps["sdk_contract"])?;
@@ -207,6 +238,9 @@ pub async fn command(args: &[String]) -> Result<()> {
             ensure!(
                 key == "native_linux",
                 "Windows target 1 is not certified. Preserve every platform on preview until it is supported."
+            );
+            eprintln!(
+                "Linux target 1 is experimental. The installed Flatpak has not been verified. Keep production desktop exports on preview."
             );
             if let Some(caps) = &caps {
                 ensure!(
@@ -266,9 +300,20 @@ pub async fn command(args: &[String]) -> Result<()> {
         let dir = project.join(
             arg.as_deref()
                 .or(settings["web_dir"].as_str())
-                .unwrap_or("."),
+                .unwrap_or_else(|| {
+                    if project_engine(project) == "vite" {
+                        VITE_EXPORT
+                    } else {
+                        "."
+                    }
+                }),
         );
         files.clear();
+        ensure!(
+            dir.is_dir(),
+            "Missing Web export directory {}. Build first or set --web-dir.",
+            dir.display()
+        );
         walk(&dir, &dir, &mut files)?;
         let entry = fs::read_to_string(dir.join("index.html"))
             .context("Missing built index.html. Build first and check web_dir.")?;
@@ -294,7 +339,7 @@ pub async fn command(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn check_files(files: &[(String, PathBuf)]) -> Result<u64> {
+pub(super) fn check_files(files: &[(String, PathBuf)]) -> Result<u64> {
     let mut total = 0;
     for (name, path) in files {
         let size = path.metadata()?.len();

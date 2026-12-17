@@ -16,6 +16,14 @@ with [Create a game for Infuser](docs/create-game.md). That guide explains the
 features, supported engines, and multiplayer choices. No publishing token is
 needed to design or build the game.
 
+Start with [SDK 1.0 for game authors](docs/sdk/README.md) to see which
+games it covers, [what players should expect](docs/sdk/requirements.md)
+and [how to integrate it](docs/sdk/getting-started.md).
+For an existing game, open its full Library card as the uploader. If an
+upgrade is available, copy the prompt for your agent. The card says when an
+[upgrade](docs/sdk-upgrades.md) is required for your next update.
+Existing games keep running.
+
 When the game is ready, sign in to your Infuser website, click **Add a game**, and
 copy its prompt into the game's existing agent chat. The agent follows the
 [game integration guide](docs/agents.md), keeps the project's name and tools,

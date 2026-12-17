@@ -224,17 +224,20 @@ async fn dismiss_notice(
 }
 async fn health(State(p): State<Platform>, h: HeaderMap) -> Answer {
     p.operator(&h, false).await?;
+    let starts = p.db.sdk_start_counts()?;
     let path = p.config().controller.state_dir.join("host-health.json");
     let report = match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice::<crate::host_health::Report>(&bytes)
             .context("invalid host health report")?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(reply(json!({"configured":false,"voice":p.voice_health()})));
+            return Ok(reply(
+                json!({"sdk_starts":starts,"configured":false,"voice":p.voice_health()}),
+            ));
         }
         Err(error) => return Err(error.into()),
     };
     Ok(reply(
-        json!({"configured":true,"stale":now().saturating_sub(report.at)>180,"report":report,"voice":p.voice_health()}),
+        json!({"sdk_starts":starts,"configured":true,"stale":now().saturating_sub(report.at)>180,"report":report,"voice":p.voice_health()}),
     ))
 }
 async fn list(State(p): State<Platform>, h: HeaderMap) -> Answer {

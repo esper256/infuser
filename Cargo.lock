@@ -1370,6 +1370,8 @@ dependencies = [
  "futures-util",
  "glob",
  "hmac 0.13.0",
+ "hyper",
+ "hyper-util",
  "image",
  "image-webp",
  "infuser-native-protocol",

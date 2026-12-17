@@ -34,7 +34,7 @@ Store the verified executable as `.local/bin/infuser`, run `chmod 700` on it, an
 invoke that path in the engine recipes. Ignore `.local/` in Git and exports.
 It need not be installed globally or run with administrator privileges.
 
-The Mac binary exposes `connect`, `publish`, `unpublish`, and `version`; it does
+The Mac binary exposes `sdk`, `connect`, `publish`, `unpublish`, and `version`; it does
 not run the Linux hosting daemon. macOS 15 is the validated baseline; older macOS versions have not been validated. These downloads are not Apple Developer ID signed or notarized;
 if local execution needs admin approval, use the HTTP route below while that is
 resolved. Do not disable OS protections or install a compiler to work around it.

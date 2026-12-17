@@ -49,3 +49,26 @@ test('player only accepts its game and launch, and resumes only its own pauses',
   assert.equal(await saving,'expired');
   assert.equal(await bridge.request('closing','library'),'unsupported');
 });
+
+test('a pause that times out still gets a matching resume when visible',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const origin='https://pond.example.test';
+  globalThis.location={origin};
+  globalThis.window=new EventTarget();
+  globalThis.document=Object.assign(new EventTarget(),{hidden:true});
+  const sent=[];
+  const game={contentWindow:{postMessage:m=>sent.push(m)}};
+  const bridge=connectRequests(game,'launch');
+  const deliver=data=>window.dispatchEvent(Object.assign(new Event('message'),{
+    origin,source:game.contentWindow,data:{launch:'launch',...data}
+  }));
+  deliver({type:'infuser-requests-ready'});
+  assert.equal(sent[0].kind,'pause');
+  t.mock.timers.tick(1501);
+  await Promise.resolve();
+  deliver({type:'infuser-request-result',id:sent[0].id,status:'completed'});
+  document.hidden=false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.deepEqual(sent.map(m=>m.kind),['pause','resume']);
+  bridge.close();
+});

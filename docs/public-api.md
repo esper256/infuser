@@ -4,10 +4,18 @@ Audience: game authors and API tool authors.
 
 For a new game, start with the [creation guide](create-game.md); for an existing
 game, follow [integration and publishing](agents.md). This page supplies
-**pre-1.0** low-level building blocks for custom tools. Return to the checklist
+low-level building blocks for custom tools outside the game SDK. Return to the checklist
 after looking up the request you need here.
 All bodies/responses are JSON unless noted.
-New integrations should use [versioned SDK/API routes](sdk-versioning.md).
+See the [SDK selection table](sdk/README.md#choose-the-target) before
+publishing and the [game API](sdk/api.md) for browser calls.
+Only the uploader sees the
+optional `sdk_update` field on their home Library card. It describes the
+displayed build's version and any [upgrade path](sdk-upgrades.md).
+When `sdk_contract.required_target` is 1, the uploader sees
+`sdk_update.required: true` for [eligible](sdk/README.md#choose-the-target)
+older games. Publishers can stage files, but publishing an eligible
+legacy or preview build returns 422. The existing build remains playable.
 Game routes below use major 1 under `/_infuser/api/v1`; older unversioned routes
 remain available for existing builds.
 Public traffic goes through HTTPS/Caddy; `/v1/*` is still private to the host.
@@ -43,14 +51,14 @@ inspect build status before deciding whether to repeat an operation.
 | GET / PATCH | `/api/publisher/apps/APP/metadata` | Read/edit title, description, art prompt, and supported [input methods](game-metadata.md#input-methods) |
 | PUT / DELETE | `/api/publisher/apps/APP/card-art` | Upload/clear a cover override without a build |
 | PUT | `/api/publisher/apps/APP/builds/BUILD` | Create immutable build draft |
-| GET | same | Inspect metadata and uploaded file inventory |
+| GET | same | Inspect metadata, uploaded file inventory and the [target receipt](#target-receipt) |
 | POST | `/api/publisher/apps/APP/builds/BUILD/reuse` | Optionally [reuse unchanged files](#reuse-unchanged-files) in a draft |
 | PUT | `/api/publisher/apps/APP/builds/BUILD/files/PATH` | Upload raw file body |
 | PUT | `/api/publisher/apps/APP/builds/BUILD/server/files/PATH` | Upload private managed-server source |
 | POST / GET | `/api/publisher/apps/APP/builds/BUILD/server-build` | Seal/queue server packaging, or inspect its state/logs |
 | GET | `/api/publisher/apps/APP/server-diagnostics` | Private live/recent runtime logs, health, exit status and build correlation |
 | GET | `/api/publisher/apps/APP/diagnostic-events` | Read this game’s recent [browser and server events](server-diagnostics.md#browser-and-game-timeline) |
-| POST | `/api/publisher/apps/APP/builds/BUILD/publish` | Validate and promote; optional `{"listed":false}` for admin-only preview. The first publish of a new game can return 409 `duplicate_title` |
+| POST | `/api/publisher/apps/APP/builds/BUILD/publish` | Validate and promote; optional `{"listed":false}` for admin-only preview. The first publish of a new game can return 409 `duplicate_title`. A missing required SDK target returns 422. Otherwise dropping or lowering an active target returns 409 unless [explicitly confirmed](publishing-http.md#sdk-rollback). |
 | DELETE | `/api/publisher/apps/APP/builds/BUILD` | Remove an unused build |
 | DELETE | `/api/publisher/apps/APP` | Unpublish and expire sessions; retain builds/saves |
 
@@ -244,6 +252,16 @@ the CLI checks reused files for changes in size or modification time.
 | 503 | Publishing is busy or under maintenance. Follow `Retry-After` |
 | 507 | Insufficient disk reserve or installation content budget |
 
+### Target receipt
+
+GET `/api/publisher/apps/APP/builds/BUILD` returns `manifest.sdk` and, for
+targeted builds, a separate `sdk_contract` receipt. Check `target`, `major`
+and `api_major` (all 1 for SDK 1.0), the sorted `features` names and
+`sha256`. The digest covers the validated SDK declaration including defaults,
+serialized as compact UTF-8 JSON with object keys sorted recursively and array
+order preserved. An omitted `required_capabilities` becomes `[]`. Empty
+`features` are omitted. The CLI performs this comparison before promotion.
+
 ## Player website
 
 These routes require an authenticated [member profile](profiles.md).
@@ -377,8 +395,9 @@ Small device preferences use [device settings](#device-settings) instead of save
 
 For new integrations the browser SDK is `/_infuser/sdk/v1.js`; legacy builds
 retain `/_infuser/sdk.js`.
-It exports `ready`, `saves.load(slot)`, `saves.save(slot,data,version)`, and `leave()`;
-it also exposes `window.Infuser`. See the Three.js recipe for usage.
+The [game API reference](sdk/api.md) covers the module exports and
+`window.Infuser`. See [Web startup](sdk/getting-started.md#connect-a-web-game)
+for a first integration.
 Launches open `/_infuser/play`, with fullscreen and return-to-Library controls in a
 slim title bar above a same-origin game frame. The game still loads at `/` with its
 own viewport, so fixed canvases and root-relative assets work without rewriting.

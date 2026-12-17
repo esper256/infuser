@@ -27,7 +27,9 @@ export function connectRequests(game, launch) {
     syncing = true;
     const hidden = document.hidden;
     const result = await request(hidden ? 'pause' : 'resume', 'visibility');
-    if (result === 'completed') paused = hidden;
+    // A lost pause acknowledgement still needs a matching resume. The
+    // SDK checks whether the game actually accepted our pause.
+    paused = hidden && (result === 'completed' || result === 'expired');
     syncing = false;
     if (document.hidden !== hidden) void visibility();
   }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Disposable Godot 4.6.3 export pair and Play runner. Pass preview for the legacy launch file.
 set -eu
+godot --headless --path examples/godot-web --script "$PWD/tests/godot_host_requests.gd"
 cargo build --manifest-path desktop/Cargo.toml --locked --example acceptance
 p=$(mktemp -d)
 export INFUSER_FIXTURE_ROOT="$p" INFUSER_GODOT_TARGET=1
@@ -10,11 +11,7 @@ cleanup() {
 }
 trap cleanup EXIT
 touch "$p/disposable"
-if [ "${1:-}" != preview ]; then
-    cargo build --locked --features sdk-pilot --example godot_fixture
-    cp target/debug/examples/godot_fixture "$p/dormant"
-fi
-cargo build --locked --features sdk-records --example godot_fixture
+cargo build --locked --example godot_fixture
 cp target/debug/examples/godot_fixture "$p/enabled"
 mkdir "$p/proj" "$p/game" "$p/web" "$p/godot"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=games.localhost \
@@ -70,7 +67,7 @@ godot --headless --path "$p/proj" --export-release Linux "$p/game/probe.x86_64" 
 run_host() {
     local binary=$1 phase=$2
     shift 2
-    "$binary" "$p/web" --project "$p/proj" --domain games.localhost --native-linux "$p/game" "$@" >"$p/$phase.log" & fixture=$!
+    INFUSER_RECORDS="$phase" "$binary" "$p/web" --project "$p/proj" --domain games.localhost --native-linux "$p/game" "$@" >"$p/$phase.log" & fixture=$!
     timeout 60 bash -c 'tail -n +1 -f "$1" | grep -m 1 "fixture ready"' _ "$p/$phase.log"
     INFUSER_RECORDS="$phase" NODE_OPTIONS=--dns-result-order=ipv4first node tests/godot_native_journey.mjs
     kill "$fixture"
@@ -80,10 +77,10 @@ run_host() {
 if [ "$INFUSER_GODOT_TARGET" = preview ]; then
     run_host "$p/enabled" preview
 else
-    run_host "$p/dormant" off
+    run_host "$p/enabled" off
     # Hash what the host actually served, including the verified Linux ZIP.
     (cd "$p/state/content" && find . -type f -exec sha256sum {} + > "$p/digests")
     run_host "$p/enabled" on --resume
     (cd "$p/state/content" && sha256sum --check --quiet "$p/digests")
-    echo "Game files unchanged across the host upgrade."
+    echo "Game files unchanged after enabling records."
 fi

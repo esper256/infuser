@@ -77,6 +77,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
         "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64",
         root.join("server").display().to_string()
     ))?;
+    cfg.controller.sdk_target_1 = infuser::config::TargetRollout::Accept;
     cfg.controller.node_packaging = Some(infuser::server_package::Settings {
         images: std::collections::BTreeMap::from([(
             "24".into(),
@@ -129,7 +130,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     let public_url = url.clone();
     // 0 keeps capabilities, 1 and 2 exercise file/build caps, 3 models an old host,
     // 4 and 5 model a malformed response and a quota failure during reuse.
-    // 6 edits a pending upload and 7 edits a file already reused by the server.
+    // 6 edits a pending upload, 7 edits a reused file, 8 advertises mandatory target 1.
     let advertised_limits = Arc::new(std::sync::atomic::AtomicU8::new(0));
     let limits = advertised_limits.clone();
     let transfers = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -188,13 +189,15 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
                         Body::from(serde_json::to_vec(&connection).unwrap()),
                     )
                 } else if path == "/api/publisher/capabilities" && response.status().is_success() {
-                    if !(1..=3).contains(&mode) {
+                    if !matches!(mode, 1..=3 | 8) {
                         return response;
                     }
                     let (mut parts, body) = response.into_parts();
                     let bytes = axum::body::to_bytes(body, 65536).await.unwrap();
                     let mut caps: Value = serde_json::from_slice(&bytes).unwrap();
-                    if mode == 1 {
+                    if mode == 8 {
+                        caps["sdk_contract"]["required_target"] = json!(1);
+                    } else if mode == 1 {
                         caps["max_file_bytes"] = json!(4);
                     } else if mode == 2 {
                         caps["max_file_bytes"] = json!(1000);
@@ -326,12 +329,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
         None,
     )
     .await?;
-    if infuser::sdk_contract::PILOT {
-        assert!(succeeded(checked)?.contains("Nothing published"));
-    } else {
-        assert!(!checked.status.success());
-        assert!(String::from_utf8_lossy(&checked.stderr).contains("host cannot retain"));
-    }
+    assert!(succeeded(checked)?.contains("Nothing published"));
 
     let project = root.join("Already made game");
     let export = project.join("web export");
@@ -431,6 +429,11 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
             .contains("does not advertise game-managed rendering")
     );
     assert_eq!(db.read()?.builds.len(), 1, "must not upload an HD fallback");
+    advertised_limits.store(8, std::sync::atomic::Ordering::Release);
+    let required = cli(root, &publish, None).await?;
+    assert!(!required.status.success());
+    assert!(String::from_utf8_lossy(&required.stderr).contains("docs/sdk-upgrades.md"));
+    assert_eq!(db.read()?.builds.len(), 1, "SDK check must precede upload");
     advertised_limits.store(0, std::sync::atomic::Ordering::Release);
     succeeded(cli(root, &publish, None).await?)?;
     let data = db.read()?;
@@ -638,7 +641,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
             .unwrap()
             .native_only
     );
-    if infuser::sdk_contract::PILOT {
+    {
         let mut pilot = json!({"play_modes":["solo"], "sdk":{"target":1},
             "native_linux":"linux", "native_windows":"windows"});
         std::fs::write(&config, serde_json::to_vec(&pilot)?)?;
@@ -651,6 +654,15 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
         let active = content.join(&db.read()?.apps["existing-game"].build);
         let native = infuser::native::read(&active)?.unwrap();
         assert_eq!(native.platforms["linux-x86_64"].sdk_pipe, Some(1));
+        pilot.as_object_mut().unwrap().remove("sdk");
+        std::fs::write(&config, serde_json::to_vec(&pilot)?)?;
+        let failed = cli(root, &update, None).await?;
+        assert!(!failed.status.success());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("Restore sdk.target"));
+        assert_eq!(
+            active,
+            content.join(&db.read()?.apps["existing-game"].build)
+        );
         assert!(!native.native_only);
     }
     let tight = root.join("Too big");
@@ -743,7 +755,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     assert_eq!(update, [first[0].clone(), ("fix.js".into(), 6144)]);
     let content = cfg.controller.state_dir.join("content/race");
     let held = db.read()?.held_build("race").unwrap().to_owned();
-    // Publication only retires a strictly older beta. Avoid a same-second tie.
+    // Exercise an older held beta, not just a same-second tie.
     db.edit(|d| {
         d.builds.get_mut(&format!("race/{held}")).unwrap().created = 1;
         Ok(())
@@ -752,7 +764,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     assert_eq!(take(), [first[0].clone()]);
     let live = db.read()?.apps["race"].build.clone();
     assert_ne!(live, held);
-    assert!(db.read()?.held_build("race").is_none());
+    assert_eq!(db.read()?.held_build("race"), Some(held.as_str()));
     for entry in std::fs::read_dir(&race)? {
         let entry = entry?;
         assert_eq!(
