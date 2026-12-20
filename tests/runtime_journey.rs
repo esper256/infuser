@@ -634,6 +634,10 @@ async fn paused_and_failed_updates_leave_the_dedicated_game_playable() -> Result
         host: "player.games.example.com".into(),
         token: "fixture".into(),
     };
+    let original = dir.path().join("content/moon/one/index.html");
+    let candidate = dir.path().join("content/moon/two/index.html");
+    std::fs::create_dir_all(candidate.parent().unwrap())?;
+    std::fs::copy(&original, &candidate)?;
     // A previously accepted target-1 candidate was queued before a policy restart.
     p.db.edit(|d|{
         let live=d.builds.get_mut("moon/one").unwrap();
@@ -694,17 +698,10 @@ async fn paused_and_failed_updates_leave_the_dedicated_game_playable() -> Result
             .status(),
         409
     );
-    // The queued candidate becomes invalid while the controller is offline.
-    p.db.edit(|d| {
-        d.builds
-            .get_mut("moon/two")
-            .unwrap()
-            .files
-            .remove("index.html");
-        Ok(())
-    })?;
     server.close().await;
     drop(p);
+    // The catalog still lists the entry, but its bytes were lost offline.
+    std::fs::remove_file(&candidate)?;
     let reopened = portal::Platform::open(controller.clone())?;
     assert_eq!(
         reopened.db.read()?.pending_promotions["moon"]
@@ -714,14 +711,10 @@ async fn paused_and_failed_updates_leave_the_dedicated_game_playable() -> Result
     );
     controller.reconcile(now() + 2).await?;
     // Repair alone cannot implicitly publish a previously failed build.
-    reopened.db.edit(|d| {
-        let files = d.builds["moon/one"].files.clone();
-        d.builds.get_mut("moon/two").unwrap().files = files;
-        Ok(())
-    })?;
+    std::fs::copy(&original, &candidate)?;
     reopened.activate_pending()?;
     assert_eq!(reopened.db.read()?.apps["moon"].build, "one");
-    let (url, server) = serve(portal::router(reopened)).await?;
+    let (url, server) = serve(portal::router(reopened.clone())).await?;
     let failed = value(
         http.get(format!("{url}/api/publisher/apps/moon/builds/two"))
             .header("host", HOST)
@@ -753,6 +746,33 @@ async fn paused_and_failed_updates_leave_the_dedicated_game_playable() -> Result
         202
     );
     assert_eq!(value(status(&url)).await?["publication_state"], "retained");
+    // A catalog failure after registration must put the old server back
+    // before a new player can acquire it.
+    let old = controller.snapshot().games["moon"].spec.clone();
+    reopened.db.edit(|d| {
+        d.builds
+            .get_mut("moon/replacement")
+            .unwrap()
+            .server
+            .as_mut()
+            .unwrap()
+            .image = format!("sha256:{}", "b".repeat(64));
+        Ok(())
+    })?;
+    reopened.db.connection.lock().unwrap().execute_batch(
+        "CREATE TEMP TRIGGER fail_activation BEFORE UPDATE ON platform_catalog
+          WHEN json_extract(NEW.data,'$.apps.moon.build')='replacement'
+          BEGIN SELECT RAISE(ABORT, 'catalog write failed'); END;",
+    )?;
+    controller.reconcile(now() + 120).await?;
+    reopened.activate_pending()?;
+    assert_eq!(
+        reopened.db.read()?.pending_promotions["moon"]
+            .failure
+            .as_deref(),
+        Some("activation")
+    );
+    assert_eq!(controller.snapshot().games["moon"].spec, old);
     server.close().await;
     Ok(())
 }

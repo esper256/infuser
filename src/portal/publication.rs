@@ -1110,6 +1110,11 @@ impl Platform {
             b.files.contains_key("index.html"),
             fault(422, "web build needs index.html")
         );
+        let index = std::fs::symlink_metadata(self.root().join(&key).join("index.html"));
+        ensure!(
+            index.is_ok_and(|file| file.is_file() && file.len() == b.files["index.html"]),
+            fault(422, "web entry is missing or incomplete")
+        );
         if let Some(sdk) = &b.manifest.sdk {
             ensure!(
                 sdk.target.is_none() || self.config().controller.accepts_target_1(),
