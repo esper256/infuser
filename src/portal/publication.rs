@@ -1077,18 +1077,18 @@ pub(super) async fn publish(
     Ok(response)
     }).await.map_err(|e| fault(500, &format!("publication worker failed: {e}")))?
 }
-fn needs_upgrade(build: &platform::Build) -> bool {
+fn needs_upgrade(build: &platform::Build, require: bool) -> bool {
     build
         .manifest
         .sdk
         .as_ref()
         .and_then(|sdk| sdk.target)
         .is_none()
-        && crate::sdk_contract::target_deferral(
+        && crate::sdk_contract::target_scope(
             &build.manifest,
             build.files.keys().map(String::as_str),
         )
-        .is_none()
+        .required(require)
 }
 
 impl Platform {
@@ -1141,7 +1141,7 @@ impl Platform {
             .map_err(|e| fault(422, &format!("{e:#}")))?;
         // The manifest arrives before the export. Only now can HTTP publishers
         // and old CLIs be checked against the same formats as the current CLI.
-        if self.config().controller.requires_target_1() && needs_upgrade(b) {
+        if needs_upgrade(b, self.config().controller.requires_target_1()) {
             let retained = b.ready
                 && data.held_build(app) != Some(build)
                 && data.apps.get(app).is_some_and(|a| a.build != build)
@@ -1616,9 +1616,7 @@ impl Platform {
         let settings = &self.config().controller;
         if (!settings.accepts_target_1()
             && build.manifest.sdk.as_ref().and_then(|s| s.target).is_some())
-            || (settings.requires_target_1()
-                && !pending.allow_sdk_downgrade
-                && needs_upgrade(build))
+            || (!pending.allow_sdk_downgrade && needs_upgrade(build, settings.requires_target_1()))
         {
             return None;
         }

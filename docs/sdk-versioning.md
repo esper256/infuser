@@ -18,6 +18,15 @@ host build version are independent.
 Check `GET /api/publisher/capabilities`. Every host accepting target 1 advertises
 `sdk_contract.status: "stable"` and the supported target/major pairs. Policy
 controls `recommended_target` and `required_target` independently of stability.
+The `sdk_contract.eligibility` object at version 1 lists `original` and
+`browser_wasm` as supported. Its `required_target_scope: "original"` limits
+the original requirement to solo client-only Web exports without native files,
+excluding Wasm without a Godot pack. For this historical rule Wasm means a
+file ending in `.wasm`, `.wasm.gz`, `.wasm.br` or `.wasm.unityweb` and a pack
+means a `.pck` file. An older host with no eligibility object applies that
+same original requirement. Only offer the expanded recommendation on hosts
+advertising it.
+
 The older publisher field `sdk.status` remains `preview`. After `ready`, JavaScript
 `version.status` and the launch's `capabilities.sdk.status` are `stable` for
 target 1 and `preview` for untargeted v1. Use the launch manifest's

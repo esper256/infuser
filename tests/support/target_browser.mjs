@@ -121,6 +121,25 @@ export async function browserJourney(url, transport, startStarter) {
       await page.waitForURL('https://games.example.com/library');
     }
     console.log('Generated Web starter saved and resumed in a fresh launch.');
+    if(process.env.INFUSER_BEVY_BROWSER && !process.env.SDK_TEST_PHASE) {
+      for (const isolated of [false,true]) {
+        const launch=await startStarter('stone-run',isolated);
+        const openGame=async guest=>{
+          const response=await page.goto(await launch(guest));
+          assert.ok(response.headers()['content-security-policy']);
+          const game=await (await page.waitForSelector('#game')).contentFrame();
+          await game.locator('#walk:enabled').waitFor();
+          assert.equal(await game.evaluate(()=>crossOriginIsolated),isolated);
+          return game;
+        };
+        const game=await openGame(false);
+        await game.locator('#walk').click();
+        await game.getByText('Stone 1').waitFor();
+        await (await openGame(true)).getByText('Stone 0').waitFor();
+        await (await openGame(false)).getByText('Stone 1').waitFor();
+      }
+      console.log('Bevy saved and relaunched under production CSP with isolation on and off.');
+    }
     await moonhop(page,await startStarter('moonhop'));
     assert.equal(crossingWrites,1, 'recovery should see the saved crossing without rewriting it');
     assert.deepEqual(errors,[]);

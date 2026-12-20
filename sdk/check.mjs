@@ -5,7 +5,8 @@ import {createServer} from 'node:http';
 const {chromium} = await import(process.env.INFUSER_PLAYWRIGHT || 'playwright');
 let data='';
 for await (const chunk of process.stdin) data+=chunk;
-const {root,manifest,modules,files}=JSON.parse(data);
+const {root,manifest,modules,files,isolated}=JSON.parse(data);
+const headers=isolated ? {'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'} : {};
 const allowed=new Set(files);
 const browser=await chromium.launch({executablePath:process.env.INFUSER_CHROMIUM,
   args:['--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--enable-unsafe-swiftshader']});
@@ -35,7 +36,7 @@ async function check(failedLoad){
     const json=value=>route.fulfill({json:value});
     // Match the player's same-origin frame so the optional SDK helper
     // takes the hosted path even for games that also work standalone.
-    if(name==='')return route.fulfill({contentType:'text/html',
+    if(name==='')return route.fulfill({headers,contentType:'text/html',
       body:'<script>window.infuserHosted=true</script><iframe id="game" src="/index.html" style="position:fixed;inset:0;width:100%;height:100%"></iframe>'});
     if(name.startsWith('_infuser/sdk/')){
       const key=name.slice('_infuser/sdk/'.length);
@@ -63,7 +64,7 @@ async function check(failedLoad){
     if(!allowed.has(name))return route.abort();
     const file=await fs.realpath(path.join(root,name));
     if(!file.startsWith(root+path.sep))return route.abort();
-    return route.fulfill({path:file});
+    return route.fulfill({path:file,headers});
   });
   const marked=page.waitForResponse(r=>r.url()===origin+'/_infuser/api/v1/lifecycle/v1/interactive',{timeout:30000});
   await Promise.all([marked,page.goto(origin+'/')]);

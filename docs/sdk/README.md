@@ -13,17 +13,16 @@ Your game still decides what progress means and when the player can act.
 | --- | --- |
 | [Moonhop · JavaScript](../../examples/moonhop/README.md) | [Draw controller prompts](button-prompts.md) and [recover a lost save reply](../../examples/moonhop/README.md#what-if-the-save-reply-disappears) with JSON slots. |
 | [Pearl Drift · Godot Web](../../examples/pearl-drift/README.md) | [Play offline](../../examples/pearl-drift/README.md#play-offline), interrupt a save and follow the [GDScript checkpoint and conflict workflow](godot.md#save-and-recover). |
+| [Stone Run · Bevy WebAssembly](../../examples/stone-run/README.md) | Build a small Rust simulation and use the Web SDK for controls, progress and recovery. |
 
 ## Choose the target
 
-1. **Check every format in the build.** Target 1 is the supported path for
-   client-only single-player Web games, including Godot Web (tested with
-   4.6.3 and matching templates). For multiplayer, shared servers, any
-   Infuser Play export, or non-Godot WebAssembly including Unity, keep the
-   existing integration on **all** formats. For a new game in those categories
-   use preview v1. Keep Web and desktop together. Infuser checks the manifest
-   and built files, including the Godot pack for Wasm, regardless of the engine
-   label on the card.
+1. **Check every format in the build.** Target 1 covers client-only solo
+   browser games regardless of engine. For multiplayer, shared servers or
+   any Infuser Play export, keep the existing integration across all formats.
+   Use preview v1 for new games in those categories. Keep every export.
+   Browser eligibility is separate from testing a particular engine adapter.
+   The [Unity adapter](../engines/unity-web.md) remains experimental.
 2. **Check the host before every upload.** Use the game's [publishing
    connection](../agents.md#connect-once) to read `GET /api/publisher/capabilities`.
    For supported Web builds, take the first matching row below. A new game
@@ -31,6 +30,7 @@ Your game still decides what progress means and when the player can act.
 
 | In `sdk_contract` | New game | Existing game |
 | --- | --- | --- |
+| Solo Wasm without a `.pck` | Follow `recommended_target` if `eligibility.supported` includes `browser_wasm`. Otherwise keep preview v1. | An upgrade is optional under the original `require` policy. Keep the SDK on routine updates. |
 | `required_target: 1` | Use target 1. | If below target 1, [upgrade](../sdk-upgrades.md) before the next build, including a small fix or a private beta. |
 | `recommended_target: 1` | Use target 1. | Keep the current SDK unless an upgrade was requested. |
 | Target 1 in `targets` only | Use preview v1 unless explicitly choosing target 1. | Keep the current SDK unless an upgrade was requested. |

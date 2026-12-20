@@ -125,7 +125,7 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   if (active && process.env.INFUSER_SDK_BROWSER==='1') {
     const {browserJourney} = await import('./target_browser.mjs');
     const {url} = await json('/api/apps/'+app_id+'/launch',post({}));
-    await browserJourney(url,transport,example=>starterLaunch(json,post,memberHeaders.Host,example));
+    await browserJourney(url,transport,(example,isolated)=>starterLaunch(json,post,memberHeaders.Host,example,isolated));
     game = await launch();
     assert.deepEqual((await game.saves.load('exit')).data,['save_now','closing']);
     await game.leave();
@@ -169,15 +169,18 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
 
 // The test controls the publisher binary and the local transport. No author
 // credentials, external hostname or project directory are accepted.
-async function starterLaunch(json,post,Host,example) {
+async function starterLaunch(json,post,Host,example,cross_origin_isolation=false) {
   const {execFileSync}=await import('node:child_process');
   const {cp,mkdtemp,readFile,readdir,rm}=await import('node:fs/promises');
   const {tmpdir}=await import('node:os');
   const {join}=await import('node:path');
   const root=await mkdtemp(join(tmpdir(),'infuser-starter-'));
   try {
-    if (example === 'moonhop') {
-      await cp(new URL('../../examples/moonhop/',import.meta.url),root,{recursive:true});
+    if (example === 'moonhop' || example === 'stone-run') {
+      const src = new URL('../../examples/'+example+'/',import.meta.url);
+      for (const name of ['infuser.game.json','web']) {
+        await cp(new URL(name,src),join(root,name),{recursive:true});
+      }
     } else {
       execFileSync(process.env.INFUSER_TEST_PUBLISHER,['sdk','init',root,'--engine','web','--target','1']);
       if(!process.env.SDK_TEST_PHASE)await checkHostedSlot(root);
@@ -188,7 +191,7 @@ async function starterLaunch(json,post,Host,example) {
     const headers={Host,Authorization:'Bearer '+token,'Content-Type':'application/json'};
     const base='/api/publisher/apps/'+app_id+'/builds/starter';
     const manifest={schema_version:1,app_id,title,play_modes,solo_runtime:'client_only',sdk,cloud_saves};
-    await json(base,{method:'PUT',headers,body:JSON.stringify({manifest})});
+    await json(base,{method:'PUT',headers,body:JSON.stringify({manifest,cross_origin_isolation})});
     for(const name of await readdir(join(root,'web'))) {
       await json(base+'/files/'+name,{method:'PUT',headers,body:await readFile(join(root,'web',name))});
     }
@@ -237,10 +240,11 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
   const client=({app_id,token})=>{
     const headers={Host:memberHeaders.Host,Authorization:'Bearer '+token,'Content-Type':'application/json'};
     const root='/api/publisher/apps/'+app_id+'/builds/';
-    const stage=async(id,sdk)=>{
+    const stage=async(id,sdk,files=[])=>{
       const manifest={schema_version:1,app_id,title:app_id,play_modes:['solo'],solo_runtime:'client_only',sdk};
       await json(root+id,{method:'PUT',headers,body:JSON.stringify({manifest})});
       await json(root+id+'/files/index.html',{method:'PUT',headers,body:'<!doctype html>Race'});
+      for(const file of files)await json(root+id+'/files/'+file,{method:'PUT',headers,body:'test'});
     };
     const publish=async(id,body={},expected=200)=>{
       const r=await transport(root+id+'/publish',{method:'POST',headers,body:JSON.stringify(body)});
@@ -268,6 +272,15 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
   const fresh=client(await reserve());
   await fresh.stage('old');
   await fresh.publish('old',{},422);
+  // A pre-rules publisher sends the unmodified export. Original require
+  // stays exact even though the Library now offers the owner an upgrade.
+  await fresh.stage('godot',undefined,['run.wasm','run.pck']);
+  await fresh.publish('godot',{},422);
+  await fresh.stage('wasm',undefined,['run.wasm']);
+  await fresh.publish('wasm');
+  const wasm=(await json('/api/library',{headers:memberHeaders})).apps.find(g=>g.id===setup.app_id);
+  assert.equal(wasm.sdk_update.status,'available');
+  assert.equal(wasm.sdk_update.required,undefined);
   await fresh.stage('new',{target:1});
   await fresh.publish('new');
   const saved=JSON.parse(await fs.readFile(file));
@@ -275,6 +288,9 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
   const card=async()=>(await json('/api/library',{headers:memberHeaders})).apps.find(g=>g.id===saved.app_id);
   const caps=await json('/api/publisher/capabilities',{headers});
   assert.equal(caps.sdk_contract.required_target,1);
+  assert.equal(caps.sdk_contract.eligibility.version,1);
+  assert.ok(caps.sdk_contract.eligibility.supported.includes('browser_wasm'));
+  assert.equal(caps.sdk_contract.eligibility.required_target_scope,'original');
   assert.equal((await card()).sdk_update.required,true);
   await json('/api/publisher/apps/'+saved.app_id+'/metadata',{method:'PATCH',headers,
     body:JSON.stringify({description:'Still playable'})});

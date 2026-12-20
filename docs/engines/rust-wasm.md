@@ -2,7 +2,9 @@
 
 Audience: game authors and their agents.
 
-Rust/wasm integration remains a preview. In JavaScript,
+Solo browser games can use [SDK 1.0](../sdk/README.md#choose-the-target).
+See [Stone Run](../../examples/stone-run/README.md) for a working example.
+In JavaScript,
 [`sdk/v1/infuser.js`](../../sdk/v1/infuser.js) sets `window.Infuser`. The other
 in-tree adapter is the [Unity bridge](../../sdk/unity/Assets/Infuser/Web/bridge.mjs).
 There is no Rust crate. The block below is example glue a wasm game can copy,

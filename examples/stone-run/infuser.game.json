@@ -1,0 +1,7 @@
+{
+  "title": "Stone Run",
+  "web_dir": "web",
+  "play_modes": ["solo"],
+  "solo_runtime": "client_only",
+  "sdk": {"target": 1, "required_capabilities": ["identity.v1", "saves.v1"]}
+}
