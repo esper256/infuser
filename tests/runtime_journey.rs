@@ -610,3 +610,149 @@ async fn title_screen_shared_server_release_expiry_and_update() -> Result<()> {
     auth.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn paused_and_failed_updates_leave_the_dedicated_game_playable() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\nsdk_target_1='off'",
+        dir.path().to_string_lossy()
+    ))?;
+    platform::member(&cfg, "user@example.com", "User", false, true)?;
+    let engine = Arc::new(Runtime::default());
+    let controller = Arc::new(Controller::open(cfg.clone(), engine.clone())?);
+    let p = portal::Platform::open(controller.clone())?;
+    let token =
+        p.db.edit(|d| Ok(platform::credential(d, "moon", "publish", "test")?.1))?;
+    let (url, server) = serve(portal::router(p.clone())).await?;
+    let http = reqwest::Client::new();
+    assert_eq!(
+        publish(&http, &url, &token, "moon", "one", true).await?,
+        200
+    );
+    let player = Player {
+        host: "player.games.example.com".into(),
+        token: "fixture".into(),
+    };
+    // A previously accepted target-1 candidate was queued before a policy restart.
+    p.db.edit(|d|{
+        let live=d.builds.get_mut("moon/one").unwrap();
+        live.manifest.sessions=Some(serde_json::from_value(json!({"policy":"multiple","max_players_per_session":8}))?);
+        live.manifest.sdk=Some(serde_json::from_value(json!({"major":1,"api_major":1,"required_capabilities":["sessions.v1","connections.websocket.v1"]}))?);
+        live.manifest.validate()?;
+        let mut next=live.clone();
+        next.manifest.sdk.as_mut().unwrap().target=Some(1);
+        d.builds.insert("moon/two".into(),next);
+        d.pending_promotions.insert("moon".into(),serde_json::from_value(json!({"build":"two","listed":true,"queued_at":now()}))?);
+        d.launches.insert("player".into(),serde_json::from_value(json!({
+            "app":"moon","build":"one","email":"user@example.com","guest":false,
+            "host":player.host,"token_hash":platform::hash(&player.token),
+            "exchanged":true,"expires":now()+300,"ended":false,"grant_expires":now()+120,"seen":now(),
+            "lease_id":null,"lease_token":null
+        }))?);
+        Ok(())
+    })?;
+    let status = |url: &str| {
+        http.get(format!("{url}/api/publisher/apps/moon/builds/two"))
+            .header("host", HOST)
+            .bearer_auth(&token)
+    };
+
+    p.activate_pending()?;
+    assert_eq!(value(status(&url)).await?["publication_state"], "paused");
+    assert_eq!(
+        value(player.request(&http, &url, Method::POST, "/_infuser/runtime/v1")).await?["state"],
+        "starting"
+    );
+    controller.reconcile(now()).await?;
+    // A policy restart makes the waiting candidate eligible to drain again.
+    server.close().await;
+    drop(p);
+    drop(controller);
+    cfg.controller.sdk_target_1 = infuser::config::TargetRollout::Accept;
+    let controller = Arc::new(Controller::open(cfg, engine)?);
+    let p = portal::Platform::open(controller.clone())?;
+    let (url, server) = serve(portal::router(p.clone())).await?;
+    controller.reconcile(now()).await?;
+    assert_eq!(value(status(&url)).await?["publication_state"], "queued");
+    let lease = value(player.request(&http, &url, Method::GET, "/_infuser/runtime/v1")).await?;
+    value(player.request(
+        &http,
+        &url,
+        Method::DELETE,
+        &format!(
+            "/_infuser/runtime/v1/{}",
+            lease["session_id"].as_str().unwrap()
+        ),
+    ))
+    .await?;
+    assert_eq!(
+        player
+            .request(&http, &url, Method::POST, "/_infuser/runtime/v1")
+            .send()
+            .await?
+            .status(),
+        409
+    );
+    // The queued candidate becomes invalid while the controller is offline.
+    p.db.edit(|d| {
+        d.builds
+            .get_mut("moon/two")
+            .unwrap()
+            .files
+            .remove("index.html");
+        Ok(())
+    })?;
+    server.close().await;
+    drop(p);
+    let reopened = portal::Platform::open(controller.clone())?;
+    assert_eq!(
+        reopened.db.read()?.pending_promotions["moon"]
+            .failure
+            .as_deref(),
+        Some("validation")
+    );
+    controller.reconcile(now() + 2).await?;
+    // Repair alone cannot implicitly publish a previously failed build.
+    reopened.db.edit(|d| {
+        let files = d.builds["moon/one"].files.clone();
+        d.builds.get_mut("moon/two").unwrap().files = files;
+        Ok(())
+    })?;
+    reopened.activate_pending()?;
+    assert_eq!(reopened.db.read()?.apps["moon"].build, "one");
+    let (url, server) = serve(portal::router(reopened)).await?;
+    let failed = value(
+        http.get(format!("{url}/api/publisher/apps/moon/builds/two"))
+            .header("host", HOST)
+            .bearer_auth(&token),
+    )
+    .await?;
+    assert_eq!(failed["publication_state"], "failed");
+    assert_eq!(failed["publication_failure"], "validation");
+    assert_eq!(
+        value(player.request(&http, &url, Method::POST, "/_infuser/runtime/v1")).await?["state"],
+        "starting"
+    );
+    controller.reconcile(now()).await?;
+    let route = "/_infuser/api/v1/connections/v1";
+    let options = value(player.request(&http, &url, Method::GET, route)).await?;
+    let attempt = format!(
+        "{route}/{}{}",
+        options["epoch"].as_str().unwrap(),
+        "a".repeat(32)
+    );
+    value(
+        player
+            .request(&http, &url, Method::PUT, &attempt)
+            .json(&json!({"activity":"multiplayer","action":"create"})),
+    )
+    .await?;
+    assert_eq!(
+        publish(&http, &url, &token, "moon", "replacement", true).await?,
+        202
+    );
+    assert_eq!(value(status(&url)).await?["publication_state"], "retained");
+    server.close().await;
+    Ok(())
+}

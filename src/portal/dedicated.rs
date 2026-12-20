@@ -98,7 +98,7 @@ pub(super) async fn register(
         json!({"token":p.connection_signer.access_token(&scope)?,"expires_at":scope.exp,
         "scope":scope,"coordinator":p.connection_epoch,"sessions":build.manifest.sessions,
         "connection":build.manifest.server_connection.unwrap_or_default(),"limits":model::capabilities(),
-        "draining":data.pending_promotions.contains_key(runtime_id)}),
+        "draining":p.draining(&data,runtime_id).is_some()}),
     ))
 }
 
@@ -282,7 +282,7 @@ pub(super) fn live_sessions(
                 players.insert(a.identity.player_id.clone(),json!({"player_id":a.identity.player_id,"name":a.identity.name,"guest":a.identity.guest}));
             }
         }
-        let reason = if data.pending_promotions.contains_key(app) {Some("server_draining")}
+        let reason = if p.draining(data,app).is_some() {Some("server_draining")}
             else if session.connections.len() >= session.max_players as usize {Some("full")}
             else if !session.joinable {Some("closed")} else {None};
         json!({"id":session.id,"label":session.label,"activity":session.activity,
@@ -329,8 +329,7 @@ pub(super) fn check_request(p: &Platform, launch: &Launch, request: &model::Requ
             "Choose single player or multiplayer in the game."
         )
     );
-    if data.pending_promotions.contains_key(launch.runtime_id()) && request.action != Action::Resume
-    {
+    if p.draining(&data, launch.runtime_id()).is_some() && request.action != Action::Resume {
         return Err(model::fault(
             409,
             "server_draining",
@@ -496,7 +495,7 @@ pub(super) async fn admission(
             );
         }
         ensure!(
-            !data.pending_promotions.contains_key(scope.runtime_id())
+            p.draining(&data, scope.runtime_id()).is_none()
                 || attempt.identity.request.action == Action::Resume,
             model::fault(
                 409,
@@ -610,12 +609,7 @@ pub(super) async fn admission(
 }
 
 fn finish_drain(p: &Platform, scope: &Scope) -> Result<()> {
-    if !p
-        .db
-        .read()?
-        .pending_promotions
-        .contains_key(scope.runtime_id())
-    {
+    if p.draining(&p.db.read()?, scope.runtime_id()).is_none() {
         return Ok(());
     }
     let active = p.connections.lock().unwrap().0.values().any(|a| {
@@ -642,7 +636,7 @@ pub(super) async fn control(State(p): State<Platform>, h: HeaderMap) -> Answer {
     let data = p.db.read()?;
     let state = p.controller.snapshot();
     let instance = &state.games[scope.runtime_id()];
-    let draining = data.pending_promotions.get(scope.runtime_id());
+    let draining = p.draining(&data, scope.runtime_id());
     Ok(reply(
         json!({"coordinator":p.connection_epoch,"instance_id":scope.instance_id,
         "state":if instance.phase == crate::store::Phase::Stopping {"stopping"} else if draining.is_some() {"draining"} else {"running"},

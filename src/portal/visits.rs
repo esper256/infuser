@@ -219,7 +219,8 @@ impl Platform {
         let changed = data.deployments.iter().any(|(id, dep)| {
             data.apps.get(&dep.app).is_some_and(|a| {
                 if a.build == dep.active.build {
-                    return a.publication != dep.active.publication;
+                    return a.publication != dep.active.publication
+                        || data.pending_promotions.contains_key(id);
                 }
                 data.pending_promotions
                     .get(id)
@@ -241,6 +242,7 @@ impl Platform {
                     continue;
                 };
                 if dep.active.build == latest.build {
+                    d.pending_promotions.remove(id);
                     // Republishing the same build starts a fresh activity row without restarting play.
                     if dep.active.publication != latest.publication {
                         dep.active = latest.clone();
@@ -256,6 +258,7 @@ impl Platform {
                             listed: latest.listed,
                             queued_at: now(),
                             allow_sdk_downgrade: false,
+                            failure: None,
                         },
                     );
                 } else {

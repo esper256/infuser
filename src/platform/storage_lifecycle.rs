@@ -515,6 +515,7 @@ mod tests {
                     listed: true,
                     queued_at: time,
                     allow_sdk_downgrade: false,
+                    failure: None,
                 },
             );
             touch(tx, "game/two", time)?;

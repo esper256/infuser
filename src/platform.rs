@@ -128,13 +128,16 @@ impl App {
         }
     }
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingPromotion {
     pub build: String,
     pub listed: bool,
     pub queued_at: u64,
     #[serde(default, skip_serializing_if = "is_false")]
     pub allow_sdk_downgrade: bool,
+    /// Retain the candidate for explicit retry without blocking the live game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
 }
 fn listed() -> bool {
     true
