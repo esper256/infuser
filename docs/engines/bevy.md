@@ -57,8 +57,7 @@ Check [host policy](../sdk/README.md#choose-the-target) first. A new target 1 so
 }
 ```
 
-Use the game's real title, orientation, and tags. SDK major 1 is still a
-preview, not a frozen 1.0. Add `cloud_checkpoints.v1` only when the game uses
+Use the game's real title, orientation, and tags. Add `cloud_checkpoints.v1` only when the game uses
 [declared checkpoints](../cloud-save-design.md).
 
 Leave `cross_origin_isolation` false for a single-threaded build. If the

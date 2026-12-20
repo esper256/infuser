@@ -182,16 +182,30 @@ fn migration_preview_uses_the_published_guide_without_changing_the_project() {
     .unwrap();
     std::fs::write(root.path().join("index.html"), "source").unwrap();
     std::fs::write(root.path().join("unused.wasm"), "unused").unwrap();
-    for (source, expected) in [
-        ("{}", "legacy-to-10"),
-        (r#"{"sdk":{"major":1,"api_major":1}}"#, "preview-v1-to-10"),
-        (r#"{"web_dir":"dist"}"#, "legacy-to-10"),
-        ("{}", "WebAssembly"),
-        (r#"{"web_dir":"dist"}"#, "WebAssembly"),
-        (r#"{"native_windows":"windows"}"#, "Keep all exports"),
-        (r#"{"native_linux":"linux"}"#, "Keep all exports"),
+    for (source, wasm, expected) in [
+        ("{}", false, "legacy-to-10"),
+        (
+            r#"{"sdk":{"major":1,"api_major":1}}"#,
+            false,
+            "preview-v1-to-10",
+        ),
+        (r#"{"web_dir":"dist"}"#, false, "legacy-to-10"),
+        ("{}", true, "legacy-to-10"),
+        (r#"{"web_dir":"dist"}"#, true, "legacy-to-10"),
+        (
+            r#"{"solo_runtime":"shared_server"}"#,
+            true,
+            "multiplayer or managed",
+        ),
+        (
+            r#"{"multiplayer":{"mode":"dedicated"}}"#,
+            true,
+            "multiplayer or managed",
+        ),
+        (r#"{"native_windows":"windows"}"#, true, "Keep all exports"),
+        (r#"{"native_linux":"linux"}"#, true, "Keep all exports"),
     ] {
-        if expected == "WebAssembly" {
+        if wasm {
             std::fs::write(export.join("app.wasm"), "wasm").unwrap();
         }
         std::fs::write(&config, source).unwrap();
