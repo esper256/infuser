@@ -184,6 +184,13 @@ try {
       await frame.getByText('Stone 3').waitFor();
       await page.reload();
       await page.frameLocator('#game').getByText('Stone 3').waitFor();
+      const future={schema:2,stone:3,collectibles:[1]};
+      const saved={id:game.id,slot:'run'};
+      await call('save',{...saved,data:future});
+      await page.reload();
+      await page.frameLocator('#game').getByText(/Progress unconfirmed/).waitFor();
+      assert.ok(await page.frameLocator('#game').locator('#walk').isDisabled());
+      assert.deepEqual((await call('read',saved)).data,future);
       console.log('PASS Bevy Wasm · input, failed read, lost reply and reload');
     });
   }

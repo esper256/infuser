@@ -25,11 +25,12 @@ async function turn(distance) {
     if (previous) {
       const stone = step(previous.data?.stone ?? 0, distance === 2);
       sdk.saves.setDirty(true);
-      const saved = await sdk.saves.save('run', {stone}, previous.version);
-      slot = {version:saved.version, data:{stone}};
+      const data = {schema:1, stone};
+      const saved = await sdk.saves.save('run', data, previous.version);
+      slot = {version:saved.version, data};
     } else {
       const saved = await sdk.saves.load('run');
-      if (saved.version && ![0,1,3,4,6,7].includes(saved.data?.stone)) {
+      if (saved.version && (saved.data?.schema !== 1 || ![0,1,3,4,6,7].includes(saved.data.stone))) {
         throw Error('Unknown save');
       }
       slot = saved;

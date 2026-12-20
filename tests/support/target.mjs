@@ -207,12 +207,21 @@ async function checkHostedSlot(root) {
   const {mkdir,writeFile,copyFile}=await import('node:fs/promises');
   const dir=root+'/slots';
   await mkdir(dir+'/web',{recursive:true});
-  await writeFile(dir+'/infuser.game.json',JSON.stringify({title:'Slot',play_modes:['solo'],web_dir:'web',
+  const {brotliCompressSync,gzipSync}=await import('node:zlib');
+  const wasm=Buffer.from('0061736d01000000','hex');
+  await writeFile(dir+'/web/check.wasm.gz',gzipSync(wasm));
+  await writeFile(dir+'/web/check.wasm.br',brotliCompressSync(wasm));
+  await writeFile(dir+'/infuser.game.json',JSON.stringify({title:'Slot',play_modes:['solo'],web_dir:'web',cross_origin_isolation:true,
     sdk:{target:1,required_capabilities:['identity.v1','saves.v1']}}));
   await copyFile(new URL('../../sdk/optional.js',import.meta.url),dir+'/web/optional.js');
   await writeFile(dir+'/web/index.html',`<script type="module">
     import {connectInfuser} from './optional.js';
     const sdk=await connectInfuser();
+    if(!crossOriginIsolated || typeof SharedArrayBuffer!=='function')throw Error('Expected shared memory');
+    const worker=new Worker(URL.createObjectURL(new Blob(['postMessage(crossOriginIsolated)'],{type:'text/javascript'})));
+    if(!await new Promise(resolve=>{worker.onmessage=e=>resolve(e.data);}))throw Error('Expected an isolated worker');
+    worker.terminate();
+    for(const suffix of ['gz','br'])await WebAssembly.instantiateStreaming(fetch('/check.wasm.'+suffix));
     if(!sdk?.supports('saves.v1'))throw Error('Not a hosted slot game');
     try{
       const slot=await sdk.saves.load('progress');

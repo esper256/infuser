@@ -1,6 +1,7 @@
 // Embedded in the publisher. Only explicitly requested trusted Web exports run.
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {brotliDecompressSync,gunzipSync} from 'node:zlib';
 import {createServer} from 'node:http';
 const {chromium} = await import(process.env.INFUSER_PLAYWRIGHT || 'playwright');
 let data='';
@@ -64,6 +65,16 @@ async function check(failedLoad){
     if(!allowed.has(name))return route.abort();
     const file=await fs.realpath(path.join(root,name));
     if(!file.startsWith(root+path.sep))return route.abort();
+    // Playwright fulfillment bypasses Chromium's HTTP content decoder.
+    // Mirror the explicit compressed URLs recognized by encoded_web_asset.
+    const compressed=/[.](wasm|js|data|bundle)[.](gz|br)$/.exec(name);
+    if(compressed){
+      const decode=compressed[2]==='gz'?gunzipSync:brotliDecompressSync;
+      const contentType=compressed[1]==='wasm'?'application/wasm':
+        compressed[1]==='js'?'application/javascript':'application/octet-stream';
+      const body=decode(await fs.readFile(file),{maxOutputLength:512*1024*1024});
+      return route.fulfill({headers,contentType,body});
+    }
     return route.fulfill({path:file,headers});
   });
   const marked=page.waitForResponse(r=>r.url()===origin+'/_infuser/api/v1/lifecycle/v1/interactive',{timeout:30000});
