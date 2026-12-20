@@ -307,13 +307,11 @@ async fn authenticated_peers_pin_build_until_host_leaves() -> Result<()> {
     )?);
     let platform = portal::Platform::open(controller)?;
     let manifest = json!({"schema_version":1,"app_id":"pond","title":"Pond","play_modes":["solo","multiplayer"],"solo_runtime":"client_only","multiplayer":{"mode":"peer_hosted","transport":"webrtc","max_players":2,"join_policy":"between_rounds","direct_connect":"disabled","relay_fallback":"required"}});
+    let index = "<script type=module src=\"/_infuser/sdk.js\"></script>";
     for build in ["one", "two"] {
         let content = dir.path().join("content/pond").join(build);
         std::fs::create_dir_all(&content)?;
-        std::fs::write(
-            content.join("index.html"),
-            "<script type=module src=\"/_infuser/sdk.js\"></script>",
-        )?;
+        std::fs::write(content.join("index.html"), index)?;
     }
     let publisher = platform.db.edit(|d| {
         for build in ["one", "two"] {
@@ -326,7 +324,7 @@ async fn authenticated_peers_pin_build_until_host_leaves() -> Result<()> {
                     cross_origin_isolation: false,
                     ready: build == "one",
                     created: now(),
-                    files: BTreeMap::from([("index.html".into(), 64)]).into(),
+                    files: BTreeMap::from([("index.html".into(), index.len() as u64)]).into(),
                 },
             );
         }
