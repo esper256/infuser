@@ -95,7 +95,7 @@ pub(super) async fn acquire(State(p): State<Platform>, h: HeaderMap) -> Answer {
     if data.builds[&build_key(&launch.app, &launch.build)]
         .manifest
         .dedicated_sessions()
-        && data.pending_promotions.contains_key(launch.runtime_id())
+        && p.draining(&data, launch.runtime_id()).is_some()
     {
         ensure!(
             p.runtime_view(&launch, false)?["state"] == "ready",

@@ -256,7 +256,7 @@ pub(super) async fn snapshot(State(p): State<Platform>, h: HeaderMap) -> Answer 
         .is_none_or(|a| a.build != launch.build)
     {
         Some("newer_build")
-    } else if dedicated && data.pending_promotions.contains_key(launch.runtime_id()) {
+    } else if dedicated && p.draining(&data, launch.runtime_id()).is_some() {
         Some("server_draining")
     } else if !dedicated && !p.peers.available(time) {
         Some("coordinator_restarting")

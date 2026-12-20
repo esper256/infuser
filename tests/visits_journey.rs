@@ -260,6 +260,17 @@ async fn visits_resume_one_isolated_deployment_and_preserve_only_resident_chat_h
     let context = ok(visit_game.call(Method::GET, "/_infuser/context")).await?;
     assert_eq!(context["app_id"], brought);
     assert_ne!(context["deployment_id"], brought);
+    // Home went A -> B -> A before this borrowed deployment left A.
+    let borrowed = context["deployment_id"].as_str().unwrap();
+    p.db.edit(|d| {
+        d.pending_promotions.insert(
+            borrowed.into(),
+            serde_json::from_value(json!({"build":"superseded","listed":true,"queued_at":now()}))?,
+        );
+        Ok(())
+    })?;
+    p.reconcile_publications()?;
+    assert!(!p.db.read()?.pending_promotions.contains_key(borrowed));
     // Visibility and presentation belong to the source game, even if a borrowed
     // deployment still holds an older release's listing state.
     let mut art = Vec::new();

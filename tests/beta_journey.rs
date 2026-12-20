@@ -1222,6 +1222,7 @@ async fn discarding_a_beta_cancels_its_queued_promotion() -> Result<()> {
                 listed: true,
                 queued_at: 1,
                 allow_sdk_downgrade: false,
+                failure: None,
             },
         );
         Ok(())

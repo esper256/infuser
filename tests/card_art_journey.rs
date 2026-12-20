@@ -362,6 +362,7 @@ async fn card_art_preserves_builds_and_supports_independent_presentation_updates
                 listed: true,
                 queued_at: 1,
                 allow_sdk_downgrade: false,
+                failure: None,
             },
         );
         Ok(())

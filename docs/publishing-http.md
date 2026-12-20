@@ -282,7 +282,10 @@ to discard it. See [Unpublished beta](agents.md#optional-unpublished-beta).
 Inspect the response: `state:"queued"` means a managed server or peer session is
 still active. The update waits for shutdown/session end; do not call it live yet.
 GET `$BUILD_URL` for `publication_state` and check metadata with the publisher
-credential. This verifies publication without a Google login. Run available local
+credential. A queued build can become `paused` when the host changes SDK
+policy. It resumes when allowed. A `failed` queued update needs an explicit
+publish retry or a replacement build. Both states keep the live game open
+to new matches. This verifies publication without a Google login. Run available local
 checks; exercise live Play, saves/guest mode, and multiplayer only if an authorized
 game test session is already available. Otherwise, mark live gameplay untested
 and finish. Do not ask the user to log in for your automation or share Google

@@ -752,7 +752,14 @@ pub(super) async fn build_status(
         .get(&app)
         .is_some_and(|p| p.build == build)
     {
-        "queued"
+        if let Some(reason) = &d.pending_promotions[&app].failure {
+            result["publication_failure"] = json!(reason);
+            "failed"
+        } else if p.draining(&d, &app).is_none() {
+            "paused"
+        } else {
+            "queued"
+        }
     } else if d.held_build(&app) == Some(build.as_str()) {
         "beta"
     } else if d.apps.get(&app).is_some_and(|a| a.build == build) {
@@ -1103,6 +1110,11 @@ impl Platform {
             b.files.contains_key("index.html"),
             fault(422, "web build needs index.html")
         );
+        let index = std::fs::symlink_metadata(self.root().join(&key).join("index.html"));
+        ensure!(
+            index.is_ok_and(|file| file.is_file() && file.len() == b.files["index.html"]),
+            fault(422, "web entry is missing or incomplete")
+        );
         if let Some(sdk) = &b.manifest.sdk {
             ensure!(
                 sdk.target.is_none() || self.config().controller.accepts_target_1(),
@@ -1435,6 +1447,7 @@ impl Platform {
                         listed,
                         queued_at: now(),
                         allow_sdk_downgrade,
+                        failure: None,
                     },
                 );
                 platform::storage_lifecycle::touch(tx, &key, now())?;
@@ -1583,25 +1596,82 @@ impl Platform {
         }
         Ok(())
     }
-    pub fn activate_pending(&self) -> Result<()> {
-        let pending = self.db.read()?.pending_promotions;
+    // Borrowed deployments follow the already published source through
+    // sync_deployments. Only a home publication can be paused by SDK policy.
+    pub(super) fn draining<'a>(
+        &self,
+        data: &'a platform::Data,
+        id: &str,
+    ) -> Option<&'a platform::PendingPromotion> {
+        let pending = data.pending_promotions.get(id)?;
+        if pending.failure.is_some() {
+            return None;
+        }
+        if let Some(dep) = data.deployments.get(id) {
+            let source = data.apps.get(&dep.app)?;
+            return (source.build == pending.build && source.build != dep.active.build)
+                .then_some(pending);
+        }
+        let build = data.builds.get(&build_key(id, &pending.build))?;
         let settings = &self.config().controller;
-        for (app, promotion) in pending {
-            let catalog = self.db.catalog()?;
-            // Hold queued publications paused by a policy change without
-            // repeatedly logging validation failures on every idle tick.
-            let build = catalog.builds.get(&build_key(&app, &promotion.build));
-            if catalog.deployments.contains_key(&app)
-                || (!settings.accepts_target_1()
-                    && build
-                        .and_then(|b| b.manifest.sdk.as_ref()?.target)
-                        .is_some())
-                || (settings.requires_target_1()
-                    && !promotion.allow_sdk_downgrade
-                    && build.is_some_and(needs_upgrade))
+        if (!settings.accepts_target_1()
+            && build.manifest.sdk.as_ref().and_then(|s| s.target).is_some())
+            || (settings.requires_target_1()
+                && !pending.allow_sdk_downgrade
+                && needs_upgrade(build))
+        {
+            return None;
+        }
+        Some(pending)
+    }
+
+    // The app lock spans validation and activation. Compare the entire request
+    // in the transaction as well, so cancellation/replacement wins.
+    fn fail_pending(
+        &self,
+        app: &str,
+        expected: &platform::PendingPromotion,
+        reason: &str,
+    ) -> Result<()> {
+        if self.db.edit(|d| {
+            if let Some(q) = d.pending_promotions.get_mut(app)
+                && q == expected
             {
+                q.failure = Some(reason.into());
+                return Ok(true);
+            }
+            Ok(false)
+        })? {
+            self.publication_event(app, &expected.build, "failed", reason);
+        }
+        Ok(())
+    }
+
+    // A policy restart can unpause a candidate while a match is still running.
+    // Validate once before opening the listeners, never on each admission.
+    pub(super) fn check_pending_on_open(&self) -> Result<()> {
+        let data = self.db.catalog()?;
+        for (id, pending) in &data.pending_promotions {
+            if !data.deployments.contains_key(id)
+                && self.draining(&data, id).is_some()
+                && let Err(error) =
+                    self.validate_promotion(id, &pending.build, pending.allow_sdk_downgrade)
+            {
+                self.fail_pending(id, pending, "validation")?;
+                tracing::warn!(app=id,%error,"Queued game update failed startup validation");
+            }
+        }
+        Ok(())
+    }
+
+    pub fn activate_pending(&self) -> Result<()> {
+        let snapshot = self.db.catalog()?;
+        for (id, candidate) in &snapshot.pending_promotions {
+            if snapshot.deployments.contains_key(id) || self.draining(&snapshot, id).is_none() {
                 continue;
             }
+            let app = id.clone();
+            let promotion = candidate.clone();
             let Ok(_app) = self.app_lock(&app).try_lock_owned() else {
                 continue;
             };
@@ -1614,7 +1684,7 @@ impl Platform {
             {
                 continue;
             }
-            // Persisted requests survive restarts; failed activation remains queued.
+            // Persisted requests survive restarts. Mark a failed candidate once.
             let icons = match self.validate_promotion(
                 &app,
                 &promotion.build,
@@ -1622,23 +1692,14 @@ impl Platform {
             ) {
                 Ok(icons) => icons,
                 Err(error) => {
-                    self.publication_event(&app, &promotion.build, "failed", "validation");
+                    self.fail_pending(&app, &promotion, "validation")?;
                     tracing::warn!(app, %error, "Queued game update failed validation");
                     continue;
                 }
             };
             let _guard = self.publishing.lock().unwrap();
             // Unpublish can cancel a pending update between snapshots.
-            if self
-                .db
-                .read()?
-                .pending_promotions
-                .get(&app)
-                .is_none_or(|p| {
-                    p.build != promotion.build
-                        || p.allow_sdk_downgrade != promotion.allow_sdk_downgrade
-                })
-            {
+            if self.db.read()?.pending_promotions.get(&app) != Some(&promotion) {
                 continue;
             }
             match self.promote(
@@ -1653,7 +1714,18 @@ impl Platform {
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    self.publication_event(&app, &promotion.build, "failed", "activation");
+                    // Registration precedes the catalog commit. Restore the live
+                    // pair before admitting players if the transaction failed.
+                    let catalog = self.db.catalog()?;
+                    if let Some(live) = catalog.apps.get(&app)
+                        && let Some(server) = catalog.builds[&build_key(&app, &live.build)]
+                            .server
+                            .as_ref()
+                        && self.controller.snapshot().published_games.get(&app) != Some(server)
+                    {
+                        self.controller.register(&app, server.clone())?;
+                    }
+                    self.fail_pending(&app, &promotion, "activation")?;
                     tracing::warn!(app,error=%error,"Queued game update could not activate")
                 }
             }

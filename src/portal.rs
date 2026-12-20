@@ -343,6 +343,7 @@ impl Platform {
             admission: Default::default(),
             activity: Arc::new(crate::product_metrics::Metrics::new()),
         };
+        platform.check_pending_on_open()?;
         platform.reconcile_publications()?;
         platform.controller.deployment.observe_boot()?;
         Ok(platform)

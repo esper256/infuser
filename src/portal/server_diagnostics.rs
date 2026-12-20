@@ -8,7 +8,7 @@ pub(super) async fn get(
     p.publisher(&h, Some(&app), "publish")?;
     let data = p.db.read()?;
     let active = data.apps.get(&app).map(|a| a.build.clone());
-    let queued = data.pending_promotions.get(&app).map(|a| a.build.clone());
+    let queued = p.draining(&data, &app).map(|a| &a.build);
     let snapshot = p.controller.snapshot();
     let instance = snapshot.games.get(&app);
     let runtime = instance.map(|i| json!({"phase":i.phase,"attempt":i.attempt,
