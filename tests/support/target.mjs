@@ -185,7 +185,8 @@ async function starterLaunch(json,post,Host,example,cross_origin_isolation=false
       execFileSync(process.env.INFUSER_TEST_PUBLISHER,['sdk','init',root,'--engine','web','--target','1']);
       if(!process.env.SDK_TEST_PHASE)await checkHostedSlot(root);
     }
-    const {title,play_modes,sdk,cloud_saves}=JSON.parse(await readFile(join(root,'infuser.game.json')));
+    const {title:name,play_modes,sdk,cloud_saves}=JSON.parse(await readFile(join(root,'infuser.game.json')));
+    const title=cross_origin_isolation ? name+' Isolated' : name;
     const {app_id,setup_code}=await json('/api/my-games',post({title}));
     const {token}=await json('/api/publisher/claim',post({app_id,token:setup_code.slice('infuser_setup_'.length)}));
     const headers={Host,Authorization:'Bearer '+token,'Content-Type':'application/json'};
