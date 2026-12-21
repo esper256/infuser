@@ -66,6 +66,7 @@ int main(void) {
         || stat("/app/catalog", &file) || (file.st_mode & 0777) != 0444 || file.st_uid)
         return 1;
     if (runtime && !registration()) return 4;
+    if (runtime) dprintf(2, "fixture registered\n");
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(8080)};
     if (bind(fd, (struct sockaddr*)&addr, sizeof(addr)) || listen(fd, 8)) return 2;
