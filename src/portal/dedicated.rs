@@ -244,6 +244,8 @@ pub(super) async fn report(
     );
     drop(directory);
     drop(attempts);
+    p.controller
+        .session_reported(scope.runtime_id(), &scope.instance_id);
     finish_drain(&p, &scope)?;
     p.activity
         .session_started(crate::product_metrics::SessionKind::Dedicated, fresh);

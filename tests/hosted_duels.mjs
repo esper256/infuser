@@ -1,0 +1,141 @@
+// Disposable Docker only. The controller fixture and HTTPS proxy bind to loopback.
+import assert from 'node:assert/strict';
+import {execFile,spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {cp,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {promisify} from 'node:util';
+import {setTimeout as delay} from 'node:timers/promises';
+import {startProxy,chromium,browserOptions} from './support/dedicated_browser.mjs';
+
+const run=promisify(execFile);
+const root=await mkdtemp(join(tmpdir(),'hosted-duels-'));
+const project=join(root,'game');
+const ready=join(root,'ready.json');
+const credentials=join(root,'credentials.json');
+const fixture=spawn('target/debug/examples/dedicated_fixture',
+  ['examples/sun-vault',ready,'--hosted-executable'],{stdio:'inherit'});
+const exit=once(fixture,'exit');
+let browser,proxy;
+async function until(check,label,timeout=45000){
+  const end=Date.now()+timeout;
+  while(Date.now()<end){
+    if(fixture.exitCode!==null)throw Error('Fixture exited');
+    const value=await check();
+    if(value)return value;
+    await delay(250);
+  }
+  throw Error('Timed out waiting for '+label);
+}
+try {
+  const config=await until(async()=>JSON.parse(await readFile(ready,'utf8').catch(e=>{
+    if(e.code==='ENOENT')return 'null';
+    throw e;
+  })),'disposable controller');
+  proxy=await startProxy(config);
+  const port=proxy.address().port;
+  const origin='https://games.example.com:'+port;
+  await writeFile(credentials,JSON.stringify({app_id:config.app_id,token:config.token,
+    api_url:'https://127.0.0.1:'+port}),{mode:0o600});
+  for(const part of ['infuser.game.json','web','server-dist']){
+    await cp(join('examples/sun-vault',part),join(project,part),{recursive:true});
+  }
+  async function publish(){
+    const {stdout}=await run('target/debug/infuser',['publish',credentials,project,'--ca-cert',config.cert],{timeout:120000});
+    const build=stdout.match(/Server packaging queued\. Build: ([a-z0-9-]+)/)?.[1];
+    assert.ok(build,stdout);
+    return build;
+  }
+  async function api(path,body){
+    const response=await fetch(config.api+'/api/publisher/apps/'+config.app_id+path,{
+      headers:{Authorization:'Bearer '+config.token,'Content-Type':'application/json'},
+      ...(body?{method:'POST',body:JSON.stringify(body)}:{})});
+    const data=await response.json();
+    assert.ok(response.ok,JSON.stringify(data));
+    return data;
+  }
+  const build=id=>api('/builds/'+id);
+  const a=await publish();
+  assert.equal((await build(a)).publication_state,'published');
+  browser=await chromium.launch(browserOptions);
+  const errors=[];
+  async function launch(member,expected,joinFriend=false){
+    const context=await browser.newContext({ignoreHTTPSErrors:true});
+    await context.addCookies([{name:'member',value:member,url:origin}]);
+    const main=await context.newPage();
+    await main.addLocatorHandler(main.locator('#profile-dialog[open]'),()=>main.getByLabel('Close profile picture picker',{exact:true}).click(),{times:1});
+    await main.goto(origin+'/library');
+    const next=context.waitForEvent('page');
+    if(joinFriend){
+      await main.getByRole('button',{name:'About Sun Vault',exact:true}).click();
+      const dialog=main.getByRole('dialog',{name:'Sun Vault',exact:true});
+      await dialog.getByLabel('Play options for Sun Vault',{exact:true}).click();
+      await dialog.getByRole('button',{name:'Join River',exact:true}).click();
+    }else{
+      await main.locator('#visible-games').getByRole('button',{name:'Play',exact:true}).click();
+    }
+    const page=await next;
+    page.on('pageerror',err=>errors.push(err.message));
+    await page.waitForURL('**/_infuser/play');
+    const frame=await (await page.locator('#game').elementHandle()).contentFrame();
+    await frame.locator(joinFriend?'#hand button':'#create').first().waitFor();
+    assert.equal(await frame.evaluate(async()=>(await (await import('/_infuser/sdk/v1.js')).ready).build_id),expected);
+    return frame;
+  }
+  const river=await launch('river',a);
+  await river.locator('#swap').click();
+  await river.locator('#save').click();
+  await river.getByText('Deck saved',{exact:true}).waitFor();
+  await river.locator('#create').click();
+  await river.getByText('Waiting for your rival').waitFor();
+  const sky=await launch('sky',a,true);
+  await river.getByText('Choose a card').waitFor();
+  console.log('PASS HTTPS upload, registered server, Library and exact Join Friend');
+  // A valid health endpoint alone must never permit gameplay.
+  await run('cc',['-static','-o',join(project,'server-dist/duel'),'tests/fixtures/executable/health_only.c']);
+  const path=join(project,'infuser.game.json');
+  const manifest=JSON.parse(await readFile(path,'utf8'));
+  manifest.server.startup_seconds=12;
+  await writeFile(path,JSON.stringify(manifest));
+  const b=await publish();
+  assert.notEqual(a,b);
+  assert.equal((await build(b)).publication_state,'queued');
+  assert.equal((await build(a)).publication_state,'published');
+  for(const frame of [river,sky])await frame.locator('#hand button').first().click();
+  for(const frame of [river,sky])await frame.locator('#history').filter({hasText:/vs/}).waitFor();
+  for(const frame of [river,sky]){
+    await frame.locator('#leave').click();
+    await frame.locator('#solo').waitFor();
+  }
+  await until(async()=>(await build(b)).publication_state==='published','paired activation');
+  assert.equal((await build(a)).publication_state,'retained');
+  const broken=await launch('river',b);
+  await broken.locator('#create').click();
+  const failure=await until(async()=>{
+    const {runtime}=await api('/server-diagnostics');
+    assert.notEqual(runtime.phase,'ready');
+    return runtime.phase==='failed'&&runtime;
+  },'registration failure');
+  assert.match(failure.error,/register/);
+  assert.ok(failure.retry_at>failure.started_at);
+  assert.deepEqual((await build(a)).manifest.cloud_saves,(await build(b)).manifest.cloud_saves);
+  // Only the server binary changed. Both clients have identical save readers.
+  await api('/builds/'+a+'/publish',{listed:true});
+  await until(async()=>(await build(a)).publication_state==='published'&&Date.now()>=failure.retry_at*1000,'rollback and end of failure backoff');
+  const restored=await launch('river',a);
+  assert.deepEqual(await restored.locator('#cards .card').allTextContents(),['2','3','4']);
+  await restored.locator('#create').click();
+  await restored.getByText('Waiting for your rival').waitFor();
+  await restored.locator('#leave').click();
+  await restored.locator('#solo').waitFor();
+  assert.deepEqual(errors,[]);
+  console.log('PASS live play while draining, failed registration, retained rollback and deck continuity');
+} finally {
+  await browser?.close();
+  proxy?.close();
+  fixture.kill('SIGINT');
+  const result=await exit;
+  await rm(root,{recursive:true,force:true});
+  assert.deepEqual(result,[0,null]);
+}

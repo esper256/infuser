@@ -143,3 +143,41 @@ async fn slow_stop_does_not_block_other_starts_and_retired_ports_are_reusable() 
     .await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn isolated_http_success_without_registration_fails_with_backoff() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!("[controller]\nstate_dir={:?}", root.path()))?;
+    let controller = Controller::open(
+        cfg,
+        Arc::new(Runtime {
+            stop: Semaphore::new(0),
+            entered: Semaphore::new(0),
+            lookups: AtomicUsize::new(0),
+            start: Semaphore::new(0),
+            starting: Semaphore::new(0),
+        }),
+    )?;
+    let mut game: Game = serde_json::from_value(
+        serde_json::json!({"image":format!("sha256:{}","a".repeat(64)),"container_port":8080,"web":true,"startup_seconds":10}),
+    )?;
+    game.network = infuser::config::NetworkPolicy::Isolated;
+    controller.register("duel", game)?;
+    let t = now();
+    controller.acquire("duel", "one", t)?;
+    controller.reconcile(t).await?;
+    assert!(controller.snapshot().games["duel"].phase == Phase::Starting);
+    controller.reconcile(t + 11).await?;
+    let state = controller.snapshot();
+    let failed = &state.games["duel"];
+    assert!(failed.phase == Phase::Failed);
+    assert!(failed.error.as_deref().unwrap().contains("register"));
+    assert!(
+        controller
+            .acquire("duel", "two", t + 11)
+            .unwrap_err()
+            .to_string()
+            .contains("backoff")
+    );
+    Ok(())
+}

@@ -47,16 +47,18 @@ async fn main() -> Result<()> {
     let output = args.get(2).context("private ready-file path required")?;
     // Optional persistent state belongs only to the process-crash journey. Refuse
     // an existing directory without our marker rather than risk operator data.
-    let temporary = if args.get(3).is_none() {
+    let hosted = args.get(3).is_some_and(|arg| arg == "--hosted-executable");
+    let temporary = if hosted || args.get(3).is_none() {
         Some(tempfile::tempdir()?)
     } else {
         None
     };
     let directory = args
         .get(3)
+        .filter(|_| !hosted)
         .map(PathBuf::from)
         .unwrap_or_else(|| temporary.as_ref().unwrap().path().into());
-    if args.get(3).is_some() {
+    if temporary.is_none() {
         let marker = directory.join(".dedicated-fixture");
         if directory.exists() {
             anyhow::ensure!(
@@ -77,6 +79,7 @@ async fn main() -> Result<()> {
         "games.example.com".into(),
         "*.games.example.com".into(),
         "localhost".into(),
+        "127.0.0.1".into(),
     ])?;
     let cert = directory.join("cert.pem");
     let key = directory.join("key.pem");
@@ -146,10 +149,17 @@ async fn main() -> Result<()> {
         .await
         .unwrap();
     });
-    let cfg: Config = toml::from_str(&format!(
+    let mut cfg: Config = toml::from_str(&format!(
         "[controller]\nstate_dir={:?}\nauth_url={auth_url:?}\ndisk_reserve_mb=64\nlease_seconds=30",
         directory.to_string_lossy()
     ))?;
+    if hosted {
+        cfg.controller.retry_seconds = 3;
+        cfg.controller.executable_packaging = Some(infuser::server_package::ExecutableSettings {
+            base_image: std::env::var("INFUSER_EXECUTABLE_BASE")?,
+            image_budget_mb: None,
+        });
+    }
     for (email, name, admin) in [
         ("river@example.com", "River", false),
         ("sky@example.com", "Sky", false),
@@ -166,9 +176,23 @@ async fn main() -> Result<()> {
         port,
         child: Mutex::new(None),
     });
-    let controller = Arc::new(Controller::open(cfg, engine.clone())?);
-    let p = portal::Platform::open(controller.clone())?;
-    let publisher = if let Some(previous) = &previous {
+    let runtime: Arc<dyn infuser::docker::Engine> = if hosted {
+        Arc::new(infuser::docker::Docker {
+            settings: cfg.controller.clone(),
+        })
+    } else {
+        engine.clone()
+    };
+    let controller = Arc::new(Controller::open(cfg, runtime)?);
+    let mut p = portal::Platform::open(controller.clone())?;
+    let publisher = if hosted {
+        p.enable_executable_worker().await?;
+        p.db.edit(|d| {
+            d.owners
+                .insert("dedicated-lab".into(), "river@example.com".into());
+            Ok(platform::credential(d, "dedicated-lab", "publish", "fixture")?.1)
+        })?
+    } else if let Some(previous) = &previous {
         previous["token"]
             .as_str()
             .context("fixture publisher credential missing")?
@@ -228,24 +252,40 @@ async fn main() -> Result<()> {
     infuser::private_file::replace(Path::new(output),serde_json::to_vec(&json!({"api":api,"app_id":"dedicated-lab","token":publisher,"state_dir":directory,"backend_port":port,"cert":cert,"key":key,"pid":std::process::id()}))?.as_slice())?;
     let tick_p = p.clone();
     let tick_controller = controller.clone();
+    let packaging = p.clone();
+    let worker = tokio::spawn(async move {
+        if !hosted {
+            return;
+        }
+        loop {
+            packaging.packaging_step().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    });
     let ticker = tokio::spawn(async move {
+        let mut links = portal::SessionLinks::default();
         let mut tick = tokio::time::interval(std::time::Duration::from_millis(200));
         loop {
             tick.tick().await;
-            let _ = tick_controller.reconcile(now()).await;
+            if hosted {
+                tick_controller.reconcile_step(now()).await.unwrap();
+                links.sync(&tick_p);
+            } else {
+                let _ = tick_controller.reconcile(now()).await;
+            }
             let _ = tick_p.activate_pending();
         }
     });
     println!("Dedicated development API: {api} (synthetic accounts; temporary data)");
     // The synthetic backend calls loopback directly; browsers retain their game
     // host through the HTTPS test proxy. Node fetch intentionally owns Host.
-    let router = portal::router(p).layer(axum::middleware::from_fn(
+    let router = portal::router(p.clone()).layer(axum::middleware::from_fn(
         |mut request: axum::extract::Request, next: axum::middleware::Next| async move {
             if request
                 .headers()
                 .get("host")
                 .and_then(|v| v.to_str().ok())
-                .is_some_and(|v| v.starts_with("127.0.0.1:"))
+                .is_some_and(|v| v == "127.0.0.1" || v.starts_with("127.0.0.1:"))
             {
                 request
                     .headers_mut()
@@ -260,6 +300,22 @@ async fn main() -> Result<()> {
         })
         .await?;
     ticker.abort();
+    worker.abort();
+    if hosted {
+        use infuser::server_package::worker::{DockerWorker, Engine};
+        let _ = ticker.await;
+        if controller.snapshot().games.contains_key("dedicated-lab") {
+            controller.stop("dedicated-lab")?;
+            controller.reconcile(now()).await?;
+        }
+        let cleaner = DockerWorker {
+            settings: controller.config.controller.clone(),
+        };
+        let owner = controller.snapshot().owner;
+        for key in p.db.read()?.server_builds.keys() {
+            cleaner.cleanup(&owner, key, true).await?;
+        }
+    }
     if let Some((_, mut child)) = engine.child.lock().await.take() {
         let _ = child.kill().await;
     }

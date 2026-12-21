@@ -50,6 +50,7 @@ pub struct Controller {
     reconcile_lock: tokio::sync::Mutex<()>,
     operations: Mutex<BTreeMap<String, tokio::task::JoinHandle<Outcome>>>,
     cursor: Mutex<String>,
+    reported: Mutex<BTreeMap<String, String>>,
     upstreams: Mutex<BTreeMap<String, (String, std::net::SocketAddr)>>,
     operator_games: BTreeSet<String>,
 }
@@ -131,6 +132,7 @@ impl Controller {
             reconcile_lock: tokio::sync::Mutex::new(()),
             operations: Default::default(),
             cursor: Default::default(),
+            reported: Default::default(),
             upstreams: Default::default(),
             operator_games,
         })
@@ -194,6 +196,22 @@ impl Controller {
         })
     }
 
+    // Only an authenticated full snapshot proves a new isolated runtime
+    // can use the session gateway. A short-lived HTTP probe alone cannot.
+    pub(crate) fn session_reported(&self, id: &str, attempt: &str) {
+        let state = self.inner.lock().unwrap();
+        if state.1.games.get(id).is_some_and(|i| {
+            i.attempt == attempt
+                && i.phase == Phase::Starting
+                && i.spec.network == crate::config::NetworkPolicy::Isolated
+        }) {
+            self.reported
+                .lock()
+                .unwrap()
+                .insert(id.into(), attempt.into());
+        }
+    }
+
     fn mutate<T>(&self, f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
         let mut guard = self.inner.lock().unwrap();
         let mut next = guard.1.clone();
@@ -204,6 +222,11 @@ impl Controller {
                 next.games
                     .get(id)
                     .is_some_and(|i| i.phase == Phase::Ready && &i.attempt == attempt)
+            });
+            self.reported.lock().unwrap().retain(|id, attempt| {
+                next.games
+                    .get(id)
+                    .is_some_and(|i| i.phase == Phase::Starting && i.attempt == *attempt)
             });
             guard.1 = next;
         }
@@ -488,7 +511,10 @@ impl Controller {
                     && time >= i.started.saturating_add(i.spec.startup_seconds)
                 {
                     i.phase = Phase::Stopping;
-                    i.error = Some("startup readiness deadline exceeded".into());
+                    i.error = Some(if i.spec.network == crate::config::NetworkPolicy::Isolated
+                        && self.reported.lock().unwrap().get(id) != Some(&i.attempt) {
+                        "server did not register and report its sessions before the startup deadline"
+                    } else { "startup readiness deadline exceeded" }.into());
                 }
             }
             Ok(Some(i.clone()))
@@ -522,6 +548,9 @@ impl Controller {
                         };
                         i.idle_since = None;
                     }
+                    Ok(Health::Ready) if i.phase == Phase::Starting
+                        && i.spec.network == crate::config::NetworkPolicy::Isolated
+                        && self.reported.lock().unwrap().get(&id) != Some(&i.attempt) => {}
                     Ok(Health::Ready) => {
                         i.phase = Phase::Ready;
                     }
