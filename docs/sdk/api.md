@@ -60,7 +60,9 @@ cannot guarantee a final write. Save at progress boundaries.
 `gain` (0–1) and `textScale` (0.5–3) to your own mixer and UI. If mute is
 unknown, remain silent until the player chooses. Change settings with
 `await sdk.environment.configure({muted, gain, textScale})` and check
-`persisted` before promising they will survive a reload.
+`persisted` before promising they will survive a reload. These preferences
+follow this profile across builds on the same browser and use none of the
+game's device setting quota.
 
 `sdk.environment.current()` returns the current settings, viewport `rect`,
 `visible`, `focused`, `suspended`, `locale`, `reducedMotion` and `highContrast`.

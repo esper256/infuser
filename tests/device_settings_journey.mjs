@@ -26,7 +26,8 @@ const playerFiles = {
   '/_infuser/sdk/v1/device-store.js': 'sdk/v1/device-store.js',
 };
 const gameHtml = `<!doctype html><meta charset="utf-8"><script type="module">
-import { device } from '/_infuser/sdk/v1/device.js';
+import { device, environmentStore } from '/_infuser/sdk/v1/device.js';
+window.prefs = environmentStore;
 window.device = device;
 </script>`;
 
@@ -203,7 +204,12 @@ try {
     return found;
   }), []);
 
+  const prefs = {muted:true,gain:0.25,textScale:1.35};
+  const settings = (page, value) => page.frameLocator('#game').locator('html').evaluate(
+    (_, value) => value ? window.prefs.write(value) : window.prefs.read(), value);
+  assert.equal((await settings(first,prefs)).persisted,true);
   const second = await launch('build-b.library.test');
+  assert.deepEqual((await settings(second)).value,prefs);
   assert.equal(await second.locator('#resolution').textContent(), 'MAX');
   assert.equal(await call(second, 'get', 'graphics'), 'amber-glow');
   assert.equal(await second.evaluate(() => localStorage.getItem('infuser.hd.pond')), null);
@@ -247,6 +253,8 @@ try {
   await managed.close();
 
   const guest = await launch('guest-1.library.test');
+  assert.equal((await settings(guest)).value,null);
+  assert.deepEqual((await settings(second)).value,prefs);
   assert.equal(await call(guest, 'get', 'graphics'), null);
   assert.deepEqual(await call(guest, 'set', 'sound', true), {persisted: true});
   const guestAgain = await launch('guest-2.library.test');

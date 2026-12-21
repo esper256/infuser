@@ -55,6 +55,8 @@ function handle(event) {
     else if (data.op === 'remove') reply(event, {ok: true, persisted: store.remove(data.key).persisted});
     else if (data.op === 'all') reply(event, {ok: true, value: store.all(), persisted: store.persisted});
     else if (data.op === 'persisted') reply(event, {ok: true, persisted: store.persisted});
+    else if (data.op === 'environment-get') reply(event, {ok:true, value:store.environment(), persisted:store.persisted});
+    else if (data.op === 'environment-set') reply(event, {ok:true, persisted:store.setEnvironment(data.value).persisted});
     else if (data.op === 'resolution-set') reply(event, {ok: true, persisted: store.setResolution(data.value).persisted});
     else reply(event, {ok: false, error: {message: 'Unknown device settings request.', code: 'device_unavailable'}});
   } catch (error) {
