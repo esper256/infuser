@@ -74,7 +74,7 @@ Preserve current behavior while testing the claims below. Each adapter needs its
 | F008 | Errors, cancellation and retry rules | W02 |
 | F009 | Identity, data and entitlement continuity | W03 |
 | F010 | Release and rollback compatibility | W03 |
-| F017 | Profile identity and display name | W05 |
+| F017 | Profile identity, display name and preset portrait | W05 |
 | F018 | Guest play and session lifetime | W05 |
 | F019 | Session renewal, expiry and revocation | W05 |
 | F020 | Group, deployment and visit boundaries | W05 |

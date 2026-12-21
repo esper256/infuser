@@ -9,7 +9,7 @@ For Godot, see the [GDScript calls, return values and examples](godot.md).
 ## Launch
 
 - `await sdk.ready` returns this launch's context including `app_id`,
-  `build_id`, `player_id`, `name`, `guest`, `manifest` and `capabilities`.
+  `build_id`, `player_id`, `name`, `avatar`, `guest`, `manifest` and `capabilities`.
   Treat IDs as opaque. The SDK handles session renewal. Never ship publishing
   credentials. Guest launches get separate temporary saves.
 - Each context request times out after **10 seconds** on both preview v1
@@ -30,6 +30,48 @@ For Godot, see the [GDScript calls, return values and examples](godot.md).
   from the player.
 
 See [Moonhop's startup and recovery screen](../../examples/moonhop/web/game.js#L55-L84).
+
+## Profile pictures
+
+After `ready`, check `avatars.v1`. The browser context, presence players,
+session rosters and peer snapshots have an `avatar` preset ID or `null`
+for initials and guests. Older hosts may omit the field. Use the same
+function for your own context and the public display fields your server
+sends for a rival. Keep the player's visible name next to the badge.
+
+```js
+function showPortrait(badge, player) {
+  const {name, player_id, avatar} = player;
+  const fallback = sdk.avatars?.fallback(name, player_id);
+  badge.textContent = fallback?.initials ?? Array.from(name)[0];
+  if (fallback) badge.style.backgroundColor = fallback.background;
+  const url = sdk.supports('avatars.v1') && sdk.avatars.url(avatar, 128);
+  if (!url) return;
+  const image = new Image(48, 48);
+  image.alt = '';
+  image.onload = () => badge.replaceChildren(image);
+  image.src = url; // Keep initials if the image fails.
+}
+showPortrait(document.querySelector('#me'), await sdk.ready);
+```
+
+- `avatars.url(id, size = 128)` returns the same-origin path
+  `/_infuser/assets/avatars/{id}/{size}.webp` for a preset key. Only 128×128
+  and 256×256 WebP images are served. Missing or malformed IDs and invalid
+  sizes yield `null` from the helper. Unknown presets return HTTP 404.
+  Decode with `await image.decode()` before using the image as a texture.
+  No Library login, external fetch or cross-origin permission is needed.
+- `avatars.fallback(name, player_id)` returns `{initials, background}` for
+  white text. Use the first code point of the first and last words, or
+  the first two of a single word, then uppercase in the local locale.
+  Sum the code points of the player ID (name if absent) modulo six to index
+  `#244d49`, `#44405e`, `#5a4933`, `#28465d`, `#573c52`, `#40533a`.
+- For managed games, use [signed seat identity](../dedicated-sessions.md)
+  for the opponent. A picture may stay the same until reconnect. Names and
+  portraits are display data. Authorize actions using the verified seat.
+  [Sun Vault server](../../examples/sun-vault/src/main.rs) and
+  [client](../../examples/sun-vault/web/game.js) show a complete table.
+  The native Infuser Play pipe does not advertise this browser service.
 
 ## Progress
 

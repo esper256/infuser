@@ -17,7 +17,7 @@ namespace Infuser.Unity
     [Serializable] public sealed class Identity
     {
         public bool hosted, guest;
-        public string app_id, build_id, player_id, name, library_url;
+        public string app_id, build_id, player_id, name, avatar, library_url;
     }
     [Serializable] public sealed class LaunchIntent { public string kind, session_id, player_id; }
     [Serializable] public sealed class LaunchRequest { public LaunchIntent intent; }

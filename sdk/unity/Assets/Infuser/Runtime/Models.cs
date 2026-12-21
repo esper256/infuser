@@ -4,7 +4,7 @@ namespace Infuser.Unity
 {
     [Serializable] public sealed class PresencePlayer
     {
-        public string player_id, name;
+        public string player_id, name, avatar;
         public bool guest, is_self, online, game_open, multiplayer;
     }
     [Serializable] public sealed class GameSession
@@ -22,7 +22,7 @@ namespace Infuser.Unity
         public GameSession session;
         public GameSession[] sessions, peer_sessions;
     }
-    [Serializable] public sealed class PeerPlayer { public string id, player_id, name; public bool guest; }
+    [Serializable] public sealed class PeerPlayer { public string id, player_id, name, avatar; public bool guest; }
     [Serializable] public sealed class PeerState
     {
         public string self_id, host_id, role, epoch, build_id;

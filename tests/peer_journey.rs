@@ -19,6 +19,7 @@ fn identity(id: &str) -> Identity {
         launch: id.into(),
         player: id.into(),
         name: "Player".into(),
+        avatar: None,
         guest: true,
     }
 }
@@ -337,6 +338,7 @@ async fn authenticated_peers_pin_build_until_host_leaves() -> Result<()> {
                 updated: now(),
             },
         );
+        d.members.get_mut("admin@example.com").unwrap().avatar = Some("loot-raccoon".into());
         for id in ["a", "b", "c"] {
             d.launches.insert(
                 id.into(),
@@ -452,6 +454,14 @@ async fn authenticated_peers_pin_build_until_host_leaves() -> Result<()> {
         .json()
         .await?;
     let aid = a["self_id"].as_str().unwrap();
+    assert_eq!(a["peers"][0]["avatar"], "loot-raccoon");
+    for player in before["players"].as_array().unwrap() {
+        if player["guest"] == true {
+            assert_eq!(player.get("avatar"), Some(&Value::Null));
+        } else if player["game_open"] == true {
+            assert_eq!(player["avatar"], "loot-raccoon");
+        }
+    }
     let closed: Value = presence("c").send().await?.json().await?;
     assert_eq!(closed["session"]["reason"], "closed");
     assert_eq!(closed["session"]["player_count"], 1);

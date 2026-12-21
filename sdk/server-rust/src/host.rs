@@ -472,6 +472,7 @@ mod tests {
                 player: Player {
                     player_id: "player".into(),
                     launch_id: "launch".into(),
+                    avatar: None,
                     guest: false,
                     name: "Sky".into(),
                 },

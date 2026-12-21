@@ -321,6 +321,7 @@ pub(super) async fn prepare(
             } else {
                 data.members[&launch.email].name.clone()
             },
+            avatar: launch_avatar(&data, &launch).map(str::to_owned),
             guest: launch.guest,
             request: body,
         },

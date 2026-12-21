@@ -86,6 +86,12 @@ async function moonhop(page,url,call) {
     assert.equal((await read((await call('launch',{player})).id)).version,0);
   }
   assert.equal((await read(id)).version,2);
+  await page.goto(guest.url);
+  assert.deepEqual(await page.frames()[1].evaluate(async()=>{
+    const {ready,avatars}=await import('/_infuser/sdk/v1.js');
+    const {guest,avatar}=await ready;
+    return [guest,avatar,avatars.url(avatar)];
+  }),[true,null,null]);
 }
 
 async function checkpoints(page,url,call) {
@@ -97,6 +103,34 @@ async function checkpoints(page,url,call) {
   const fault = fault=>call('fault',{id,fault});
   await fault('none');
   assert.equal(await frame.evaluate(async ()=>(await (await import('/_infuser/sdk/v1.js')).retryReady()).name),'River');
+  const portraits = await frame.evaluate(async () => {
+    const {ready, supports, avatars} = await import('/_infuser/sdk/v1.js');
+    const {avatar} = await ready;
+    const sizes = [];
+    for (const size of [128,256]) {
+      const image = new Image();
+      image.src = avatars.url(avatar,size);
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image,0,0);
+      ctx.getImageData(0,0,1,1); // A cross-origin image would taint the canvas.
+      sizes.push([image.naturalWidth,image.naturalHeight]);
+    }
+    return {
+      avatar, supported:supports('avatars.v1'), sizes, url:avatars.url(avatar),
+      invalid:[null,'','../river','foo/bar'].map(id=>avatars.url(id)).concat(avatars.url(avatar,64)),
+      unknown:(await fetch(avatars.url('missing-preset'))).status,
+      wrongSize:(await fetch(avatars.url(avatar).replace('128.webp','64.webp'))).status,
+      fallback:avatars.fallback('  River Lake Sky ', 'a'), emoji:avatars.fallback('🎮x!').initials
+    };
+  });
+  assert.deepEqual(portraits,{
+    avatar:'loot-raccoon', supported:true, sizes:[[128,128],[256,256]],
+    url:'/_infuser/assets/avatars/loot-raccoon/128.webp',
+    invalid:[null,null,null,null,null], unknown:404, wrongSize:404,
+    fallback:{initials:'RS',background:'#44405e'}, emoji:'🎮X'
+  });
   const data = {'save.json':{level:1},'map.bin':{base64:'AAEC'}};
   const read = ()=>call('read',{id,group:'level'});
   const commit = () => frame.evaluate(async files=>{

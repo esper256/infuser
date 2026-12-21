@@ -383,6 +383,7 @@ async fn hidden_delete_locked_rename_and_duplicate_title_warning() -> Result<()>
             launch: "launch".into(),
             player: "player".into(),
             name: "Ada".into(),
+            avatar: None,
             guest: false,
         },
         peers::Join {

@@ -240,6 +240,7 @@ fn join(
             },
             launch: launch.into(),
             player: format!("player-{launch}"),
+            avatar: None,
             name: "Guest".into(),
             guest: true,
         },

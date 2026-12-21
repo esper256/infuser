@@ -28,6 +28,12 @@ func start_game() -> void:
     await load_progress(launch.value.guest, prefs)
 ```
 
+For a [Web portrait](api.md#profile-pictures), check for `avatars.v1` in
+`launch.value.capabilities.sdk.capabilities`. Read `launch.value.get("avatar")`.
+For a preset, fetch `/_infuser/assets/avatars/{id}/128.webp` from the game
+origin and decode the response with `Image.load_webp_from_buffer` before
+calling `ImageTexture.create_from_image`. Keep initials on null or failure.
+
 Supply the three screen functions in your game. Retry calls `ready` again
 after a transient error. Keep an expired or denied launch on the hosted
 path and point the player to the Library button in the player header.

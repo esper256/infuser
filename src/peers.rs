@@ -33,6 +33,7 @@ pub struct Identity {
     pub launch: String,
     pub player: String,
     pub name: String,
+    pub avatar: Option<String>,
     pub guest: bool,
 }
 pub struct Join<'a> {
@@ -75,7 +76,7 @@ pub struct Rooms {
     timeline: Option<std::sync::Arc<crate::timeline::Timeline>>,
 }
 fn view(r: &Room, peer: &str) -> Value {
-    json!({"epoch":r.epoch,"build_id":r.build,"host_id":r.host,"self_id":peer,"role":if r.host==peer{"host"}else{"member"},"lease_ms":25000,"accepting_players":r.accepting_players,"max_players":r.max_players,"peers":r.peers.iter().map(|(id,p)|json!({"id":id,"player_id":p.identity.player,"name":p.identity.name,"guest":p.identity.guest})).collect::<Vec<_>>()})
+    json!({"epoch":r.epoch,"build_id":r.build,"host_id":r.host,"self_id":peer,"role":if r.host==peer{"host"}else{"member"},"lease_ms":25000,"accepting_players":r.accepting_players,"max_players":r.max_players,"peers":r.peers.iter().map(|(id,p)|json!({"id":id,"player_id":p.identity.player,"name":p.identity.name,"avatar":p.identity.avatar,"guest":p.identity.guest})).collect::<Vec<_>>()})
 }
 fn member<'a>(
     rooms: &'a mut BTreeMap<String, Room>,
@@ -220,7 +221,7 @@ impl Rooms {
         };
         json!({"id":room.epoch,"matchmaking":room.automatic,"build_id":room.build,"host_player_id":room.peers[&room.host].identity.player,
             "player_count":room.peers.len(),"max_players":room.max_players,"joinable":reason.is_none(),"reason":reason,
-            "players":room.peers.values().map(|p|json!({"player_id":p.identity.player,"name":p.identity.name,"guest":p.identity.guest})).collect::<Vec<_>>()})
+            "players":room.peers.values().map(|p|json!({"player_id":p.identity.player,"name":p.identity.name,"avatar":p.identity.avatar,"guest":p.identity.guest})).collect::<Vec<_>>()})
     }
     pub fn set_joinable(
         &self,
@@ -667,6 +668,7 @@ mod tests {
             launch: launch.into(),
             player: "player".into(),
             name: "River".into(),
+            avatar: None,
             guest: false,
         }
     }

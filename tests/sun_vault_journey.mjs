@@ -65,6 +65,8 @@ try {
   const sky2=await open('sky');
   assert.deepEqual(await cards(sky2),['2','3','4']);
   const guest=await open('guest');
+  assert.equal(await guest.locator('#name .portrait').textContent(),'GU');
+  assert.equal(await guest.locator('#name img').count(),0);
   assert.deepEqual(await cards(guest),['1','3','5']);
   console.log('PASS offline practice, deck isolation, guest and load recovery');
 
@@ -86,8 +88,11 @@ try {
     const join=b.locator(`#friends button[data-room="${id}"]`);
     if(legacy)assert.match(await join.textContent(),/Sun Vault · [0-9a-f]{5}$/);
     else assert.match(await join.textContent(),/duel · trio v1 · 60s$/);
+    assert.match(await join.locator('img').getAttribute('src'),/loot-raccoon/);
     await join.click();
     for(const frame of [a,b])await frame.getByText('Choose a card').waitFor();
+    assert.match(await a.locator('#rival img').getAttribute('src'),/ember-raven/);
+    assert.match(await b.locator('#rival img').getAttribute('src'),/loot-raccoon/);
     assert.equal(await table(b),id);
     return id;
   }

@@ -29,6 +29,9 @@ and the network with your permissions.
 - **New build or clean slate** — Stop with Ctrl+C and restart. The sandbox
   snapshots files at startup and discards its temporary directory on exit.
   Use a disposable browser profile to discard any browser storage as well.
+- **Profile pictures** — In a Web game, River has `loot-raccoon`, Sky has
+  `ember-raven` and Guest has `null`. Check both [portrait sizes and the
+  initials fallback](api.md#profile-pictures).
 - **Same player** — Launch River again without stopping the command. Cloud
   progress and SDK device settings follow River in this run. Each window has
   a separate browser origin. Choose Sky for an independent second player.
