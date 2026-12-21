@@ -26,6 +26,7 @@ struct Entry {
     active: Option<Live>,
     pending: Option<(String, Instant)>,
     expires: Option<Instant>,
+    until: u64,
 }
 impl Entry {
     // Confirmation already updated the host directory before HTTP upgrade.
@@ -45,7 +46,7 @@ pub(crate) struct Host<G: Game> {
     game: G,
     api: Api,
     seats: BTreeMap<String, Entry>,
-    last_report: Option<Vec<Value>>,
+    last_report: Option<(Vec<Value>, Value)>,
     last_control: Option<Control>,
 }
 impl<G: Game> Host<G> {
@@ -76,7 +77,9 @@ impl<G: Game> Host<G> {
         self.game.tick(now);
         let mut expired = Vec::new();
         for (id, e) in &mut self.seats {
-            if e.expires.is_some_and(|end| end <= now) {
+            if e.expires
+                .is_some_and(|end| end <= now || !self.game.can_resume(&e.seat))
+            {
                 expired.push((id.clone(), Release::Expired));
             } else if e.pending.as_ref().is_some_and(|(_, end)| *end <= now) {
                 e.pending = None;
@@ -122,9 +125,25 @@ impl<G: Game> Host<G> {
             );
             rooms.push(value);
         }
-        if control || self.last_report.as_ref() != Some(&rooms) {
-            self.api.report(&rooms).await?;
-            self.last_report = Some(rooms);
+        let seats = json!(
+            self.seats
+                .iter()
+                .filter(|(_, e)| !e.seat.player.guest)
+                .map(|(id, e)| (id, e.until))
+                .collect::<BTreeMap<_, _>>()
+        );
+        let report = (rooms, seats);
+        if control || self.last_report.as_ref() != Some(&report) {
+            for id in self.api.report(&report.0, &report.1).await? {
+                if self
+                    .seats
+                    .get(&id)
+                    .is_some_and(|e| e.until > 0 && e.pending.is_none())
+                {
+                    self.release(&id, Release::Expired);
+                }
+            }
+            self.last_report = Some(report);
         }
         Ok(())
     }
@@ -139,7 +158,16 @@ impl<G: Game> Host<G> {
                 .values()
                 .find(|e| {
                     e.room == target.session_id
-                        && e.seat.player.launch_id == p.player.launch_id
+                        && match &p.seat_id {
+                            Some(id) => {
+                                e.seat.id == *id
+                                    && e.active.is_none()
+                                    && e.expires.is_some()
+                                    && e.until > api::now()
+                                    && self.game.can_resume(&e.seat)
+                            }
+                            None => e.seat.player.launch_id == p.player.launch_id,
+                        }
                         && e.seat.player.player_id == p.player.player_id
                         && e.seat.player.guest == p.player.guest
                         && e.expires.is_none_or(|end| end > Instant::now())
@@ -189,7 +217,7 @@ impl<G: Game> Host<G> {
             }
         }
         let seat = Seat {
-            id: session_id(),
+            id: p.seat_id.clone().unwrap_or_else(session_id),
             player: p.player.clone(),
         };
         let room = self.game.reserve(&seat, &request)?;
@@ -225,6 +253,7 @@ impl<G: Game> Host<G> {
                 pending: None,
                 active: None,
                 expires: None,
+                until: 0,
             },
         );
         Ok((id, room))
@@ -242,7 +271,19 @@ impl<G: Game> Host<G> {
         let reg = self.api.registration()?;
         ensure!(reg.connection.path == path);
         let scope = reg.scope.clone();
+        let recovery = reg.recovery_seconds;
         let p = self.api.verifier.verify(proof, &scope, api::now())?;
+        if recovery > 0 && !p.player.guest {
+            ensure!(p.seat_id.as_ref().is_some_and(|id| {
+                id.len() == 32
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    && (p.request.action == Action::Resume || !self.seats.contains_key(id))
+            }));
+        } else {
+            ensure!(p.seat_id.is_none());
+        }
         let connection = p.connection_id.clone();
         let (id, session) = match self.reserve(&p) {
             Ok(value) => value,
@@ -273,6 +314,7 @@ impl<G: Game> Host<G> {
         {
             let limit = reg.connection.max_message_bytes;
             let upgrade = Upgrade {
+                player: p.player,
                 id: id.clone(),
                 connection: connection.clone(),
                 resumed,
@@ -302,6 +344,7 @@ impl<G: Game> Host<G> {
             }
             Event::Attach(upgrade, socket) => {
                 let Upgrade {
+                    player,
                     id,
                     connection,
                     limit,
@@ -323,6 +366,8 @@ impl<G: Game> Host<G> {
                 e.pending = None;
                 e.active = None;
                 e.expires = None;
+                e.until = 0;
+                e.seat.player = player;
                 let (out, rx) = mpsc::channel((2_097_152 / limit).clamp(2, 64));
                 if self
                     .game
@@ -361,7 +406,19 @@ impl<G: Game> Host<G> {
                     Err(None) => self.release(&id, Release::Left),
                     Err(Some(disconnected)) => {
                         e.active = None;
-                        e.expires = Some(disconnected + Duration::from_secs(30));
+                        let recovery = self
+                            .api
+                            .registration()
+                            .map(|r| r.recovery_seconds)
+                            .unwrap_or(0);
+                        let grace = if recovery > 0 && !e.seat.player.guest {
+                            recovery
+                        } else {
+                            30
+                        };
+                        e.expires = Some(disconnected + Duration::from_secs(grace));
+                        e.until =
+                            api::now() + grace.saturating_sub(disconnected.elapsed().as_secs());
                         self.game.suspend(&e.seat);
                     }
                 }
@@ -407,6 +464,7 @@ mod tests {
             active: None,
             pending: Some(("proof".into(), Instant::now())),
             expires: None,
+            until: 0,
         }
     }
     #[test]

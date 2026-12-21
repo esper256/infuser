@@ -31,7 +31,7 @@ function menu(message) {
   ui('table').hidden=true;
   ui('menu').hidden=false;
   ui('friends').replaceChildren();
-  ui('resume').hidden=!resume;
+  ui('resume').hidden=context.guest && !resume;
   ui('save').disabled=!!pending;
   ui('swap').disabled=!!pending;
   showCards('cards',deck);
@@ -191,12 +191,36 @@ async function online(options) {
   } catch(error) {
     if(options.action==='resume' && ['resume_expired','session_ended'].includes(error.code))remember(null);
     const message='Could not join · '+(error.code||'unavailable').replaceAll('_',' ');
-    if(!resume)await release(undefined,message);
+    if(!context.guest && options.action!=='recover'){
+      // A failed fresh join may have acquired a different, ordinary lease.
+      const state=await sdk.runtime.status().catch(()=>null);
+      if(['ready','starting'].includes(state?.state))return release(state.session_id,message);
+    }
+    if(!resume && options.action!=='recover')await release(undefined,message);
     else menu(message);
   }
 }
 ui('create').onclick=()=>online({action:'create',activity:'multiplayer'});
-ui('resume').onclick=()=>online({action:'resume',target:{session_id:resume}});
+ui('resume').onclick=async()=>{
+  if(context.guest)return online({action:'resume',target:{session_id:resume}});
+  const button=ui('resume');
+  button.disabled=true;
+  try {
+    const held=await sdk.sessions.resumable();
+    if(ui('menu').hidden)return;
+    const previous=held.find(match=>match.session_id===resume);
+    const recover=match=>online({action:'recover',claim:match.claim});
+    if(previous || held.length===1)return recover(previous || held[0]);
+    ui('friends').replaceChildren(...held.map(match=>{
+      const choice=document.createElement('button');
+      choice.textContent=match.label;
+      choice.onclick=()=>recover(match);
+      return choice;
+    }));
+    tell(held.length?'Choose your table':'No disconnected tables yet. Try again in a moment.');
+  } catch {tell('Could not check your tables. Try again.');}
+  finally {button.disabled=false;}
+};
 ui('leave').onclick=async()=>{
   const soloPractice=!!solo;
   ui('leave').disabled=true;

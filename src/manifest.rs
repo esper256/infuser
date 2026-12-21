@@ -131,6 +131,13 @@ impl Resolution {
 }
 
 impl Manifest {
+    pub fn recovery(&self) -> bool {
+        self.sdk.as_ref().is_some_and(|sdk| {
+            sdk.required_capabilities
+                .iter()
+                .any(|c| c == crate::dedicated::RECOVERY)
+        })
+    }
     pub fn dedicated_sessions(&self) -> bool {
         self.sessions.is_some()
             && self.sdk.as_ref().is_some_and(|sdk| {
@@ -153,10 +160,10 @@ impl Manifest {
     pub fn validate(&self) -> Result<()> {
         if let Some(sdk) = &self.sdk {
             sdk.validate()?;
-            if sdk
-                .required_capabilities
-                .iter()
-                .any(|c| c == crate::connections::CAPABILITY || c == crate::dedicated::CAPABILITY)
+            if self.recovery()
+                || sdk.required_capabilities.iter().any(|c| {
+                    c == crate::connections::CAPABILITY || c == crate::dedicated::CAPABILITY
+                })
             {
                 ensure!(
                     self.sessions.is_some() && self.dedicated_sessions(),

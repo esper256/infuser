@@ -17,12 +17,25 @@ const pause = (ms, signal) => new Promise((resolve,reject)=>{
   if(signal.aborted)abort();else signal.addEventListener('abort',abort,{once:true});
 });
 
+const enabled=context=>!context.guest && context.manifest?.sdk?.required_capabilities?.includes('sessions.recovery.v1')
+  && context.capabilities.sdk?.capabilities?.includes('sessions.recovery.v1');
+
+export async function resumable() {
+  const context=await ready;
+  if(!enabled(context))return [];
+  return api('/resumable',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+}
+
 // Returns an ordinary WebSocket after exact room admission. Its infuser property
 // carries the session/attempt IDs; gameplay messages have no platform envelope.
 export async function connect(options={}) {
   const context=await ready;
   if(!context.capabilities.sdk?.capabilities?.includes('sessions.v1')) throw failure('unsupported_topology','This game needs dedicated sessions support.',422);
-  const request=options.intent ? {action:'join',target:{session_id:options.intent.session_id,player_id:options.intent.player_id}}
+  const recovery=options.action==='recover';
+  if((options.action==='resume' && enabled(context)) ||
+     (recovery && (!options.claim || options.intent || !enabled(context))))
+    throw failure('resume_expired','Choose a resumable match first.');
+  const request=recovery?{claim:options.claim}:options.intent ? {action:'join',target:{session_id:options.intent.session_id,player_id:options.intent.player_id}}
     : {action:options.action || 'play',activity:options.activity ?? null,target:options.target ?? null};
   if(options.intent && options.intent.kind !== 'join_friend') throw failure('invalid_target','Unknown launch intent.',422);
   const abort=new AbortController();
@@ -34,7 +47,7 @@ export async function connect(options={}) {
   const signal=abort.signal;
   try {
     signal.throwIfAborted();
-    let server=await runtime.acquire({signal});
+    let server=recovery?{state:"ready"}:await runtime.acquire({signal});
     while(server.state==='starting') {await pause(250,signal);server=await runtime.status({signal});}
     if(server.state!=='ready') throw failure('backend_unavailable',server.error || 'The game server is unavailable.',503);
     signal.throwIfAborted();
@@ -78,7 +91,7 @@ export async function connect(options={}) {
       await pause(50,signal);
     }
     if(socket.readyState!==WebSocket.OPEN)throw failure('connection_lost','The connection closed during admission.');
-    Object.defineProperty(socket,'infuser',{value:Object.freeze({attempt_id:id,session:result.session,lease_id:server.session_id})});
+    Object.defineProperty(socket,'infuser',{value:Object.freeze({attempt_id:id,session:result.session,lease_id:recovery?result.lease_id:server.session_id})});
     if (window.parent !== window) window.parent.postMessage({type:'infuser-path', label:'Server'}, location.origin);
     completed=true;
     // Resolve first so game code can attach handlers, then replay early welcome

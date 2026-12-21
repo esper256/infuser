@@ -28,6 +28,8 @@ pub(crate) struct Socket {
 
 #[derive(Deserialize)]
 pub(crate) struct Registration {
+    #[serde(default)]
+    pub recovery_seconds: u64,
     pub scope: Scope,
     pub connection: Socket,
     token: String,
@@ -152,7 +154,8 @@ impl Api {
         let reg: Registration = serde_json::from_value(value)?;
         let scope = &reg.scope;
         ensure!(
-            scope.app_id == self.app
+            matches!(reg.recovery_seconds, 0 | 300)
+                && scope.app_id == self.app
                 && scope.instance_id == self.instance
                 && scope.deployment_id.as_ref().unwrap_or(&scope.app_id) == &self.deployment
                 && !scope.group_id.is_empty()
@@ -165,7 +168,9 @@ impl Api {
         );
         if let Some(old) = self.registered.as_ref() {
             ensure!(
-                old.scope == reg.scope && old.connection == reg.connection,
+                old.recovery_seconds == reg.recovery_seconds
+                    && old.scope == reg.scope
+                    && old.connection == reg.connection,
                 "server scope changed"
             );
             if old.coordinator != reg.coordinator {
@@ -207,11 +212,14 @@ impl Api {
         Ok(self.state)
     }
 
-    pub async fn report(&mut self, rooms: &[Value]) -> Result<()> {
+    pub async fn report(&mut self, rooms: &[Value], seats: &Value) -> Result<Vec<String>> {
         for _ in 0..2 {
             self.register(false).await?;
             self.seq += 1;
-            let data = json!({"coordinator":self.registration()?.coordinator,"seq":self.seq,"sessions":rooms});
+            let mut data = json!({"coordinator":self.registration()?.coordinator,"seq":self.seq,"sessions":rooms});
+            if self.registration()?.recovery_seconds > 0 {
+                data["seats"] = seats.clone();
+            }
             let (status, response) = match self.request(Method::PUT, "sessions", Some(&data)).await
             {
                 Ok(result) => result,
@@ -226,7 +234,12 @@ impl Api {
                 .seq
                 .max(response["seq"].as_u64().context("missing sequence")?);
             if response["accepted"] == true {
-                return Ok(());
+                return Ok(serde_json::from_value(
+                    response
+                        .get("release_seats")
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
+                )?);
             }
         }
         anyhow::bail!("session report failed")

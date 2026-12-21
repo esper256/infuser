@@ -62,6 +62,12 @@ async fn best(
 
 // The client knows its own award IDs. No spoiler labels or paths in context.
 pub(super) fn context(manifest: &Manifest, guest: bool, records: bool, mut caps: Value) -> Value {
+    if guest || !manifest.recovery() {
+        caps["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|v| v != crate::dedicated::RECOVERY);
+    }
     let Some(sdk) = manifest.sdk.as_ref().filter(|s| s.target == Some(1)) else {
         return caps;
     };

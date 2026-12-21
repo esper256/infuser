@@ -26,6 +26,7 @@ use tokio::{
 };
 
 pub(crate) struct Upgrade {
+    pub player: crate::Player,
     pub id: String,
     pub connection: String,
     pub limit: usize,

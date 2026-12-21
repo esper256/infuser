@@ -42,7 +42,7 @@ and run `node tests/sun_vault_journey.mjs` in the same shell.
 | Discovery | The browser reads presence without a lease. It consumes a launch intent once and sends both IDs. A failed exact join returns to the menu. Creating a separate room requires a click. |
 | Private state | [Server](src/main.rs) implements [Game](../../sdk/server-rust/src/lib.rs). The creator submits a legal deck, catalog revision, clock and format before advertising. A successful final join closes the table. Invalid setup times out. |
 | Decisions | Each choice needs the current game and decision IDs and a card still in that hand. Only completed rounds enter public history. A reconnect gets a new private view with the original deadline. |
-| Exit | Leave disconnects the socket and then releases the lease. Each new duel gets fresh IDs and cards. The example stores active tables in memory and supports same-launch reconnect during the v1 grace period. |
+| Exit | Leave disconnects the socket and then releases the lease. Each new duel gets fresh IDs and cards. The example stores active tables in memory and lets signed-in players [recover from a new launch](../../docs/dedicated-sessions.md#resume-from-a-new-browser-or-device) while the turn clock still runs. Guests can reconnect from the original launch for 30 seconds. |
 
 ## Publish your own copy
 

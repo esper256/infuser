@@ -5,6 +5,7 @@ use super::*;
 pub(super) fn routes() -> Router<Platform> {
     Router::new()
         .merge(sdk_progress::routes())
+        .route("/connections/v1/resumable", get(connections::resumable))
         .route("/connections/v1", get(connections::options))
         .route(
             "/connections/v1/{attempt}",

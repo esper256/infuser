@@ -241,6 +241,7 @@ export const launchIntent = {
   consume: () => request('launch-intent/v1/consume', {method:'POST',signal:AbortSignal.timeout(5000)})
 };
 export const sessions = {
+  resumable: async () => (await import('/_infuser/sdk/v1/sessions.js')).resumable(),
   connect: async options => (await import('/_infuser/sdk/v1/sessions.js')).connect(options),
   disconnect: async socket => (await import('/_infuser/sdk/v1/sessions.js')).disconnect(socket)
 };
