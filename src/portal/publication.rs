@@ -1595,6 +1595,7 @@ impl Platform {
         self.expire_visits()?;
         self.sync_deployments()?;
         let _guard = self.publishing.lock().unwrap();
+        recovery::expire(self)?;
         let data = self.db.read()?;
         let mut desired: BTreeMap<_, _> = data
             .apps

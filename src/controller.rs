@@ -80,6 +80,11 @@ impl Controller {
                 "active game port is outside the configured range"
             );
         }
+        // Recovery credentials live only in memory. Never retain parked capacity
+        // on restart without an authenticated owner and its original deadline.
+        for i in state.games.values_mut() {
+            i.leases.retain(|_, l| !l.session.starts_with(':'));
+        }
         state.games.retain(|id, _| config.games.contains_key(id));
         let mut ports: BTreeSet<u16> = state.games.values().map(|i| i.port).collect();
         ensure!(ports.len() == state.games.len(), "duplicate ports in state");
@@ -414,6 +419,9 @@ impl Controller {
                 .leases
                 .get_mut(lease_id)
                 .ok_or_else(|| fault(404, "unknown lease"))?;
+            if l.session == ":held" {
+                return Err(fault(410, "lease is reserved for recovery"));
+            }
             if !bool::from(l.token.as_bytes().ct_eq(token.as_bytes())) {
                 return Err(fault(401, "invalid lease token"));
             }
@@ -463,6 +471,57 @@ impl Controller {
         })
     }
 
+    // Rotate the ID so a delayed release from the old launch can never
+    // delete the replacement. The parked lease still counts at full capacity.
+    pub(crate) fn park(&self, a: &crate::connections::Attempt, until: u64) -> Result<String> {
+        let who = &a.identity;
+        self.mutate(|s| {
+            let i = s
+                .games
+                .get_mut(who.runtime_id())
+                .context("missing runtime")?;
+            ensure!(i.phase == Phase::Ready && i.attempt == who.instance_id);
+            let l = i.leases.get(&a.lease_id).context("missing lease")?;
+            ensure!(l.session == who.launch_id && l.expires > now());
+            i.leases.remove(&a.lease_id);
+            let id = secret()[..32].to_owned();
+            i.leases.insert(
+                id.clone(),
+                Lease {
+                    session: ":held".into(),
+                    token: secret(),
+                    expires: until,
+                },
+            );
+            Ok(id)
+        })
+    }
+
+    pub(crate) fn shorten_hold(&self, app: &str, key: &str, deadline: u64) -> Result<()> {
+        self.mutate(|state| {
+            if let Some(lease) = state.games.get_mut(app).and_then(|i| i.leases.get_mut(key))
+                && lease.session == ":held"
+            {
+                lease.expires = lease.expires.min(deadline);
+            }
+            Ok(())
+        })
+    }
+    pub(crate) fn take_parked(&self, app: &str, key: &str, owner: Option<&str>) -> Result<()> {
+        self.mutate(|s| {
+            let i = s.games.get_mut(app).context("missing runtime")?;
+            let lease = i.leases.get_mut(key).context("missing reservation")?;
+            ensure!(lease.session == ":held");
+            if let Some(id) = owner {
+                ensure!(lease.expires > now() && i.phase == Phase::Ready);
+                lease.session = id.to_owned();
+                lease.expires = now() + self.config.controller.lease_seconds;
+            } else {
+                i.leases.remove(key);
+            }
+            Ok(())
+        })
+    }
     pub fn stop(&self, id: &str) -> Result<()> {
         self.mutate(|state| {
             let i = state

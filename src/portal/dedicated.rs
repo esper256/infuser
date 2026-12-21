@@ -96,6 +96,7 @@ pub(super) async fn register(
     let build = current(&p, &scope)?;
     Ok(reply(
         json!({"token":p.connection_signer.access_token(&scope)?,"expires_at":scope.exp,
+        "recovery_seconds":if build.manifest.recovery(){model::RECOVERY_SECONDS}else{0},
         "scope":scope,"coordinator":p.connection_epoch,"sessions":build.manifest.sessions,
         "connection":build.manifest.server_connection.unwrap_or_default(),"limits":model::capabilities(),
         "draining":p.draining(&data,runtime_id).is_some()}),
@@ -108,6 +109,8 @@ pub(super) struct Snapshot {
     coordinator: String,
     seq: u64,
     sessions: Vec<Session>,
+    // Private seat ID -> absolute disconnect deadline, or zero while attached.
+    seats: Option<BTreeMap<String, u64>>,
 }
 pub(super) async fn report(
     State(p): State<Platform>,
@@ -148,6 +151,15 @@ pub(super) async fn report(
             json!({"accepted":false,"seq":previous.seq,"coordinator":p.connection_epoch}),
         ));
     }
+    ensure!(
+        build.manifest.recovery() == body.seats.is_some()
+            && body
+                .seats
+                .as_ref()
+                .is_none_or(|s| s.len() <= crate::connections::MAX_CONNECTIONS
+                    && s.keys().all(|id| model::session_id(id))),
+        fault(422, "server must match the declared recovery protocol")
+    );
     let declaration = build.manifest.sessions.as_ref().unwrap();
     let mut sessions = BTreeMap::new();
     let mut all_connections = BTreeSet::new();
@@ -244,6 +256,11 @@ pub(super) async fn report(
     );
     drop(directory);
     drop(attempts);
+    let released = if let Some(seats) = body.seats {
+        recovery::reconcile(&p, &scope, &seats)?
+    } else {
+        Vec::new()
+    };
     p.controller
         .session_reported(scope.runtime_id(), &scope.instance_id);
     finish_drain(&p, &scope)?;
@@ -251,7 +268,7 @@ pub(super) async fn report(
         .session_started(crate::product_metrics::SessionKind::Dedicated, fresh);
     failure.disarm();
     Ok(reply(
-        json!({"accepted":true,"seq":body.seq,"coordinator":p.connection_epoch}),
+        json!({"accepted":true,"seq":body.seq,"coordinator":p.connection_epoch,"release_seats":released}),
     ))
 }
 
@@ -446,6 +463,26 @@ pub(super) async fn admission(
         );
     }
     if let Some(session) = &body.session {
+        // Old adapters can register, but cannot confirm a recovery-capable
+        // snapshot. This applies to managed Node and isolated executables.
+        if build.manifest.recovery() {
+            ensure!(
+                p.dedicated
+                    .lock()
+                    .unwrap()
+                    .0
+                    .get(scope.runtime_id())
+                    .is_some_and(|r| r.scope.instance_id == scope.instance_id
+                        && r.scope.build_id == scope.build_id
+                        && r.seq > 0
+                        && r.seen + model::REPORT_SECONDS > now()),
+                model::fault(
+                    409,
+                    "admission_rejected",
+                    "The game server has not confirmed seat recovery support."
+                )
+            );
+        }
         let declaration = build.manifest.sessions.as_ref().unwrap();
         session
             .validate(declaration)

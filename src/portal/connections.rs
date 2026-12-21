@@ -28,6 +28,20 @@ fn prune(p: &Platform) -> Result<()> {
     Ok(())
 }
 
+pub(super) async fn resumable(State(p): State<Platform>, h: HeaderMap) -> Answer {
+    let _guard = p.publishing.lock().unwrap();
+    let (id, l) = allowed(&p, &h)?;
+    if l.guest || !p.db.catalog()?.launch_build(&id, &l)?.manifest.recovery() {
+        return Ok(reply(json!([])));
+    }
+    let mut response = reply(recovery::list(&p, &id, &l)?);
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("private, no-store"),
+    );
+    Ok(response)
+}
+
 pub(super) async fn options(State(p): State<Platform>, h: HeaderMap) -> Answer {
     let (launch_id, launch) = allowed(&p, &h)?;
     let data = p.db.catalog()?;
@@ -68,9 +82,13 @@ fn owned(p: &Platform, h: &HeaderMap, id: &str) -> Result<(Launch, Attempt)> {
 // we validate and renew it. Authentication is rechecked, not cached from upgrade.
 fn validate(p: &Platform, h: &HeaderMap, attempt: &Attempt) -> Result<()> {
     let (id, launch) = allowed(p, h)?;
+    let claiming = attempt.identity.seat_id.is_some()
+        && attempt.identity.request.action == crate::dedicated::Action::Resume
+        && attempt.state != ConnectionState::Connected
+        && launch.lease_id.as_ref() != Some(&attempt.lease_id);
     ensure!(
         id == attempt.identity.launch_id
-            && launch.lease_id.as_deref() == Some(attempt.lease_id.as_str()),
+            && (claiming || launch.lease_id.as_deref() == Some(attempt.lease_id.as_str())),
         fault(410, "connection lease ended")
     );
     let data = p.db.read()?;
@@ -94,6 +112,9 @@ fn validate(p: &Platform, h: &HeaderMap, attempt: &Attempt) -> Result<()> {
             && instance.phase == crate::store::Phase::Ready,
         fault(410, "server instance ended")
     );
+    if claiming {
+        return recovery::validate(p, attempt, &launch);
+    }
     p.controller.lease(
         launch.runtime_id(),
         &attempt.lease_id,
@@ -108,17 +129,24 @@ fn validate(p: &Platform, h: &HeaderMap, attempt: &Attempt) -> Result<()> {
 }
 
 fn view(attempt: &Attempt) -> Value {
-    json!({"attempt_id":attempt.identity.connection_id,"state":attempt.state,
+    json!({"lease_id":attempt.lease_id,"attempt_id":attempt.identity.connection_id,"state":attempt.state,
         "error":attempt.error.as_ref().map(|code| json!({"code":code})),"expires_at":attempt.identity.exp,
         "session":attempt.session.as_ref().map(|s|json!({"id":s.id,"label":s.label,"activity":s.activity,"max_players":s.max_players})),
         "admitted":attempt.admission.as_deref() == Some("accepted")})
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum Prepare {
+    Intent(crate::dedicated::Request),
+    Recover { claim: String },
 }
 
 pub(super) async fn prepare(
     State(p): State<Platform>,
     Path(id): Path<String>,
     h: HeaderMap,
-    Json(body): Json<crate::dedicated::Request>,
+    Json(body): Json<Prepare>,
 ) -> Answer {
     p.origin(&h, host(&h))?;
     ensure!(
@@ -149,7 +177,12 @@ pub(super) async fn prepare(
                 fault(404, "unknown connection attempt")
             );
             ensure!(
-                existing.identity.request == body,
+                match &body {
+                    Prepare::Intent(request) =>
+                        existing.claim_hash.is_none() && &existing.identity.request == request,
+                    Prepare::Recover { claim } =>
+                        existing.claim_hash.as_ref() == Some(&hash(claim)),
+                },
                 crate::dedicated::fault(
                     409,
                     "attempt_conflict",
@@ -159,6 +192,75 @@ pub(super) async fn prepare(
             return Ok(reply(view(existing)));
         }
     }
+    use crate::dedicated::{Action, Request, Target};
+    let recoverable = !launch.guest
+        && p.db
+            .catalog()?
+            .launch_build(&launch_id, &launch)?
+            .manifest
+            .recovery();
+    if recoverable {
+        ensure!(
+            !p.connections
+                .lock()
+                .unwrap()
+                .0
+                .values()
+                .any(|a| a.identity.launch_id == launch_id && !a.state.terminal()),
+            crate::dedicated::fault(409, "already_connected", "Leave your current match first.")
+        );
+    }
+    let mut exp = now() + PROOF_SECONDS;
+    let mut lease_id = launch.lease_id.clone();
+    let mut seat_id = None;
+    let mut claim_hash = None;
+    let body = match body {
+        Prepare::Intent(body) => {
+            if recoverable {
+                ensure!(
+                    body.action != Action::Resume,
+                    crate::dedicated::fault(
+                        409,
+                        "resume_expired",
+                        "Choose a resumable match first."
+                    )
+                );
+                seat_id = Some(secret()[..32].into());
+            }
+            body
+        }
+        Prepare::Recover { claim } => {
+            ensure!(
+                recoverable,
+                fault(422, "this launch does not support recovery")
+            );
+            ensure!(
+                matches!(
+                    p.runtime_view(&launch, false)?["state"].as_str(),
+                    Some("idle" | "ended")
+                ),
+                crate::dedicated::fault(
+                    409,
+                    "already_connected",
+                    "Release your current server lease first."
+                )
+            );
+            let (seat, session_id, key, until) =
+                recovery::claim(&p, &launch_id, &launch, &id, &claim)?;
+            exp = until;
+            lease_id = Some(key);
+            seat_id = Some(seat);
+            claim_hash = Some(hash(&claim));
+            Request {
+                action: Action::Resume,
+                target: Some(Target {
+                    session_id,
+                    player_id: None,
+                }),
+                activity: None,
+            }
+        }
+    };
     dedicated::check_request(&p, &launch, &body)?;
     let state = p.controller.snapshot();
     let instance = state
@@ -172,7 +274,8 @@ pub(super) async fn prepare(
             iss: format!("https://{}", p.domain()),
             aud: "infuser-server-connection".into(),
             iat: now(),
-            exp: now() + PROOF_SECONDS,
+            exp,
+            seat_id,
             group_id: data.deployment_group(launch.runtime_id()).into(),
             app_id: launch.app.clone(),
             build_id: launch.build.clone(),
@@ -192,10 +295,8 @@ pub(super) async fn prepare(
             guest: launch.guest,
             request: body,
         },
-        lease_id: launch
-            .lease_id
-            .clone()
-            .ok_or_else(|| fault(409, "acquire the game backend first"))?,
+        claim_hash,
+        lease_id: lease_id.ok_or_else(|| fault(409, "acquire the game backend first"))?,
         state: ConnectionState::Pending,
         error: None,
         updated: now(),
@@ -430,10 +531,24 @@ pub(super) async fn socket(
         .max_frame_size(connection.max_message_bytes)
         .max_write_buffer_size((connection.max_message_bytes * 2).max(262144))
         .on_upgrade(move |client| async move {
-            p.connections
-                .lock()
-                .unwrap()
-                .finish(&id, ConnectionState::Connected, None, now());
+            let mut attempt = attempt;
+            {
+                let _lock = p.publishing.lock().unwrap();
+                let saved = p.connections.lock().unwrap().0.get(&id).cloned();
+                let Some(saved) = saved.filter(|a| a.state == ConnectionState::Connecting) else {
+                    return;
+                };
+                attempt.session = saved.session;
+                if validate(&p, &h, &attempt).is_err() || recovery::attach(&p, &attempt).is_err() {
+                    guard.fail("authorization_ended");
+                    return;
+                }
+                attempt.state = ConnectionState::Connected;
+                p.connections
+                    .lock()
+                    .unwrap()
+                    .finish(&id, ConnectionState::Connected, None, now());
+            }
             p.controller
                 .timeline
                 .record(super::telemetry::connection_event(
@@ -457,7 +572,8 @@ pub(super) async fn socket(
                         .0
                         .get(&id)
                         .is_some_and(|a| a.state == ConnectionState::Connected)
-                    && let Err(error) = p.controller.protect_disconnect(&attempt, lost_at)
+                    && let Ok((_, launch)) = allowed(&p, &h)
+                    && let Err(error) = recovery::park(&p, &attempt, launch, lost_at)
                 {
                     tracing::warn!(%error,"could not preserve the reconnect window");
                 }

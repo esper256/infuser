@@ -27,6 +27,7 @@
       "runtime_sessions.v1",
       "connections.websocket.v1",
       "sessions.v1",
+      "sessions.recovery.v1",
       "cloud_checkpoints.v1",
       "presence.v1",
       "launch_intents.v1"

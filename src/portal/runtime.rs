@@ -116,6 +116,18 @@ pub(super) async fn acquire(State(p): State<Platform>, h: HeaderMap) -> Answer {
         );
         return Ok(reply(existing));
     }
+    ensure!(
+        !p.connections
+            .lock()
+            .unwrap()
+            .0
+            .values()
+            .any(|a| a.identity.launch_id == id
+                && a.claim_hash.is_some()
+                && (a.state == crate::connections::State::Connecting
+                    || a.state == crate::connections::State::Pending && a.identity.exp > now())),
+        fault(409, "a recovery attempt is in progress")
+    );
     let lease = p.controller.acquire(launch.runtime_id(), &id, now())?;
     launch.lease_id = lease["lease_id"].as_str().map(str::to_owned);
     launch.lease_token = lease["lease_token"].as_str().map(str::to_owned);
@@ -147,6 +159,7 @@ pub(super) async fn release(
     p.origin(&h, host(&h))?;
     let _guard = p.publishing.lock().unwrap();
     let (id, mut launch) = p.runtime_launch(&h)?;
+    recovery::release(&p, &id, Some(&session))?;
     // A delayed retry for a previous lease cannot release a later acquisition.
     // Another player's lease ID is never authority to release their server use.
     if launch.lease_id.as_deref() == Some(&session) {

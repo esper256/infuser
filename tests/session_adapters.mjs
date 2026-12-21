@@ -38,7 +38,7 @@ async function until(check,what) {
     await delay(25);
   }
 }
-async function start(adapter) {
+async function start(adapter,interrupt=false) {
   const server=createServer();
   const port=await listen(server);
   if(!adapter) {
@@ -56,7 +56,8 @@ async function start(adapter) {
       if(occupied>=2)throw new adapter.AdmissionError('session_full');
       if(!occupied)room={id:id(),activity:'multiplayer',label:'Echo',joinable:true,max_players:2};
       occupied++;
-      return {session:{...room},attach(socket){
+      return {session:{...room},attach(socket,{resumed}){
+        if(interrupt && resumed){interrupt=false;return once(socket,"close");}
         room.joinable=occupied<2;
         socket.on('message',(data,binary)=>{
           if(!binary && data.toString()==='retire')void hosting.endSession(room.id);
@@ -69,7 +70,8 @@ async function start(adapter) {
   return {port,close:async()=>{await hosting.close();sockets.close();server.close();}};
 }
 
-for(const [name,adapter] of [['legacy',frozen],['Node',node],['Rust',null]]) {
+for(const [name,adapter] of [['legacy',frozen],['Node',node],['Rust',null],['Recover Node',node],['Recover Rust',null]]) {
+  const recovery=name.startsWith('Recover');let seats;
   let epoch='one',seq=0,token=0,rooms,expire=true,lost,repeat=false;
   let lostReport;
   const accepted=[];
@@ -83,7 +85,7 @@ for(const [name,adapter] of [['legacy',frozen],['Node',node],['Rust',null]]) {
       assert.equal(req.headers.authorization,'Bearer bootstrap');
       assert.deepEqual(body,{app_id:'pond',instance_id:'runtime'});
       const exp=now()+120;
-      return respond({token:'token'+(++token),scope:{...scope,exp},expires_at:exp,coordinator:epoch,connection,draining:false});
+      return respond({recovery_seconds:recovery?300:0,token:'token'+(++token),scope:{...scope,exp},expires_at:exp,coordinator:epoch,connection,draining:false});
     }
     assert.equal(req.headers.authorization,'Bearer token'+token);
     if(path==='control')return respond({state:'running',instance_id:scope.instance_id,coordinator:epoch});
@@ -98,7 +100,7 @@ for(const [name,adapter] of [['legacy',frozen],['Node',node],['Rust',null]]) {
       assert.ok(body.seq>seq);
       seq=body.seq;
       if(name==='Rust' && !lostReport){lostReport=data;res.destroy();return;}
-      rooms=body.sessions;
+      rooms=body.sessions;seats=body.seats;
       return respond({accepted:true,seq,coordinator:epoch});
     }
     assert.match(path,/^connections\/[a-f0-9]+\/admission$/);
@@ -112,7 +114,7 @@ for(const [name,adapter] of [['legacy',frozen],['Node',node],['Rust',null]]) {
     respond({accepted:true});
   });
   await listen(api,7777);
-  const server=await start(adapter);
+  const server=await start(adapter,recovery);
   const clients=[];
   const open=async proof=>{
     const ws=new WebSocket('ws://127.0.0.1:'+server.port+'/play',{headers:{'x-infuser-connection':proof},handshakeTimeout:6000});
@@ -128,6 +130,34 @@ for(const [name,adapter] of [['legacy',frozen],['Node',node],['Rust',null]]) {
     }
     assert.equal(await open(signed('a',create,{exp:now()})),null);
     assert.equal(accepted.length,0);
+    if(recovery) {
+      const seat_id=id();
+      const a=await open(signed('a',create,{seat_id}));
+      assert(a);
+      const request={action:'resume',target:{session_id:accepted[0].id}};
+      const newLaunch={seat_id,launch_id:'another-device'};
+      assert.equal(await open(signed('a',request,newLaunch)),null);
+      a.terminate();await once(a,'close');
+      await until(()=>seats?.[seat_id]>now()+270,'private seat held');
+      const deadline=seats[seat_id];
+      for(const change of [{player_id:'wrong'},{seat_id:id()},{guest:true}])
+        assert.equal(await open(signed('a',request,{...newLaunch,...change})),null);
+      assert.equal(seats[seat_id],deadline);
+      if(adapter) {
+        const previous=seq;
+        const interrupted=await open(signed('a',request,newLaunch));
+        interrupted.terminate();
+        await until(()=>seq>previous && seats[seat_id]===deadline,'failed handoff retained original deadline');
+      }
+      const back=await open(signed('a',request,newLaunch));
+      assert(back);
+      await until(()=>seats[seat_id]===0,'seat transferred');
+      back.close(1000);await once(back,'close');
+      await until(()=>!Object.hasOwn(seats,seat_id),'held seat released');
+      assert.equal(await open(signed('a',request,newLaunch)),null);
+      console.log('PASS '+name+' · only a disconnected seat with the correct owner may transfer');
+      continue;
+    }
     const proof=signed('a',create);
     const a=await open(proof);
     assert(a);

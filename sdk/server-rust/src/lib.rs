@@ -149,6 +149,10 @@ pub trait Game: Send + 'static {
     /// a room retires it and releases every remaining seat.
     fn sessions(&self) -> Vec<Session>;
     fn suspend(&mut self, _seat: &Seat) {}
+    /// Return false when a disconnected seat has forfeited or its clock ran out.
+    fn can_resume(&self, _seat: &Seat) -> bool {
+        true
+    }
     fn release(&mut self, seat: &Seat, reason: Release);
     fn control(&mut self, _state: Control) {}
     fn tick(&mut self, _now: Instant) {}

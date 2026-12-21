@@ -43,6 +43,7 @@ mod conditional;
 mod connections;
 mod dedicated;
 mod isolated;
+mod recovery;
 pub use isolated::SessionLinks;
 mod device_settings;
 mod feedback;
@@ -204,6 +205,7 @@ pub struct Platform {
     executable: Option<Arc<crate::server_package::worker::ExecutableWorker>>,
     connection_signer: Arc<crate::connections::Signer>,
     connections: Arc<Mutex<crate::connections::Attempts>>,
+    recovery: Arc<Mutex<recovery::Registry>>,
     connection_epoch: String,
     dedicated: Arc<Mutex<crate::dedicated::Directory>>,
     voice: Option<Arc<crate::voice::Service>>,
@@ -306,6 +308,7 @@ impl Platform {
                 &controller.config.controller.state_dir,
             )?),
             connections: Default::default(),
+            recovery: Default::default(),
             connection_epoch: secret()[..16].into(),
             dedicated: Default::default(),
             executable: None,
@@ -499,6 +502,7 @@ impl Platform {
     pub fn note_connected_session(&self, launch_id: &str, app_id: &str) {
         let time = now();
         let identity = crate::connections::Identity {
+            seat_id: None,
             deployment_id: None,
             iss: self.domain().into(),
             aud: self.domain().into(),
@@ -523,6 +527,7 @@ impl Platform {
         self.connections.lock().unwrap().0.insert(
             format!("attempt-{launch_id}"),
             crate::connections::Attempt {
+                claim_hash: None,
                 identity,
                 lease_id: "lease".into(),
                 state: crate::connections::State::Connected,
@@ -2276,6 +2281,7 @@ async fn leave(State(p): State<Platform>, h: HeaderMap) -> Answer {
     let _guard = p.publishing.lock().unwrap();
     let (id, l) = p.game(&h)?;
     p.peers.leave_launch(l.runtime_id(), &id);
+    recovery::release(&p, &id, None)?;
     if let (Some(lease), Some(token)) = (&l.lease_id, &l.lease_token) {
         let _ = p
             .controller

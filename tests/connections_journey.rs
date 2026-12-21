@@ -87,6 +87,9 @@ async fn borrowed_servers_isolate_admission_and_cut_off_expired_visits() -> Resu
                 assert_eq!(response.status().is_success(),candidate==runtime,"admission must match deployment");
             }
             ws.on_upgrade(|mut socket| async move {
+                if matches!(identity["launch_id"].as_str(),Some("offline"|"revoked")) {
+                    socket.send(ServerMessage::Text(identity["seat_id"].as_str().unwrap().into())).await.unwrap();
+                }
                 while let Some(Ok(frame)) = socket.next().await {
                     if matches!(frame, ServerMessage::Text(_) | ServerMessage::Binary(_)) && socket.send(frame).await.is_err() {break;}
                 }
@@ -106,13 +109,18 @@ async fn borrowed_servers_isolate_admission_and_cut_off_expired_visits() -> Resu
     let deployment = p.db.edit(|d| {
         d.groups.names.insert("host".into(),"Host".into());
         d.apps.insert("pond".into(),App {publication: None,build:"one".into(),listed:true,updated:now()});
-        d.builds.insert("pond/one".into(),Build{manifest:serde_json::from_value(json!({"schema_version":1,"app_id":"pond","title":"Pond","play_modes":["multiplayer"],"server_start":"on_demand","sessions":{"policy":"shared","max_players_per_session":8},"multiplayer":{"mode":"dedicated","transport":"websocket","max_players":8,"join_policy":"anytime"},"sdk":{"major":1,"api_major":1,"required_capabilities":[CAPABILITY,"sessions.v1"]}}))?,server:Some(spec),spa:false,cross_origin_isolation:false,ready:true,created:now(),files:Default::default()});
+        d.builds.insert("pond/one".into(),Build{manifest:serde_json::from_value(json!({"schema_version":1,"app_id":"pond","title":"Pond","play_modes":["multiplayer"],"server_start":"on_demand","sessions":{"policy":"shared","max_players_per_session":8},"multiplayer":{"mode":"dedicated","transport":"websocket","max_players":8,"join_policy":"anytime"},"sdk":{"major":1,"api_major":1,"required_capabilities":[CAPABILITY,"sessions.v1","sessions.recovery.v1"]}}))?,server:Some(spec),spa:false,cross_origin_isolation:false,ready:true,created:now(),files:Default::default()});
         d.visits.insert("visit".into(),Visit{name:"Saturday".into(),host:"host".into(),participants:BTreeMap::from([("a@example.test".into(),Participant{after_message:0,ended:false})]),games:["pond".into()].into(),expires:now()+3600,ended:false});
         d.ensure_deployment("pond","host")
     })?;
     p.reconcile_publications()?;
     // The same game's two deployments reserve distinct process instances and ports.
-    for (who, runtime) in [("home", "pond"), ("away", deployment.as_str())] {
+    for (who, runtime) in [
+        ("home", "pond"),
+        ("away", deployment.as_str()),
+        ("offline", deployment.as_str()),
+        ("revoked", deployment.as_str()),
+    ] {
         let lease = controller.acquire(runtime, who, now())?;
         p.db.edit(|d| {
             d.launches.insert(
@@ -180,7 +188,19 @@ async fn borrowed_servers_isolate_admission_and_cut_off_expired_visits() -> Resu
             registration["scope"]["group_id"],
             if runtime == "pond" { "home" } else { "host" }
         );
-        tokens.push(registration["token"].as_str().unwrap().to_owned());
+        assert_eq!(registration["recovery_seconds"], 300);
+        let token = registration["token"].as_str().unwrap();
+        let snapshot = || {
+            http.put(format!("{base}/api/server/v1/sessions"))
+                .header("host", "games.example.com")
+                .bearer_auth(token)
+        };
+        let mut report = json!({"coordinator":registration["coordinator"],"seq":1,"sessions":[]});
+        // Frozen v1 cannot negotiate the opt-in extension.
+        assert_eq!(snapshot().json(&report).send().await?.status(), 422);
+        report["seats"] = json!({});
+        snapshot().json(&report).send().await?.error_for_status()?;
+        tokens.push(token.to_owned());
     }
     *control.lock().unwrap() = (
         base.clone(),
@@ -217,11 +237,119 @@ async fn borrowed_servers_isolate_admission_and_cut_off_expired_visits() -> Resu
         .await?;
         sockets.push(socket);
     }
+    let mut parked = Vec::new();
+    for (n, who) in ["offline", "revoked"].into_iter().enumerate() {
+        let offline = format!("{epoch}{:032x}", n + 3);
+        request(
+            &http,
+            &base,
+            who,
+            reqwest::Method::PUT,
+            &format!("/{offline}"),
+        )
+        .json(&json!({"activity":"multiplayer"}))
+        .send()
+        .await?
+        .error_for_status()?;
+        let (mut socket, _) = connect_async(handshake(&base, who, &offline)).await?;
+        let seat = timeout(Duration::from_secs(4), async {
+            loop {
+                if let Message::Text(id) = socket.next().await.unwrap().unwrap() {
+                    break id.to_string();
+                }
+            }
+        })
+        .await?;
+        drop(socket);
+        timeout(Duration::from_secs(4), async {
+            while controller.snapshot().games[&deployment]
+                .leases
+                .values()
+                .filter(|l| l.session == ":held")
+                .count()
+                != n + 1
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        parked.push(seat);
+    }
+    let report = |seq, deadline, both| {
+        let mut seats = json!({(parked[0].clone()):deadline});
+        if both {
+            seats[&parked[1]] = json!(deadline);
+        }
+        http.put(format!("{base}/api/server/v1/sessions")).header("host","games.example.com")
+        .bearer_auth(&tokens[1]).json(&json!({"coordinator":epoch,"seq":seq,"seats":seats,
+        "sessions":[{"id":"a".repeat(32),"label":"Shared","activity":"multiplayer","joinable":true,"max_players":8,"connections":[format!("{epoch}{:032x}",2)]}]}))
+    };
+    let until = now() + 180;
+    report(2, until, true).send().await?.error_for_status()?;
+    report(3, until + 240, true)
+        .send()
+        .await?
+        .error_for_status()?;
+    assert_eq!(
+        controller.snapshot().games[&deployment]
+            .leases
+            .values()
+            .find(|l| l.session == ":held")
+            .unwrap()
+            .expires,
+        until
+    );
+    let held = |who| request(&http, &base, who, reqwest::Method::GET, "/resumable").send();
+    let seats: Value = held("offline").await?.error_for_status()?.json().await?;
+    assert_eq!(seats[0]["until"], until);
+    assert_eq!(
+        held("home")
+            .await?
+            .error_for_status()?
+            .json::<Value>()
+            .await?,
+        json!([])
+    );
+    assert_eq!(seats.as_array().unwrap().len(), 2);
+    // Signing out of the source launch voids its hold, even if a different
+    // launch on the same profile remains authorized.
+    p.db.edit(|d| {
+        let source = d.launches.get_mut("revoked").unwrap();
+        source.ended = true;
+        source.end_reason = Some(platform::LaunchEnd::SignedOut);
+        Ok(())
+    })?;
+    let signed_out: Value = report(4, until, true)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(signed_out["release_seats"], json!([parked[1]]));
+    assert_eq!(
+        held("offline")
+            .await?
+            .error_for_status()?
+            .json::<Value>()
+            .await?
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     // A real expiry, without requiring an operator action or a cooperative game server.
     p.db.edit(|d| {
         d.visits.get_mut("visit").unwrap().expires = now();
         Ok(())
     })?;
+    assert_eq!(held("offline").await?.status(), 403);
+    let revoked: Value = report(5, until, false)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(revoked["release_seats"], json!([parked[0]]));
     let mut away = sockets.pop().unwrap();
     timeout(Duration::from_secs(4), async {
         while let Some(Ok(frame)) = away.next().await {

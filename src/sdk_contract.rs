@@ -293,6 +293,7 @@ pub fn capabilities(relay: bool) -> Value {
         "launch_intents.v1",
         crate::connections::CAPABILITY,
         crate::dedicated::CAPABILITY,
+        crate::dedicated::RECOVERY,
     ];
     if relay {
         available.extend(["peers.webrtc.v1", "peers.rooms.v1"]);

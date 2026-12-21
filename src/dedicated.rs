@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const CAPABILITY: &str = "sessions.v1";
 pub const REPORT_SECONDS: u64 = 45;
+pub const RECOVERY: &str = "sessions.recovery.v1";
+pub const RECOVERY_SECONDS: u64 = 300;
 pub const RECONNECT_SECONDS: u64 = 30;
 pub const MAX_SESSIONS: usize = 32;
 

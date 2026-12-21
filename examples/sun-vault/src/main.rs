@@ -284,6 +284,13 @@ impl Game for Vault {
             .map(Table::descriptor)
             .collect()
     }
+    fn can_resume(&self, seat: &Seat) -> bool {
+        self.rooms.values().any(|t| {
+            !matches!(t.stage, Stage::Finished | Stage::Retired)
+                && t.until > Instant::now()
+                && t.sides.iter().any(|s| s.id == seat.id && !s.released)
+        })
+    }
     fn suspend(&mut self, seat: &Seat) {
         if let Some((t, i)) = self.find(seat) {
             t.sides[i].output = None;
@@ -405,6 +412,24 @@ mod tests {
             table.expire(table.until);
             assert!(table.stage == Stage::Retired);
         }
+    }
+
+    #[test]
+    fn offline_turn_expiry_releases_both_seats_before_the_results_screen_expires() {
+        let mut game = Vault::default();
+        let table = picking();
+        let end = table.until;
+        game.rooms.insert(table.room.clone(), table);
+        for id in ["a", "b"] {
+            game.suspend(&seat(id));
+            assert!(game.can_resume(&seat(id)));
+        }
+        game.tick(end);
+        for id in ["a", "b"] {
+            assert!(!game.can_resume(&seat(id)));
+            game.release(&seat(id), Release::Expired);
+        }
+        assert!(game.sessions().is_empty());
     }
 
     #[test]

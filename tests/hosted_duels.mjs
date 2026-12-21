@@ -58,6 +58,7 @@ try {
   const build=id=>api('/builds/'+id);
   const path=join(project,'infuser.game.json');
   const manifest=JSON.parse(await readFile(path,'utf8'));
+  manifest.server.idle_seconds=1;
   const preview=structuredClone(manifest);
   delete preview.sdk.target;
   Object.assign(preview.sdk,{major:1,api_major:1});
@@ -130,12 +131,39 @@ try {
   const navigated=river.page().waitForEvent('framenavigated',f=>f===river);
   await river.evaluate(()=>location.reload());
   await navigated;
+  await until(async()=>(await river.evaluate(async()=>(await import('/_infuser/sdk/v1.js')).sessions.resumable())).some(s=>s.session_id===first),'suspended seat');
   await river.locator('#resume').click();
   await river.getByText('Choose a card').waitFor();
   assert.equal(await river.evaluate(()=>sessionStorage.getItem('table')),first);
   for(const pair of [[river,sky],[river2,sky2]]){
     assert.equal((await build(b)).publication_state,'queued');
     for(let remaining=2;remaining>=0;remaining--){
+      if(pair[0]===river2 && remaining===1){
+        // The other table has finished. Lose both browsers for longer than
+        // the fixture's 30-second lease and one-second idle threshold.
+        const original=await Promise.all(pair.map(f=>f.evaluate(()=>sessionStorage.getItem('table'))));
+        await Promise.all(pair.map(f=>f.page().context().close()));
+        await delay(34000);
+        assert.equal((await build(b)).publication_state,'queued');
+        const fresh=await Promise.all(['river','sky'].map(who=>launch(who,a)));
+        const list=f=>f.evaluate(async()=>(await import('/_infuser/sdk/v1.js')).sessions.resumable());
+        const [mine,theirs]=await Promise.all(fresh.map(list));
+        for(const seats of [mine,theirs]){
+          assert.deepEqual(seats.map(s=>s.session_id),[second]);
+          assert.ok(seats[0].claim_expires<=seats[0].until);
+        }
+        const attempt=(f,claim)=>f.evaluate(async claim=>{
+          try{await (await import('/_infuser/sdk/v1.js')).sessions.connect({action:'recover',claim});return 'accepted';}
+          catch(e){return e.code;}
+        },claim);
+        assert.equal(await attempt(fresh[1],mine[0].claim),'resume_expired');
+        assert.equal((await list(fresh[0]))[0].until,mine[0].until);
+        await Promise.all(fresh.map(f=>f.locator('#resume').click()));
+        for(const f of fresh)await f.getByText('Choose a card').waitFor();
+        assert.deepEqual(await Promise.all(fresh.map(f=>f.evaluate(()=>sessionStorage.getItem('table')))),original);
+        pair.splice(0,2,...fresh);
+        console.log('PASS both seats offline past idle, wrong-profile denial and recovery during drain');
+      }
       await Promise.all(pair.map(frame=>frame.locator('#hand button').first().click()));
       for(const frame of pair)await frame.waitForFunction(n=>document.querySelectorAll('#hand button').length===n,remaining);
     }

@@ -24,6 +24,7 @@ pub(crate) struct Proof {
     #[serde(flatten)]
     pub player: Player,
     pub connection_id: String,
+    pub seat_id: Option<String>,
     pub request: Request,
 }
 

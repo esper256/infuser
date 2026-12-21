@@ -47,7 +47,8 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
     registering = (async()=>{
       const result = await fetchJson('/api/server/v1/register',env.INFUSER_INSTANCE_TOKEN,{app_id:env.INFUSER_GAME_ID,instance_id:env.INFUSER_INSTANCE_ID});
       const scope = result.scope;
-      if (!scope || scope.app_id !== env.INFUSER_GAME_ID || scope.instance_id !== env.INFUSER_INSTANCE_ID
+      if (![0,300].includes(result.recovery_seconds ?? 0) ||
+          (registration && result.recovery_seconds!==registration.recovery_seconds) || !scope || scope.app_id !== env.INFUSER_GAME_ID || scope.instance_id !== env.INFUSER_INSTANCE_ID
           || (scope.deployment_id ?? scope.app_id) !== (env.INFUSER_DEPLOYMENT_ID ?? env.INFUSER_GAME_ID)
           || !scope.build_id || !scope.group_id || !result.token || !result.coordinator
           || !Number.isSafeInteger(result.expires_at) || result.expires_at <= seconds()
@@ -82,6 +83,7 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
     const rooms = new Map((sessions ? await sessions() : []).map(s => [s.id,{...descriptor(s),connections:[]}]));
     for (const entry of reservations.values()) {
       if (entry.released) continue;
+      if(entry.disconnectedAt && entry.reservation.canResume?.()===false){await release(entry,'reconnect_expired');continue;}
       // An explicit game session list may end a run while its socket is open.
       if (sessions && !rooms.has(entry.reservation.session.id)) {await release(entry,'session_ended');continue;}
       const room = rooms.get(entry.reservation.session.id) || {...descriptor(entry.reservation.session),connections:[]};
@@ -89,9 +91,17 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
       rooms.set(room.id,room);
     }
     const body = {coordinator,seq:++seq,sessions:[...rooms.values()]};
+    if(registration?.recovery_seconds)body.seats=Object.fromEntries([...reservations.values()]
+      .filter(e=>e.identity.seat_id).map(e=>[e.identity.seat_id,e.disconnectedAt?Math.floor(e.disconnectedAt/1000)+registration.recovery_seconds:0]));
     try {
       const result = await api('/api/server/v1/sessions',body,'PUT');
       seq = Math.max(seq,result.seq);
+      if(result.accepted && result.release_seats?.length){
+        for(const e of reservations.values()){
+          if(e.identity.seat_id && e.disconnectedAt && result.release_seats.includes(e.identity.seat_id))
+            await release(e,'reconnect_expired');
+        }
+      }
     } catch(error) {
       if (!recover || error.code !== 'coordinator_restarted') throw error;
       await register(true);
@@ -173,6 +183,10 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
       }
       if (abort.signal.aborted || raw.destroyed) return;
       if (request.url !== registration.connection.path) throw new AdmissionError('admission_rejected');
+      const recoverable=!!registration.recovery_seconds && !identity.guest;
+      if(recoverable ? !/^[a-f0-9]{32}$/.test(identity.seat_id) : identity.seat_id!==undefined)
+        throw new AdmissionError('admission_rejected');
+      const grace=recoverable?registration.recovery_seconds*1000:30000;
       let intent = identity.request;
       if (!intent || !['play','create','join','resume'].includes(intent.action)) throw new AdmissionError('admission_rejected');
       if (controlState !== 'running' && intent.action !== 'resume') throw new AdmissionError('server_draining');
@@ -187,8 +201,11 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
         }
       }
       if (intent.action === 'resume') {
-        entry = reservations.get(identity.launch_id+'/'+intent.target?.session_id);
-        if (!entry || entry.released || (entry.disconnectedAt && Date.now()-entry.disconnectedAt > 30000)) throw new AdmissionError('resume_expired');
+        const found = reservations.get((identity.seat_id ?? identity.launch_id)+'/'+intent.target?.session_id);
+        if (!found || found.released || (found.disconnectedAt && found.reservation.canResume?.()===false) || found.identity.player_id!==identity.player_id || found.identity.guest!==identity.guest
+            || (recoverable && (!found.disconnectedAt || found.socket || found.identity.seat_id!==identity.seat_id))
+            || (found.disconnectedAt && Date.now()-found.disconnectedAt >= grace)) throw new AdmissionError('resume_expired');
+        entry=found;
         resumed = true;
       } else {
         const pending = Promise.resolve(admit({identity, request:intent, signal:abort.signal}));
@@ -209,7 +226,7 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
         if (!reservation?.session || typeof reservation.attach !== 'function' || typeof reservation.release !== 'function') {
           await reservation?.release?.('invalid_reservation');throw new AdmissionError('admission_rejected');
         }
-        entry = {key:identity.launch_id+'/'+reservation.session.id,reservation,identity,released:false};
+        entry = {key:(identity.seat_id ?? identity.launch_id)+'/'+reservation.session.id,reservation,identity,released:false};
         if (reservations.has(entry.key)) {entry=undefined;await reservation.release('already_connected');throw new AdmissionError('already_connected');}
         if (intent.target && reservation.session.id !== intent.target.session_id) {entry=undefined;await reservation.release('wrong_session');throw new AdmissionError('session_ended');}
         reservations.set(entry.key,entry);
@@ -219,20 +236,28 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
         {session:descriptor(entry.reservation.session)});
       if (decision.accepted !== true) throw new AdmissionError('admission_rejected');
       if (abort.signal.aborted || raw.destroyed) throw new AdmissionError('admission_rejected');
+      if(resumed && entry.disconnectedAt && Date.now()-entry.disconnectedAt>=grace)throw new AdmissionError('resume_expired');
       // handleUpgrade commits only after Infuser accepts the exact reserved room.
       const socket = await accept(request,raw,head,abort.signal);
       const old = entry.socket;
+      const previousLoss=recoverable && resumed ? entry.disconnectedAt : 0;
       clearTimeout(entry.timer);entry.identity=identity;entry.disconnectedAt=0;entry.socket=socket;
       if (old && old !== socket) old.terminate();
-      socket.once('close',code=>{
+      const suspend=code=>{
         if (entry.socket !== socket || entry.released) return;
-        entry.socket=null;entry.disconnectedAt=Date.now();
+        entry.socket=null;
+        entry.disconnectedAt=(!attached && previousLoss) || Date.now();
         if(code===1000){serial(async()=>{await release(entry,'left_session');await snapshot();}).catch(onError);return;}
-        Promise.resolve().then(()=>entry.reservation.suspend?.()).catch(onError);
-        entry.timer=setTimeout(()=>serial(async()=>{await release(entry,'reconnect_expired');await snapshot();}).catch(onError),30000);
+        const remaining=Math.max(0,entry.disconnectedAt+grace-Date.now());
+        entry.timer=setTimeout(()=>serial(async()=>{if(entry.identity!==identity || entry.socket)return;await release(entry,'reconnect_expired');await snapshot();}).catch(onError),remaining);
         entry.timer.unref?.();
-        serial(snapshot).catch(onError);
-      });
+        serial(async()=>{
+          if(entry.identity!==identity || entry.socket || entry.released)return;
+          await entry.reservation.suspend?.();
+          await snapshot();
+        }).catch(onError);
+      };
+      socket.once('close',suspend);
       try {
         const result = entry.reservation.attach(socket,{identity,resumed,signal:abort.signal});
         if (result?.then) {
@@ -250,8 +275,8 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
         attached=true;
       } catch(error) {
         // A failed attach must not start a new reconnect grace period.
-        attachFailed=true;
-        entry.socket=null;
+        if(previousLoss && (raw.destroyed || socket.readyState!==1))suspend(1006);
+        else {attachFailed=true;entry.socket=null;}
         socket.terminate();
         throw error;
       }

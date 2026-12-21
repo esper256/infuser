@@ -109,10 +109,76 @@ await Infuser.runtime.release(socket.infuser.lease_id);
 
 This preserves the browser launch and cloud saves. Keep heartbeating while the
 player is still in the game. Closing with WebSocket code 1000 releases the game
-seat. An unexpected disconnect holds a seat for up to 30 seconds. A fresh launch
+seat. By default an unexpected disconnect holds a seat for up to 30 seconds. A fresh launch
 cannot resume another launch's reservation. Signing out ends personal web
 launches started by that Library session. Disabling membership or moving private
 groups still ends access. Background tabs can stay connected without relying on JavaScript timers.
+
+## Resume from a new browser or device
+
+For a long online match add `sessions.recovery.v1` to
+`sdk.required_capabilities` alongside both managed-session capabilities. Ship a
+current [Node helper](../sdk/server/hosting.mjs) or [Rust adapter](../sdk/server-rust/)
+in the **same build**. Keep one online match per browser launch. Another tab
+with its own launch can play another match. [Sun Vault](../examples/sun-vault/web/game.js)
+uses this flow for signed-in players, including after a reload.
+
+```js
+await Infuser.ready;
+if (Infuser.supports('sessions.recovery.v1')) {
+  const choices = await Infuser.sessions.resumable();
+  for (const {session_id, label, until} of choices) {
+    showResumeButton(label, new Date(until * 1000), async () => {
+      // Refresh on click. Claims last at most 30 seconds and stay in memory.
+      const seats = await Infuser.sessions.resumable();
+      const match = seats.find(s => s.session_id === session_id);
+      if (!match) return refreshMenu();
+      try {
+        const ws = await Infuser.sessions.connect({action:'recover', claim:match.claim});
+        attachGameHandlers(ws);
+      } catch (error) {
+        showReconnectError(error.code);
+      }
+    });
+  }
+}
+```
+
+The private list can take a server report to catch up after disconnection.
+Offer a refresh. Listing and recovering never start a game server. Skip
+`runtime.acquire()` for recovery. Release unrelated ordinary leases first.
+A claim belongs to one launch and one seat. Requesting a new list replaces
+unused claims. Each claim allows one attempt, including an idempotent retry
+of that attempt. If interrupted, refresh the list within the original deadline.
+Never log claims or include them in presence, URLs or saves.
+
+An interrupted seat counts against capacity for **at most five minutes**.
+The original match clock continues. On attach send the latest private view,
+remaining time and outstanding decision. Use the stable seat for game state
+and discard old socket callbacks. Return false from Rust `Game::can_resume`
+or Node's synchronous reservation `canResume()` to forfeit a disconnected
+seat early. Clean leave, expiry, revocation and process loss end recovery.
+Controller restart discards private reservations. For guests and builds without
+the capability keep using the launch-bound 30-second `resume` flow.
+
+### Recovery protocol for other server languages
+
+- Registration advertises `recovery_seconds: 300` for an opted-in build.
+  Send a private top-level `seats` object in **every** snapshot, including the
+  empty initial report before admitting a player. Omit it for legacy builds.
+- For each verified non-guest proof map the signed `seat_id` (32 lowercase
+  hex digits) to zero while active or to the absolute Unix expiry in seconds
+  while disconnected. Never extend a deadline on retry. Remove released
+  seats. Process `release_seats` in the response to retire invalid holds.
+- A recovery proof uses `action: "resume"`, the original room and seat,
+  the same player, and a fresh connection ID. Verify the full instance scope,
+  reject an active seat or concurrent handoff, and rebind on successful
+  admission. A failed handoff cannot restart the clock. Guest proofs never
+  contain a seat ID.
+- Browser HTTP clients use authenticated `GET /_infuser/api/v1/connections/v1/resumable`
+  and send only `{"claim":"…"}` in the usual attempt PUT. The connected
+  result returns the replacement `lease_id`. A missing or expired claim yields
+  `resume_expired`. No private seat IDs appear in the public room directory.
 
 ## Rust executable servers
 
@@ -310,7 +376,7 @@ Use the hosting helper for these checks.
   cannot grant a new seat. Stop serving retired instances.
 - Handle WebSocket ping and pong even when players send no turns. Normal close
   (1000) releases the seat. After an interruption retain it for at most 30
-  seconds for the same launch and session. Discard it after expiry or process loss.
+  seconds for the same launch and session unless [recovery](#resume-from-a-new-browser-or-device) was negotiated. Discard it after expiry or process loss.
 - Treat new optional fields as additive. An incompatible change requires a
   negotiated capability or a new protocol version. Hosted games can keep
   shipping their original v1 helper.

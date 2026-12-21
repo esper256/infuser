@@ -29,6 +29,8 @@ pub struct Identity {
     pub instance_id: String,
     pub launch_id: String,
     pub connection_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat_id: Option<String>,
     pub player_id: String,
     pub name: String,
     pub guest: bool,
@@ -139,6 +141,7 @@ pub struct Attempt {
     pub updated: u64,
     pub session: Option<crate::dedicated::Session>,
     pub admission: Option<String>,
+    pub claim_hash: Option<String>,
 }
 #[derive(Default)]
 pub struct Attempts(pub BTreeMap<String, Attempt>);
@@ -201,6 +204,7 @@ mod tests {
 
     fn identity() -> Identity {
         Identity {
+            seat_id: None,
             deployment_id: None,
             iss: "https://games.example.test".into(),
             aud: "infuser-server-connection".into(),
@@ -260,6 +264,7 @@ mod tests {
                 updated: 100,
                 session: None,
                 admission: None,
+                claim_hash: None,
             },
         )?;
         attempts.claim("connection", 110)?;
@@ -280,6 +285,7 @@ mod tests {
                 updated: 100,
                 session: None,
                 admission: None,
+                claim_hash: None,
             },
         )?;
         attempts.prune(1000, &live);

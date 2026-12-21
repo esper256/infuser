@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {setTimeout as delay} from 'node:timers/promises';
 import {createInterface} from 'node:readline';
 
 const {chromium}=await import(process.env.INFUSER_PLAYWRIGHT || '../services/peerjs/node_modules/playwright/index.mjs');
@@ -96,6 +97,19 @@ try {
   const navigated=river.page().waitForEvent('framenavigated',f=>f===river);
   await river.evaluate(()=>location.reload());
   await navigated;
+  const held=f=>f.evaluate(async()=>(await import('/_infuser/sdk/v1.js')).sessions.resumable());
+  async function disconnected(frame,id){
+    const end=Date.now()+15000;
+    do{
+      const match=(await held(frame)).find(s=>s.session_id===id);
+      if(match)return match;
+      await delay(100);
+    }while(Date.now()<end);
+    throw Error('Missing disconnected seat');
+  }
+  await disconnected(river,first);
+  assert.deepEqual(await held(guest),[]);
+  assert.deepEqual(await held(sky),[]);
   await river.locator('#resume').click();
   await river.getByText('Card sealed').waitFor();
   assert.equal(await table(river),first);
@@ -116,11 +130,31 @@ try {
       assert.equal(await status(frame),'idle');
     }
   }
-  await start(river,sky);
+  const final=await start(river,sky);
+  await sky.page().close();
+  const fresh=await open('sky');
+  const seat=await disconnected(fresh,final);
+  assert.equal(seat.session_id,final);
+  const claim=async (f,value)=>f.evaluate(async claim=>{
+    try{
+      const {sessions}=await import('/_infuser/sdk/v1.js');
+      const ws=await sessions.connect({action:'recover',claim});
+      return ws.infuser.session.id;
+    }catch(err){return err.code;}
+  },value);
+  assert.equal(await claim(sky2,seat.claim),'resume_expired');
+  assert.equal(await status(sky2),'idle');
+  assert.deepEqual((await Promise.all([claim(fresh,seat.claim),claim(fresh,seat.claim)])).sort(),[final,'already_connected'].sort());
+  await fresh.page().close();
+  const replacement=await open('sky');
+  await disconnected(replacement,final);
+  await replacement.locator('#resume').click();
+  await replacement.getByText('Choose a card').waitFor();
+  assert.equal(await table(replacement),final);
   await river.locator('#leave').click();
-  await sky.getByText('Rival left').waitFor();
-  await sky.locator('#leave').click();
-  for(const frame of [river,sky]){
+  await replacement.getByText('Rival left').waitFor();
+  await replacement.locator('#leave').click();
+  for(const frame of [river,replacement]){
     await frame.locator('#solo').waitFor();
     assert.equal(await status(frame),'idle');
   }
