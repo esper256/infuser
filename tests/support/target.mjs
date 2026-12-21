@@ -250,9 +250,12 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
   const client=({app_id,token})=>{
     const headers={Host:memberHeaders.Host,Authorization:'Bearer '+token,'Content-Type':'application/json'};
     const root='/api/publisher/apps/'+app_id+'/builds/';
-    const stage=async(id,sdk,files=[])=>{
+    const stage=async(id,sdk,files=[],managed=false)=>{
       const manifest={schema_version:1,app_id,title:app_id,play_modes:['solo'],solo_runtime:'client_only',sdk};
-      await json(root+id,{method:'PUT',headers,body:JSON.stringify({manifest})});
+      const server=managed?{image:'sha256:'+'a'.repeat(64),container_port:8080,web:true}:undefined;
+      if(managed)Object.assign(manifest,{solo_runtime:'shared_server',server_start:'on_demand',
+        sessions:{policy:'multiple',max_players_per_session:2}});
+      await json(root+id,{method:'PUT',headers,body:JSON.stringify({manifest,server})});
       await json(root+id+'/files/index.html',{method:'PUT',headers,body:'<!doctype html>Race'});
       for(const file of files)await json(root+id+'/files/'+file,{method:'PUT',headers,body:'test'});
     };
@@ -286,6 +289,13 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
   // stays exact even though the Library now offers the owner an upgrade.
   await fresh.stage('godot',undefined,['run.wasm','run.pck']);
   await fresh.publish('godot',{},422);
+  await fresh.stage('managed',{major:1,api_major:1,required_capabilities:['sessions.v1','connections.websocket.v1']},[],true);
+  await fresh.publish('managed',{},mode==='require_web_v1'?422:200);
+  if(mode==='require'){
+    const game=(await json('/api/library',{headers:memberHeaders})).apps.find(g=>g.id===setup.app_id);
+    assert.equal(game.sdk_update.status,'available');
+    assert.equal(game.sdk_update.required,undefined);
+  }
   await fresh.stage('wasm',undefined,['run.wasm']);
   if(mode==='require_web_v1'){
     const caps=await json('/api/publisher/capabilities',{headers:fresh.headers});

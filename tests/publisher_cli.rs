@@ -195,12 +195,17 @@ fn migration_preview_uses_the_published_guide_without_changing_the_project() {
         (
             r#"{"solo_runtime":"shared_server"}"#,
             true,
-            "multiplayer or managed",
+            "outside the managed WebSocket session protocol",
         ),
         (
             r#"{"multiplayer":{"mode":"dedicated"}}"#,
             true,
-            "multiplayer or managed",
+            "outside the managed WebSocket session protocol",
+        ),
+        (
+            r#"{"play_modes":["solo"],"solo_runtime":"shared_server","server_start":"on_demand","sessions":{"policy":"multiple","max_players_per_session":2},"sdk":{"major":1,"api_major":1,"required_capabilities":["sessions.v1","connections.websocket.v1"]}}"#,
+            true,
+            "preview-v1-to-10",
         ),
         (r#"{"native_windows":"windows"}"#, true, "Keep all exports"),
         (r#"{"native_linux":"linux"}"#, true, "Keep all exports"),

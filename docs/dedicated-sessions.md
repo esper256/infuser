@@ -35,6 +35,9 @@ subprotocols. A preview game can retain its major pair until upgraded.
 }
 ```
 
+For server-backed solo only, omit `multiplayer`, `launch_intents` and
+`launch_intents.v1`. Set `max_players_per_session` for your game.
+[Sun Vault](../examples/sun-vault/infuser.game.json) uses two seats.
 Preserve the other required SDK capabilities. `shared` allows one multiplayer
 session per game. Choose `multiple` for co-op games where each host starts a
 fresh room. Use `shared` for a game designed around a single shared world.

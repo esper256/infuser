@@ -36,7 +36,7 @@ and run `node tests/sun_vault_journey.mjs` in the same shell.
 
 | Concern | Implementation |
 | --- | --- |
-| What ships | [Manifest](infuser.game.json) declares mixed play, on-demand sessions, Join Friend, a private executable and a separate Web export. This example uses preview v1 while managed sessions await target 1 certification. |
+| What ships | [Manifest](infuser.game.json) declares mixed play, on-demand sessions, Join Friend, a private executable and a separate Web export. The browser targets SDK 1.0. The server implements session protocol v1. |
 | Solo and hosted rules | [Rules](src/lib.rs) compile to WebAssembly for solo practice and link into the private Rust server. A client cannot select the winner of an online round. |
 | Progress | [Browser](web/game.js) reads the `pvp-decks` checkpoint before saving. It retains the same commit on retry and offers an explicit choice on conflict. Keep a game's existing solo save IDs when adding this group. |
 | Discovery | The browser reads presence without a lease. It consumes a launch intent once and sends both IDs. A failed exact join returns to the menu. Creating a separate room requires a click. |
@@ -47,7 +47,8 @@ and run `node tests/sun_vault_journey.mjs` in the same shell.
 ## Publish your own copy
 
 Change the title and adapt the rules, then rebuild both exports. On a host
-advertising the matching executable recipe, publish the whole project in
+advertising both `managed_sessions` in `sdk_contract.eligibility.supported`
+and the matching executable recipe, publish the whole project in
 one operation with your own credentials.
 
 ```sh
