@@ -14,9 +14,14 @@ if [[ $(uname -s) == Linux && $arch == "$(uname -m)" ]]; then
 fi
 cargo rustc --release --locked --lib --crate-type cdylib --target wasm32-unknown-unknown
 cargo build --release --locked --bin sun-vault --target "$target"
-mkdir -p dist/web dist/server-dist
-cp web/{game.css,game.js,index.html} dist/web/
-cp target/wasm32-unknown-unknown/release/sun_vault.wasm dist/web/rules.wasm
-cp "target/$target/release/sun-vault" dist/server-dist/duel
-sed "s/\"platform\": \"linux-arm64\"/\"platform\": \"$platform\"/" infuser.game.json > dist/infuser.game.json
+# Replace the generated export only after all files and settings are ready.
+stage=$(mktemp -d .dist.XXXXXXXX)
+trap 'rm -rf "$stage"' EXIT
+mkdir "$stage/server-dist"
+cp -R web "$stage/web"
+cp --remove-destination target/wasm32-unknown-unknown/release/sun_vault.wasm "$stage/web/rules.wasm"
+cp "target/$target/release/sun-vault" "$stage/server-dist/duel"
+jq -e --arg platform "$platform" '.server.platform = $platform' infuser.game.json > "$stage/infuser.game.json"
+rm -rf dist
+mv "$stage" dist
 echo "Built $platform server and Web client in examples/sun-vault/dist"

@@ -42,9 +42,13 @@ browser. The computer running the publisher can also have a different CPU.
 
 2. Build one static server for that platform in any language. Put it in
    a private directory alongside the browser export. Copy the advertised
-   platform into `server.platform` in [the game settings](../examples/sun-vault/infuser.game.json).
-   Set `server.entry` relative to `server.dir`. Keep the browser client in
-   `web_dir` and declare managed sessions as described below.
+   platform into `server.platform` in `infuser.game.json`. Set `server.entry`
+   relative to `server.dir`. Keep the browser client in `web_dir` and
+   declare managed sessions as described below.
+
+   For Sun Vault, the [build script](../examples/sun-vault/build.sh) sets
+   `server.platform` in `dist/infuser.game.json` for the selected target.
+   Use `examples/sun-vault/dist` as the project directory for that example.
 3. Test on matching Linux hardware with the [executable sandbox](sdk/sandbox.md#run-an-executable-server).
    The server must answer its HTTP health check without credentials and
    register and report sessions during play. [Sun Vault](../examples/sun-vault/README.md)

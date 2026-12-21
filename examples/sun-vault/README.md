@@ -6,7 +6,7 @@ Higher wins, except that 1 beats 5. Most wins after three rounds takes the table
 
 ## Run from a clean checkout
 
-Use Linux ARM64 or x86-64, GCC, a trusted Infuser checkout, an isolated development
+Use Linux ARM64 or x86-64, GCC, jq, a trusted Infuser checkout, an isolated development
 Docker daemon with cgroup limits and Rust 1.89 or newer. From the repo root,
 prepare the targets, publisher, trusted base and game. The first build needs
 access to the Rust dependencies. Play is local.
@@ -50,7 +50,8 @@ and run `node tests/sun_vault_journey.mjs` in the same shell.
 Check [the destination platform](../../docs/dedicated-sessions.md#deploy-a-dedicated-server)
 first. Edit the title in `infuser.game.json` and adapt the rules. Rerun
 `bash examples/sun-vault/build.sh` on matching Linux hardware. The script
-stages the game in `dist/` with the correct `server.platform` for the build.
+replaces `dist/` on every build and sets `server.platform` in the staged
+manifest. Keep Web assets in `web/` and edit the source manifest outside `dist/`.
 
 To target ARM64 from x86-64 Linux with a working AArch64 C cross-compiler,
 use the following build instead. Run the executable sandbox on ARM64.

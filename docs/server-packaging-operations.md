@@ -45,7 +45,7 @@ and restore including pinned bases. Use the same Linux architecture for
 the test host, Infuser controller and Docker daemon. ARM64 advertises
 `linux-arm64` and x86-64 advertises `linux-x86_64`. Each requires its own
 trusted base and game binaries. On a disposable development host with
-Docker, cgroup v2, GCC, Chromium and the development [test dependencies](development.md),
+Docker, cgroup v2, GCC, jq, Chromium and the development [test dependencies](development.md),
 run the certification journey with the same pinned base you intend to stage.
 
 ```sh

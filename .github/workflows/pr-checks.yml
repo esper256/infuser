@@ -15,13 +15,13 @@ concurrency:
 jobs:
   checks:
     name: ${{ matrix.check }}
-    runs-on: ${{ matrix.check == 'arm64-hosting' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    runs-on: ${{ startsWith(matrix.check, 'arm64-') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
-        check: [arm64-hosting, fast-tests, formatting, clippy, turn-crate, server-adapters]
+        check: [arm64-hosting, fast-tests, formatting, clippy, turn-crate, server-adapters, arm64-server-adapters]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,20 +35,22 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - name: Compare Rust and Node game servers
-        if: matrix.check == 'server-adapters'
+        if: endsWith(matrix.check, 'server-adapters')
         env:
+          CC_aarch64_unknown_linux_musl: gcc
           CC_x86_64_unknown_linux_musl: gcc
         run: |
-          rustup target add x86_64-unknown-linux-musl
+          target="$(uname -m)-unknown-linux-musl"
+          rustup target add "$target"
           npm ci --ignore-scripts --prefix services/peerjs
           (
             cd sdk/server-rust
             cargo fmt --all -- --check
             cargo clippy --locked --all-targets -- -D warnings
             cargo test --locked
-            cargo build --locked --example echo --target x86_64-unknown-linux-musl
+            cargo build --locked --example echo --target "$target"
           )
-          node tests/session_adapters.mjs
+          node tests/session_adapters.mjs "sdk/server-rust/target/$target/debug/examples/echo"
       - name: Install Chromium for browser journeys
         if: matrix.check == 'fast-tests' || matrix.check == 'arm64-hosting'
         run: |
