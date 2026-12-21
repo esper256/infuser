@@ -248,7 +248,8 @@ pub fn capabilities() -> serde_json::Value {
     serde_json::json!({"version":1,"status":"candidate","discovery_versions":[DISCOVERY_VERSION],"policies":["shared","multiple"],"max_sessions":MAX_SESSIONS,
         "report_interval_seconds":10,"report_expiry_seconds":REPORT_SECONDS,"reconnect_grace_seconds":RECONNECT_SECONDS,
         "max_message_bytes":crate::connections::MAX_MESSAGE_BYTES,"max_connections_per_launch":crate::connections::MAX_PER_LAUNCH,
-        "max_active_connections":crate::connections::MAX_CONNECTIONS})
+        "max_active_connections":crate::connections::MAX_CONNECTIONS,
+        "max_isolated_connections":crate::connections::MAX_ISOLATED_CONNECTIONS})
 }
 
 #[cfg(test)]

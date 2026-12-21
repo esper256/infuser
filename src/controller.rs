@@ -324,6 +324,16 @@ impl Controller {
     }
 
     pub fn acquire(&self, id: &str, session: &str, time: u64) -> Result<Value> {
+        self.acquire_for_launch(id, session, time, false)
+    }
+
+    pub(crate) fn acquire_for_launch(
+        &self,
+        id: &str,
+        session: &str,
+        time: u64,
+        dedicated: bool,
+    ) -> Result<Value> {
         ensure!(
             !session.is_empty()
                 && session.len() <= 128
@@ -391,6 +401,15 @@ impl Controller {
             lease.expires = lease
                 .expires
                 .max(time + self.config.controller.lease_seconds);
+            // Dedicated sockets renew demand only after admission. Cover the cold
+            // start plus the SDK's handshake allowance, even with a short lease.
+            if dedicated && i.phase == Phase::Starting {
+                let startup = i
+                    .spec
+                    .startup_seconds
+                    .min(crate::server_package::DEFAULT_STARTUP_SECONDS);
+                lease.expires = lease.expires.max(i.started + startup + 15);
+            }
             let token = lease.token.clone();
             let expires = lease.expires;
             let mut view = self.view(id, i, time);
@@ -799,6 +818,36 @@ impl Drop for Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dedicated_startup_covers_admission_without_extending_ordinary_leases() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg: Config = toml::from_str(&format!("[controller]\nstate_dir={:?}", dir.path()))?;
+        let engine = Arc::new(crate::docker::Docker {
+            settings: cfg.controller.clone(),
+        });
+        let controller = Controller::open(cfg, engine)?;
+        let recipe: crate::server_package::Recipe = serde_json::from_value(json!({
+            "runtime":"executable","entry":"duel"
+        }))?;
+        controller.register("duel", recipe.game(format!("sha256:{}", "b".repeat(64))))?;
+        let start = now();
+        let lease = controller.acquire_for_launch("duel", "first", start, true)?;
+        assert_eq!(lease["expires_at"], start + 105);
+        assert_eq!(
+            controller.acquire("duel", "ordinary", start)?["expires_at"],
+            start + 90
+        );
+        controller.mutate(|s| {
+            s.games.get_mut("duel").unwrap().phase = Phase::Ready;
+            Ok(())
+        })?;
+        assert_eq!(
+            controller.acquire_for_launch("duel", "warm", start + 1, true)?["expires_at"],
+            start + 91
+        );
+        Ok(())
+    }
 
     #[test]
     fn late_or_retired_reports_cannot_admit_a_server_between_ticks() -> Result<()> {

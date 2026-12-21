@@ -13,7 +13,36 @@ trait BackendIo: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> BackendIo for T {}
 type Backend = WebSocketStream<Box<dyn BackendIo>>;
 // Bound the number of host-side Docker CLI processes, including pending upgrades.
-static GAMEPLAY_PIPES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
+static GAMEPLAY_PIPES: tokio::sync::Semaphore =
+    tokio::sync::Semaphore::const_new(crate::connections::MAX_ISOLATED_CONNECTIONS);
+
+fn capacity_error() -> anyhow::Error {
+    crate::dedicated::fault(
+        429,
+        "capacity_unavailable",
+        "Game connections are full. Try again shortly.",
+    )
+}
+
+fn gameplay_pipe() -> Result<tokio::sync::SemaphorePermit<'static>> {
+    GAMEPLAY_PIPES.try_acquire().map_err(|_| capacity_error())
+}
+
+#[test]
+fn isolated_connection_limit_includes_pending_upgrades() {
+    let limit = crate::dedicated::capabilities()["max_isolated_connections"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(limit, 32);
+    let mut permits: Vec<_> = (0..limit).map(|_| gameplay_pipe().unwrap()).collect();
+    let error = gameplay_pipe()
+        .unwrap_err()
+        .downcast::<crate::dedicated::Fault>()
+        .unwrap();
+    assert_eq!((error.status, error.code), (429, "capacity_unavailable"));
+    permits.pop();
+    assert!(gameplay_pipe().is_ok());
+}
 
 fn prune(p: &Platform) -> Result<()> {
     let time = now();
@@ -309,7 +338,7 @@ pub(super) async fn prepare(
         .lock()
         .unwrap()
         .insert(id, attempt)
-        .map_err(|_| fault(429, "connection capacity exhausted"))?;
+        .map_err(|_| capacity_error())?;
     Ok(response)
 }
 
@@ -427,7 +456,7 @@ pub(super) async fn socket(
         let stream: Box<dyn BackendIo>;
         let address;
         if instance.spec.network == crate::config::NetworkPolicy::Isolated {
-            let permit = GAMEPLAY_PIPES.try_acquire()?;
+            let permit = gameplay_pipe()?;
             let mut child = crate::docker::Docker {
                 settings: p.config().controller.clone(),
             }
@@ -486,7 +515,14 @@ pub(super) async fn socket(
     };
     let (upstream, protocol, pipe) = match timeout(Duration::from_secs(10), upstream).await {
         Ok(Ok(upstream)) => upstream,
-        _ => {
+        outcome => {
+            // Browser WebSocket errors hide the HTTP body. Keep the code on the attempt.
+            if let Ok(Err(error)) = outcome
+                && let Some(fault) = error.downcast_ref::<crate::dedicated::Fault>()
+            {
+                guard.fail(fault.code);
+                return Err(error.into());
+            }
             let reason = p
                 .connections
                 .lock()

@@ -2,8 +2,10 @@
 
 Audience: game authors and their agents.
 
-**Experimental v1; not an SDK 1.0 guarantee.** This contract covers dedicated and
-persistent-world backends, plus single-player modes that use a shared server.
+This lower-level runtime contract is experimental v1. For an SDK 1.0 browser
+game using managed WebSockets, start with [dedicated sessions](dedicated-sessions.md).
+`sessions.connect()` already handles acquisition and startup. Use this guide for
+explicit lease release, other managed backends and persistent worlds.
 WebRTC peer hosting uses its adapter's join method and `room.close()`; see
 [browser peers](peer-hosting.md), [PeerJS](peerjs.md), or [Godot](engines/godot-multiplayer.md).
 

@@ -584,6 +584,7 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
         .error_for_status()?
         .json()
         .await?;
+    assert_eq!(options["limits"]["max_isolated_connections"], 32);
     let epoch = options["epoch"].as_str().unwrap();
     // A mixed game keeps client-only solo while using the server for multiplayer.
     let response = request(
@@ -601,6 +602,31 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
         response.json::<Value>().await?["error"]["code"],
         "unsupported_activity"
     );
+    // Pending attempts count too. A full launch reports the same typed code
+    // as an exhausted isolated transport and frees slots on cancellation.
+    let limit = infuser::connections::MAX_PER_LAUNCH;
+    let path = |n| format!("/{epoch}{:032x}", 100 + n);
+    for n in 0..=limit {
+        let response = request(&http, &base, "a", PUT, &path(n))
+            .json(&json!({"activity":"multiplayer"}))
+            .send()
+            .await?;
+        if n == limit {
+            assert_eq!(response.status(), 429);
+            assert_eq!(
+                response.json::<Value>().await?["error"]["code"],
+                "capacity_unavailable"
+            );
+        } else {
+            response.error_for_status()?;
+        }
+    }
+    for n in 0..limit {
+        request(&http, &base, "a", DELETE, &path(n))
+            .send()
+            .await?
+            .error_for_status()?;
+    }
     // Old SDKs acquire before naming the room. Repeating that step must
     // neither block a real resume nor move the drain deadline.
     db.edit(|d| {
@@ -792,7 +818,11 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
         invalid["sessions"][0]["discovery"][field] = value;
         assert_eq!(report(invalid).await?.status(), 422, "{field}");
     }
-    let accepted: Value = report(updated).await?.error_for_status()?.json().await?;
+    let accepted: Value = report(updated.clone())
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     assert_eq!(accepted["accepted"], true);
     let after: Value = presence().await?.error_for_status()?.json().await?;
     assert_eq!(after["sessions"][0]["discovery"], details);
@@ -838,11 +868,33 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
         401
     );
 
+    // The directory counts all three seats. Presence may show fewer players
+    // between admission and upgrade, or before the next report after departure.
+    let mut full = updated;
+    full["seq"] = json!(7);
+    full["sessions"][0]["max_players"] = json!(3);
+    report(full).await?.error_for_status()?;
     // A consumed/cancelled handle cannot restart, including an identical PUT retry.
     request(&http, &base, "b", DELETE, &format!("/{}", ids[1]))
         .send()
         .await?
         .error_for_status()?;
+    let room = &presence()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?["sessions"][0];
+    assert_eq!(room["reason"], "full");
+    assert!(room["players"].as_array().unwrap().len() < 3);
+    let rejected = request(&http, &base, "a", PUT, &format!("/{epoch}{:032x}", 200))
+        .json(&json!({"action":"join","target":{"session_id":room["id"]}}))
+        .send()
+        .await?;
+    assert_eq!(rejected.status(), 409);
+    assert_eq!(
+        rejected.json::<Value>().await?["error"]["code"],
+        "session_full"
+    );
     db.edit(|data| {
         let l = data.launches.get_mut("b").unwrap();
         l.seen = now() - 600;

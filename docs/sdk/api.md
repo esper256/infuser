@@ -208,4 +208,5 @@ existing multiplayer integrations when [choosing a target](README.md#choose-the-
 | See who's playing or join a friend | [`presence.get`, `presence.setActivity`](../presence.md) and [`launchIntent.consume`](../launch-intents.md) |
 | Host or join a room | [`peers.create`, `peers.join`](../peer-hosting.md) or [`peerjs.create`, `peerjs.join`](../peerjs.md) |
 | Start and stop a backend | [`runtime.acquire`, `runtime.status`, `runtime.release`](../runtime-sessions.md) |
+| Recover a dedicated match after reopening the game | [`sessions.resumable`, `sessions.connect({action:'recover', claim})`](../dedicated-sessions.md#resume-from-a-new-browser-or-device) |
 | Connect to a dedicated game | [`sessions.connect`, `sessions.disconnect`](../dedicated-sessions.md) |

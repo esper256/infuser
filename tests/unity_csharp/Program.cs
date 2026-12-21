@@ -64,6 +64,9 @@ internal static class Program
         var client = new InfuserClient();
         var ordinary = InfuserClient.SessionArguments(null);
         Check(!ordinary.Contains("target") && !ordinary.Contains("intent"), "Ordinary Play omits absent targets");
+        Check(JsonUtility.FromJson<SessionOptions>(ordinary).timeoutMs == 0, "Default connection wait follows the hosted SDK");
+        var shorter = InfuserClient.SessionArguments(new SessionOptions { timeoutMs = 5000 });
+        Check(JsonUtility.FromJson<SessionOptions>(shorter).timeoutMs == 5000, "Explicit session deadline survives serialization");
         var resume = InfuserClient.SessionArguments(new SessionOptions { action = "resume", target = new SessionTarget { session_id = "observed" } });
         Check(!resume.Contains("player_id") && !resume.Contains("activity") && resume.Contains("observed"), "Resume omits optional empty player and activity");
         PeerMessage message = null; SocketMessage binary = null;
