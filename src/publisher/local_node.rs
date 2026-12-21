@@ -99,7 +99,9 @@ impl Engine for Runtime {
                 "http://127.0.0.1:{}{}",
                 self.port, self.health_path
             ))
-            .timeout(std::time::Duration::from_millis(300))
+            // Match the managed Node health deadline. A single missed probe
+            // after readiness ends every session, even on a busy dev laptop.
+            .timeout(std::time::Duration::from_secs(3))
             .send()
             .await;
         Ok(if response.is_ok_and(|r| r.status().is_success()) {
