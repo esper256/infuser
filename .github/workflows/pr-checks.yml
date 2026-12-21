@@ -65,6 +65,22 @@ jobs:
         run: |
           rustup target add x86_64-unknown-linux-musl
           bash tests/executable_worker.sh
+      - name: Play two Sun Vault tables in isolated Docker
+        if: matrix.check == 'fast-tests'
+        env:
+          CC_x86_64_unknown_linux_musl: gcc
+        run: |
+          rustup target add wasm32-unknown-unknown
+          bash examples/sun-vault/build.sh
+          (
+            cd examples/sun-vault
+            cargo fmt --all -- --check
+            cargo test --locked --release --target x86_64-unknown-linux-musl
+            cargo clippy --locked --release --target x86_64-unknown-linux-musl --all-targets -- -D warnings
+          )
+          INFUSER_EXECUTABLE_BASE=$(bash deploy/executable-base/build.sh)
+          export INFUSER_EXECUTABLE_BASE
+          node tests/sun_vault_journey.mjs
       - name: Build Bevy WebAssembly example
         if: matrix.check == 'fast-tests'
         working-directory: examples/stone-run

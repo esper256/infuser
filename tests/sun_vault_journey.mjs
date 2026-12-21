@@ -1,0 +1,107 @@
+// Run after building Sun Vault, with the trusted sandbox base already staged.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createInterface} from 'node:readline';
+
+const {chromium}=await import(process.env.INFUSER_PLAYWRIGHT || '../services/peerjs/node_modules/playwright/index.mjs');
+const browser=await chromium.launch({executablePath:process.env.INFUSER_CHROMIUM,
+  args:['--no-proxy-server','--host-resolver-rules=MAP *.localhost 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+const child=spawn(process.env.INFUSER_PUBLISHER_BIN || 'target/debug/infuser',
+  ['sdk','sandbox','examples/sun-vault','--executable-server'],{stdio:['ignore','pipe','inherit']});
+const exited=once(child,'exit');
+const errors=[];
+try {
+  const lines=createInterface({input:child.stdout});
+  const [line]=await Promise.race([once(lines,'line'),exited.then(()=>{throw Error('Sandbox exited before readiness');})]);
+  const url=new URL(JSON.parse(line).url);
+  const context=await browser.newContext({viewport:{width:720,height:540}});
+  const control=async(action,fields={})=>{
+    const response=await fetch(new URL('/control',url),{method:'POST',headers:{'X-Sandbox':url.hash.slice(1)},
+      body:JSON.stringify({action,...fields})});
+    const data=await response.json();
+    assert.equal(response.status,200,data.error);
+    return data;
+  };
+  const open=async(player,fault='none')=>{
+    const page=await context.newPage();
+    page.on('pageerror',e=>errors.push(e.message));
+    const launch=await control('launch',{player,fault});
+    await page.goto(launch.url);
+    const frame=await (await page.locator('#game').elementHandle()).contentFrame();
+    if(fault==='load'){
+      await frame.getByText(/Cannot read/).waitFor();
+      await control('fault',{id:launch.id,fault:'none'});
+      await frame.locator('#retry').click();
+    }
+    await frame.locator('#solo').waitFor();
+    return frame;
+  };
+  const status=frame=>frame.evaluate(async()=>(await (await import('/_infuser/sdk/v1.js')).runtime.status()).state);
+  const sky=await open('sky','load');
+  await sky.locator('#swap').click();
+  await sky.locator('#save').click();
+  await sky.getByText('Deck saved',{exact:true}).waitFor();
+  const river=await open('river');
+  const cards=frame=>frame.locator('#cards .card').allTextContents();
+  assert.deepEqual(await cards(sky),['2','3','4']);
+  assert.deepEqual(await cards(river),['1','3','5']);
+  await river.locator('#solo').click();
+  for(let i=0;i<3;i++)await river.locator('#hand button').first().click();
+  await river.locator('#leave').click();
+  await river.locator('#browse').click();
+  await river.getByText(/No open tables/).waitFor();
+  assert.equal(await status(river),'idle');
+  assert.equal(await status(sky),'idle');
+  const river2=await open('river');
+  const sky2=await open('sky');
+  assert.deepEqual(await cards(sky2),['2','3','4']);
+  const guest=await open('guest');
+  assert.deepEqual(await cards(guest),['1','3','5']);
+  console.log('PASS offline practice, deck isolation, guest and load recovery');
+
+  const table=frame=>frame.evaluate(()=>sessionStorage.getItem('table'));
+  async function start(a,b) {
+    await a.locator('#create').click();
+    await a.getByText('Waiting for your rival').waitFor();
+    const id=await table(a);
+    await b.waitForFunction(async id=>{
+      const {presence}=await import('/_infuser/sdk/v1.js');
+      return (await presence.get()).sessions.some(r=>r.id===id&&r.joinable&&r.players.length);
+    },id,{polling:300});
+    await b.locator('#browse').click();
+    await b.locator('#friends button').filter({hasText:id.slice(0,5)}).click();
+    for(const frame of [a,b])await frame.getByText('Choose a card').waitFor();
+    assert.equal(await table(b),id);
+    return id;
+  }
+  const first=await start(river,sky);
+  const second=await start(river2,sky2);
+  assert.notEqual(first,second);
+  const pick=async frame=>frame.locator('#hand button').first().click();
+  await pick(river);
+  await river.getByText('Card sealed').waitFor();
+  assert.equal(await sky.locator('#history').textContent(),'');
+  await pick(sky);
+  await sky.getByText('2 vs 1').waitFor();
+  assert.equal(await sky2.locator('#history').textContent(),'');
+  for(const [a,b,turns] of [[river2,sky2,3],[river,sky,2]]) {
+    for(let i=0;i<turns;i++) {
+      await Promise.all([pick(a),pick(b)]);
+      for(const frame of [a,b])await frame.waitForFunction(n=>document.querySelectorAll('#hand button').length===n,turns-i-1);
+    }
+    await a.getByText('Draw',{exact:true}).waitFor();
+    await b.getByText('Draw',{exact:true}).waitFor();
+    for(const frame of [a,b]) {
+      await frame.locator('#leave').click();
+      await frame.locator('#solo').waitFor();
+      assert.equal(await status(frame),'idle');
+    }
+  }
+  assert.deepEqual(errors,[]);
+  console.log('PASS two independent server tables, private decisions and lease release');
+} finally {
+  await browser.close();
+  child.kill('SIGINT');
+  assert.deepEqual(await exited,[0,null]);
+}

@@ -112,7 +112,9 @@ groups still ends access. Background tabs can stay connected without relying on 
 The [optional Rust adapter](../sdk/server-rust/README.md) implements this
 same v1 protocol for the executable sandbox. Its [two-seat example](../sdk/server-rust/examples/echo.rs)
 shows how the game accepts a player, handles frames and frees a reservation.
-Use the browser session calls above with either adapter.
+Use the browser session calls above with either adapter. Follow
+[Sun Vault](../examples/sun-vault/README.md) for a complete browser game,
+shared Rust rules, private hands, saved decks and exact joins.
 
 ## Node: reserve, attach, release
 

@@ -1,0 +1,21 @@
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;display:grid;place-items:center;color:#fff2cf;background:radial-gradient(ellipse at top,#1b615b,#0b262e 75%);font:clamp(14px,2.2vh,18px)/1.35 system-ui;text-align:center}
+main{width:min(680px,96vw);padding:clamp(10px,3vmin,28px);border:1px solid #6f9e88;border-radius:26px;box-shadow:inset 0 0 0 5px #0b312f,0 24px 60px #03111b88;background:#123c3ce8}
+header,.row,#cards,#hand,#choices{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap}
+.sun{font-size:2.6em;color:#ffc45c;line-height:1}
+h1{margin:0;font:700 clamp(28px,6vmin,48px)/1.1 Georgia;color:#ffdb89;letter-spacing:-.045em}
+#name,#clock{color:#92e5c6}
+#notice{font-weight:700;margin:14px 0 0}
+button{min-height:44px;padding:9px 16px;background:#235653;border:1px solid #82bdb1;border-radius:12px;color:inherit;font:600 1em system-ui;cursor:pointer}
+button:hover:enabled,button:focus-visible{outline:3px solid #fff7c3;outline-offset:3px}
+button:disabled{opacity:.58;cursor:default}
+.gold{background:#ffcf68;border-color:#ffeb9f;color:#312323}
+hr{margin:18px 0;border:0;border-top:1px solid #86af9b66}
+#cards,#hand{margin:18px 0;flex-wrap:nowrap}
+.card{width:min(26vw,19vh,138px);aspect-ratio:5/7;padding:5px;display:grid;place-items:center;border-radius:13px;box-shadow:0 7px 0 #411e28, inset 0 0 0 4px #ffdf8d,inset 0 0 0 6px #633123;color:#fff1c5;background:radial-gradient(ellipse,#a03b37,#501e35);font:bold clamp(21px,6vh,52px) Georgia}
+.card::after{content:attr(data-mark);font-size:.66em;color:#ffdc8a}
+.card:nth-child(2){background:radial-gradient(ellipse,#43588b,#282043)}
+#friends button{margin:15px 4px 0}
+#history{font-variant-numeric:tabular-nums;letter-spacing:.07em}
+#table .row{margin-top:12px}
+@media(max-height:470px){header{display:none}main{padding:9px}p,#notice,hr,#hand,#cards{margin:7px 0}button{min-height:36px;padding:6px 11px}}

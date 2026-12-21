@@ -1,0 +1,60 @@
+{
+  "title": "Sun Vault",
+  "web_dir": "web",
+  "play_modes": [
+    "solo",
+    "multiplayer"
+  ],
+  "solo_runtime": "client_only",
+  "server_start": "on_demand",
+  "multiplayer": {
+    "mode": "dedicated",
+    "transport": "websocket",
+    "max_players": 2,
+    "join_policy": "anytime"
+  },
+  "sessions": {
+    "policy": "multiple",
+    "max_players_per_session": 2
+  },
+  "launch_intents": [
+    "join_friend"
+  ],
+  "sdk": {
+    "major": 1,
+    "api_major": 1,
+    "required_capabilities": [
+      "identity.v1",
+      "runtime_sessions.v1",
+      "connections.websocket.v1",
+      "sessions.v1",
+      "cloud_checkpoints.v1",
+      "presence.v1",
+      "launch_intents.v1"
+    ]
+  },
+  "server": {
+    "runtime": "executable",
+    "platform": "linux-x86_64",
+    "dir": "server-dist",
+    "entry": "duel",
+    "health_path": "/healthz",
+    "memory_mb": 128,
+    "cpu_millis": 250,
+    "idle_seconds": 45
+  },
+  "cloud_saves": {
+    "groups": [
+      {
+        "id": "pvp-decks",
+        "label": "Duel decks",
+        "files": [
+          {
+            "path": "decks.json",
+            "format": "json"
+          }
+        ]
+      }
+    ]
+  }
+}

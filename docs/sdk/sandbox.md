@@ -94,6 +94,9 @@ infuser sdk sandbox .local/dedicated-sdk-project --node-server
 
 ## Run an executable server
 
+Follow [Sun Vault](../../examples/sun-vault/README.md) to build a complete
+two-seat card game, or use your own game.
+
 Use Linux x86-64 with a local Docker Engine at `/var/run/docker.sock`,
 cgroup v2 CPU, memory, swap and PID limits, and permission to use Docker.
 Use a development engine separate from a running Infuser installation.
