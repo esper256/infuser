@@ -131,7 +131,10 @@ func update_jump_hint(joypad: int = -1) -> void:
     $JumpHint.text = "Press %s to jump" % label if label != "" else "Jump"
 ```
 
-The helper uses Godot's controller name and mapping. It can return a
-position such as West or the engine's own event text. Use a font with the
-face symbols or supply your own textures. A Godot device ID cannot be
-passed as a browser `Gamepad`.
+The Web helper honors the Library layout for a matching standard pad.
+It matches the raw name to the browser ID or uses a label that all connected
+pads agree on. It never treats a Godot device number as a browser slot.
+An ambiguous or non-standard device gets a position such as West or the
+engine's event text. Native games still use the engine's controller name.
+Use a font with the face symbols or supply your own textures. Copy the updated
+`bridge.js` and `infuser.gd` together before exporting an existing project.

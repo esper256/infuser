@@ -90,3 +90,26 @@ test('launch shell stores at most 32768 decoded characters and still opens Play'
     assert.equal(destination,'/_infuser/play');
   }
 });
+
+test('Godot Web honors overrides without equating engine and browser slots',async t=>{
+  mockStorage(t,'sessionStorage',{getItem:()=>'[["Adapter","playstation"],["Other","nintendo"]]'});
+  const gamepads=await loadSdk();
+  const pads=[null,{id:'Adapter',connected:true,mapping:'standard'}];
+  const window={Infuser:{gamepads}};
+  const navigator={getGamepads:()=>pads};
+  const source=readFileSync(new URL('../examples/godot-web/addons/infuser/bridge.js',import.meta.url),'utf8');
+  vm.runInNewContext(source.replace("import('/_infuser/sdk/v1.js')","Promise.resolve(window.Infuser)"),{window,navigator,performance});
+  const {faceButton}=window.InfuserGodot;
+  assert.equal(faceButton('Generic',0),'×');
+  pads.unshift({id:'Other',connected:true,mapping:'standard'});
+  assert.equal(faceButton('Other',0),'B');
+  assert.equal(faceButton('Adapter',0),'×');
+  assert.equal(faceButton('Generic',0),'');
+  pads[0].mapping='';
+  assert.equal(faceButton('Other',0),'');
+  pads[0].connected=false;
+  assert.equal(faceButton('',2),'□');
+  assert.equal(faceButton('',4),'');
+  navigator.getGamepads=()=>{throw Error('unavailable')};
+  assert.equal(faceButton('Adapter',0),'');
+});
