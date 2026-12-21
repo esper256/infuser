@@ -71,7 +71,7 @@ try {
       await main.getByRole('button',{name:'About Sun Vault',exact:true}).click();
       const dialog=main.getByRole('dialog',{name:'Sun Vault',exact:true});
       await dialog.getByLabel('Play options for Sun Vault',{exact:true}).click();
-      await dialog.getByRole('button',{name:'Join River',exact:true}).click();
+      await dialog.locator('.play-menu-items').getByRole('button',{name:'Join River',exact:true}).click();
     }else{
       await main.locator('#visible-games').getByRole('button',{name:'Play',exact:true}).click();
     }
@@ -89,8 +89,27 @@ try {
   await river.getByText('Deck saved',{exact:true}).waitFor();
   await river.locator('#create').click();
   await river.getByText('Waiting for your rival').waitFor();
+  const advertised=async frame=>{
+    const id=await frame.evaluate(()=>sessionStorage.getItem('table'));
+    await until(()=>frame.evaluate(async id=>{
+      const {presence}=await import('/_infuser/sdk/v1.js');
+      return (await presence.get()).sessions.some(s=>s.id===id&&s.joinable&&s.players.length);
+    },id),'exact table advertised');
+    return id;
+  };
+  const first=await advertised(river);
   const sky=await launch('sky',a,true);
+  assert.equal(await sky.evaluate(()=>sessionStorage.getItem('table')),first);
   await river.getByText('Choose a card').waitFor();
+  const river2=await launch('river',a);
+  await river2.locator('#create').click();
+  await river2.getByText('Waiting for your rival').waitFor();
+  const second=await advertised(river2);
+  assert.notEqual(first,second);
+  const sky2=await launch('sky',a);
+  await sky2.locator('#browse').click();
+  await sky2.locator(`#friends button[data-room="${second}"]`).click();
+  for(const f of [river2,sky2])await f.getByText('Choose a card').waitFor();
   console.log('PASS HTTPS upload, registered server, Library and exact Join Friend');
   // A valid health endpoint alone must never permit gameplay.
   await run('cc',['-static','-o',join(project,'server-dist/duel'),'tests/fixtures/executable/health_only.c']);
@@ -102,11 +121,17 @@ try {
   assert.notEqual(a,b);
   assert.equal((await build(b)).publication_state,'queued');
   assert.equal((await build(a)).publication_state,'published');
-  for(const frame of [river,sky])await frame.locator('#hand button').first().click();
-  for(const frame of [river,sky])await frame.locator('#history').filter({hasText:/vs/}).waitFor();
-  for(const frame of [river,sky]){
-    await frame.locator('#leave').click();
-    await frame.locator('#solo').waitFor();
+  for(const pair of [[river,sky],[river2,sky2]]){
+    assert.equal((await build(b)).publication_state,'queued');
+    for(let remaining=2;remaining>=0;remaining--){
+      await Promise.all(pair.map(frame=>frame.locator('#hand button').first().click()));
+      for(const frame of pair)await frame.waitForFunction(n=>document.querySelectorAll('#hand button').length===n,remaining);
+    }
+    for(const frame of pair){
+      await frame.getByText('Draw',{exact:true}).waitFor();
+      await frame.locator('#leave').click();
+      await frame.locator('#solo').waitFor();
+    }
   }
   await until(async()=>(await build(b)).publication_state==='published','paired activation');
   assert.equal((await build(a)).publication_state,'retained');

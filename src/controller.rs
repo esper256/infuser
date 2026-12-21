@@ -203,6 +203,7 @@ impl Controller {
         if state.1.games.get(id).is_some_and(|i| {
             i.attempt == attempt
                 && i.phase == Phase::Starting
+                && now() < i.started.saturating_add(i.spec.startup_seconds)
                 && i.spec.network == crate::config::NetworkPolicy::Isolated
         }) {
             self.reported
@@ -706,5 +707,42 @@ impl Drop for Controller {
         for task in self.operations.get_mut().unwrap().values() {
             task.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_or_retired_reports_cannot_admit_a_server_between_ticks() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg: Config = toml::from_str(&format!("[controller]\nstate_dir={:?}", dir.path()))?;
+        let engine = Arc::new(crate::docker::Docker {
+            settings: cfg.controller.clone(),
+        });
+        let controller = Controller::open(cfg, engine)?;
+        let mut game: crate::config::Game = serde_json::from_value(json!({
+            "image":format!("sha256:{}","b".repeat(64)),"container_port":8080,"web":true,"startup_seconds":10
+        }))?;
+        game.network = crate::config::NetworkPolicy::Isolated;
+        controller.register("duel", game)?;
+        let time = now();
+        controller.acquire("duel", "one", time - 10)?;
+        let attempt = controller.snapshot().games["duel"].attempt.clone();
+        controller.session_reported("duel", &attempt);
+        assert!(controller.reported.lock().unwrap().is_empty());
+        controller.mutate(|s| {
+            s.games.get_mut("duel").unwrap().started = time;
+            Ok(())
+        })?;
+        controller.session_reported("duel", "retired");
+        assert!(controller.reported.lock().unwrap().is_empty());
+        controller.session_reported("duel", &attempt);
+        assert_eq!(
+            controller.reported.lock().unwrap().get("duel"),
+            Some(&attempt)
+        );
+        Ok(())
     }
 }
