@@ -87,6 +87,9 @@ impl Docker {
         instance: &Instance,
         owner: &str,
     ) -> Result<Option<Value>> {
+        if instance.spec.network == crate::config::NetworkPolicy::Isolated {
+            return Ok(None);
+        }
         let Some(object) = self.object("container", &instance.name).await? else {
             return Ok(None);
         };

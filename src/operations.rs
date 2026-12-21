@@ -296,7 +296,10 @@ fn strict_idle(p: &Platform, force: bool) -> anyhow::Result<bool> {
     let state = p.controller.snapshot();
     let data = p.db.read()?;
     let busy = state.build_reservation.is_some()
-        || data.server_builds.values().any(|job| job.active())
+        || data
+            .server_builds
+            .values()
+            .any(|job| job.active() && !job.blocked(&p.controller.config))
         || (!force
             && (state.games.values().any(|game| game.reserved())
                 || data

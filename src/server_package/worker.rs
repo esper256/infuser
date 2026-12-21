@@ -196,7 +196,7 @@ impl DockerWorker {
             .context("managed Node packaging is disabled")?;
         let base = configuration
             .images
-            .get(&recipe.node_major.to_string())
+            .get(&recipe.node_version()?.to_string())
             .context("Node runtime unavailable")?
             .clone();
         let image = self
@@ -348,7 +348,7 @@ impl DockerWorker {
                 &base,
                 "node",
                 "/input/install.mjs",
-                &recipe.node_major.to_string(),
+                &recipe.node_version()?.to_string(),
             ],
             30,
         )

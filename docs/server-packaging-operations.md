@@ -34,3 +34,13 @@ when rolling back: older binaries cannot safely manage unfinished source jobs.
 npm's [offline and script settings](https://docs.npmjs.com/cli/using-npm/config/)
 and Docker's [runtime isolation options](https://docs.docker.com/reference/cli/docker/container/run/)
 describe these container settings.
+
+## Restoring a packaging queue
+
+The snapshot lists runnable images in `images` and the exact base digests
+referenced by sealed inputs and retained artifacts in `recipe_bases`.
+Restore the image archive and re-stage required bases separately. Keep the
+reader that understands every stored recipe when rolling back. This reader
+recognizes executable jobs but cannot start or accept them. Queued work with
+an unavailable recipe stays sealed and reports `blocked` in the job response.
+Other available recipes can run and host maintenance can proceed.

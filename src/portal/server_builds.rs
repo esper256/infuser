@@ -148,7 +148,7 @@ impl Platform {
         let Some((key, job)) = data
             .server_builds
             .iter()
-            .find(|(_, j)| j.state == Phase::Queued)
+            .find(|(_, j)| j.state == Phase::Queued && !j.blocked(self.config()))
             .map(|(k, j)| (k.clone(), j.clone()))
         else {
             return Ok(());
@@ -241,6 +241,13 @@ impl Platform {
     }
 }
 
+fn job_status(job: &package::Job, config: &Config) -> Response {
+    let mut result = json!(job);
+    if job.blocked(config) {
+        result["blocked"] = json!("The sealed server recipe is unavailable on this host.");
+    }
+    reply(result)
+}
 pub(super) async fn status(
     State(p): State<Platform>,
     Path((app, build)): Path<(String, String)>,
@@ -252,7 +259,7 @@ pub(super) async fn status(
         .server_builds
         .get(&build_key(&app, &build))
         .ok_or_else(|| fault(404, "build has no managed server recipe"))?;
-    Ok(reply(json!(job)))
+    Ok(job_status(job, p.config()))
 }
 pub(super) async fn upload(
     State(p): State<Platform>,
@@ -283,7 +290,6 @@ pub(super) async fn upload(
         let _mutation = mutation;
         let key = build_key(&app, &build);
         let target = p.server_source(&key).join(&path);
-        std::fs::create_dir_all(target.parent().unwrap())?;
         let _guard = p.publishing.lock().unwrap();
         let key = build_key(&app, &build);
         let data = p.db.catalog()?;
@@ -298,6 +304,7 @@ pub(super) async fn upload(
                 "server build inputs are sealed; upload a new build to change them"
             )
         );
+        ensure!(job.seal.is_none() && job.recipe.node_version().is_ok(),fault(422,"server upload needs a compatible worker"));
         let prior = job.files.get(&path).copied().unwrap_or(0);
         let size = staged.bytes;
         ensure!(
@@ -320,6 +327,7 @@ pub(super) async fn upload(
             fault(507, "installation content budget is full; remove an unused build or wait for eligible storage cleanup")
         );
         p.ensure_publish_disk(size.saturating_mul(2))?;
+        std::fs::create_dir_all(target.parent().unwrap())?;
         std::fs::rename(staged.file.path(), &target)?;
         std::fs::File::open(target.parent().unwrap())?.sync_all()?;
         p.db.record_server_build_file(&key, path.clone(), size)?;
@@ -348,6 +356,10 @@ pub(super) async fn start(
             fault(404, "build was removed")
         );
         if matches!(job.state, Phase::Uploading | Phase::Failed) {
+            ensure!(
+                job.seal.is_none(),
+                fault(422, "sealed recipe needs a compatible worker")
+            );
             job.recipe
                 .validate(p.config())
                 .map_err(|e| fault(422, &e.to_string()))?;
@@ -386,7 +398,7 @@ pub(super) async fn start(
         }
         let updated = p.db.catalog()?;
         let job = &updated.server_builds[&key];
-        let mut response = reply(json!(job));
+        let mut response = job_status(job, p.config());
         if job.state != Phase::Ready {
             *response.status_mut() = StatusCode::ACCEPTED;
         }

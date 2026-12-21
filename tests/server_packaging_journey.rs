@@ -232,7 +232,73 @@ async fn sealing_capacity_retries_recovery_and_pair_activation() -> Result<()> {
             .status()
             .is_client_error()
     );
+    // A restored, unavailable recipe sorts ahead of the Node job. It must
+    // remain sealed without consuming the only worker slot.
+    let paused = "/api/publisher/apps/pond/builds/aaa";
+    p.db.edit(|data| {
+        let mut job = server_package::Job::new(serde_json::from_value(json!({
+            "runtime":"executable","platform":"linux-x86_64","entry":"duel"
+        }))?);
+        assert!(job.recipe.validate(&cfg).is_err());
+        job.state = Phase::Queued;
+        job.seal = Some(server_package::Seal {
+            base_image: format!("sha256:{}", "b".repeat(64)),
+            recipe_version: 1,
+            sha256: BTreeMap::from([("duel".into(), platform::hash("duel"))]),
+        });
+        job.files.insert("duel".into(), 4);
+        data.server_builds.insert("pond/aaa".into(), job);
+        data.builds
+            .insert("pond/aaa".into(), data.builds["pond/one"].clone());
+        Ok(())
+    })?;
+    let blocked = api.job(paused).await?;
+    assert_eq!(blocked["state"], "queued");
+    assert!(blocked["blocked"].is_string());
     p.packaging_step().await?;
+    assert_eq!(api.job(paused).await?, blocked);
+    let image = format!("sha256:{}", "c".repeat(64));
+    let manifest = p.db.edit(|data| {
+        let job = data.server_builds.get_mut("pond/aaa").unwrap();
+        job.state = Phase::Ready;
+        job.artifact = Some(server_package::Artifact {
+            image: image.clone(),
+            image_bytes: 1024,
+            base_image: job.seal.as_ref().unwrap().base_image.clone(),
+            lock_sha256: String::new(),
+            recipe_version: 1,
+        });
+        let b = data.builds.get_mut("pond/aaa").unwrap();
+        b.server = Some(job.recipe.game(image.clone()));
+        Ok(b.manifest.clone())
+    })?;
+    assert_eq!(
+        api.call("POST", &format!("{paused}/publish"))
+            .send()
+            .await?
+            .status(),
+        422
+    );
+    assert_eq!(
+        api.call("PUT", &format!("{paused}/server/files/extra/entry"))
+            .body("data")
+            .send()
+            .await?
+            .status(),
+        409
+    );
+    assert!(!root.path().join("server-sources/pond/aaa/extra").exists());
+    for (network, status) in [("internet", 409), ("isolated", 422)] {
+        let response = api.call("PUT","/api/publisher/apps/pond/builds/manual")
+            .json(&json!({"manifest":manifest,"server":{"image":image,"network":network,"container_port":8080,"web":true,"memory_mb":128,"cpu_millis":250}}))
+            .send().await?;
+        assert_eq!(response.status(), status, "{}", response.text().await?);
+    }
+    p.db.edit(|data| {
+        data.server_builds.remove("pond/aaa");
+        data.builds.remove("pond/aaa");
+        Ok(())
+    })?;
     assert_eq!(worker.builds.load(Ordering::SeqCst), 1);
     assert_eq!(api.job(&first).await?["state"], "ready");
     assert_eq!(
