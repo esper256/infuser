@@ -127,6 +127,12 @@ try {
   assert.notEqual(a,b);
   assert.equal((await build(b)).publication_state,'queued');
   assert.equal((await build(a)).publication_state,'published');
+  const navigated=river.page().waitForEvent('framenavigated',f=>f===river);
+  await river.evaluate(()=>location.reload());
+  await navigated;
+  await river.locator('#resume').click();
+  await river.getByText('Choose a card').waitFor();
+  assert.equal(await river.evaluate(()=>sessionStorage.getItem('table')),first);
   for(const pair of [[river,sky],[river2,sky2]]){
     assert.equal((await build(b)).publication_state,'queued');
     for(let remaining=2;remaining>=0;remaining--){

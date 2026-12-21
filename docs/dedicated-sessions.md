@@ -199,7 +199,10 @@ unless the game has its own persistent recovery mechanism.
 
 A published update queues behind the active client/server pair. The helper sees
 `draining`; new runs and joins are rejected, existing runs and bounded resumes
-continue. When runs finish and the server stops, Infuser activates the update.
+continue. On an unexpected disconnect Infuser protects the original launch's
+30-second reconnect window even on hosts with short leases. During drain,
+repeating `runtime.acquire()` only checks an existing lease. A successful
+connection resumes renewal. When runs finish and the server stops, Infuser activates the update.
 An old title screen must reopen from the Library to use the new backend. Do not
 make a gameplay session immortal merely because a title-screen tab remains open.
 

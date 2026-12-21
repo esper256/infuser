@@ -443,7 +443,26 @@ pub(super) async fn socket(
             tracing::info!(app_id = %attempt.identity.app_id, build_id = %attempt.identity.build_id,
                 instance_id = %attempt.identity.instance_id, connection_id = %id,
                 "managed connection established");
-            if let Err(code) = proxy(client, upstream, &p, &h, &attempt, pipe.is_some()).await {
+            let outcome = proxy(client, upstream, &p, &h, &attempt, pipe.is_some()).await;
+            if matches!(
+                outcome,
+                Ok(End::Interrupted) | Err("connection_lost" | "connection_timeout")
+            ) {
+                let lost_at = now();
+                let _lock = p.publishing.lock().unwrap();
+                if validate(&p, &h, &attempt).is_ok()
+                    && p.connections
+                        .lock()
+                        .unwrap()
+                        .0
+                        .get(&id)
+                        .is_some_and(|a| a.state == ConnectionState::Connected)
+                    && let Err(error) = p.controller.protect_disconnect(&attempt, lost_at)
+                {
+                    tracing::warn!(%error,"could not preserve the reconnect window");
+                }
+            }
+            if let Err(code) = outcome {
                 guard.fail(code);
             }
             drop(pipe);
@@ -452,6 +471,10 @@ pub(super) async fn socket(
         .into_response())
 }
 
+enum End {
+    Left,
+    Interrupted,
+}
 async fn proxy(
     mut client: WebSocket,
     mut upstream: Backend,
@@ -459,11 +482,13 @@ async fn proxy(
     h: &HeaderMap,
     attempt: &Attempt,
     piped: bool,
-) -> std::result::Result<(), &'static str> {
+) -> std::result::Result<End, &'static str> {
     let mut check_at = Instant::now();
     let mut last_pong = Instant::now();
     let mut last_upstream = Instant::now();
-    let mut renewed = Instant::now();
+    // Start a full lease only once both upgrades and admission succeeded.
+    let mut renewed: Option<Instant> = None;
+    let renewal = Duration::from_secs((p.config().controller.lease_seconds / 3).min(15));
     loop {
         // Check deadlines between frames; a busy sender cannot starve access checks.
         // Leave the two data directions unbiased so neither can starve the other.
@@ -503,10 +528,10 @@ async fn proxy(
                     return Err("session_ended");
                 }
                 drop(directory);
-                // Renew only the same validated launch/lease under this lock.
-                if renewed.elapsed() >= Duration::from_secs(15)
-                    && last_pong.elapsed() < Duration::from_secs(10)
-                {
+                // Keep short leases alive until the liveness deadline above.
+                // Otherwise a silent network loss can expire a lease before
+                // we detect the disconnect and protect the reservation.
+                if renewed.is_none_or(|t| t.elapsed() >= renewal) {
                     p.refresh_locked(&attempt.identity.launch_id)
                         .map_err(|_| "authorization_ended")?;
                     let (_, launch) = allowed(p, h).map_err(|_| "authorization_ended")?;
@@ -519,7 +544,7 @@ async fn proxy(
                             now(),
                         )
                         .map_err(|_| "authorization_ended")?;
-                    renewed = Instant::now();
+                    renewed = Some(Instant::now());
                 }
             }
             timeout(
@@ -548,6 +573,7 @@ async fn proxy(
                     Message::Pong(_) => {last_pong = Instant::now(); continue;},
                     Message::Ping(_) => continue,
                     Message::Close(v) => {
+                        let end=if v.as_ref().is_some_and(|f|f.code==1000){End::Left}else{End::Interrupted};
                         let close = v.map(|v| tokio_tungstenite::tungstenite::protocol::CloseFrame {code:v.code.into(), reason:v.reason.to_string().into()});
                         let _ = timeout(Duration::from_secs(3), async {
                             upstream.send(Upstream::Close(close)).await?;
@@ -560,7 +586,7 @@ async fn proxy(
                             }
                             Ok::<_,tokio_tungstenite::tungstenite::Error>(())
                         }).await;
-                        return Ok(());
+                        return Ok(end);
                     },
                 };
                 timeout(Duration::from_secs(3), upstream.send(frame)).await.map_err(|_| "connection_timeout")?.map_err(|_| "connection_lost")?;
@@ -574,7 +600,7 @@ async fn proxy(
                     Upstream::Close(v) => {
                         let close = v.map(|v| axum::extract::ws::CloseFrame {code:v.code.into(), reason:v.reason.to_string().into()});
                         let _ = timeout(Duration::from_secs(3), client.send(Message::Close(close))).await;
-                        return Ok(());
+                        return Ok(End::Left);
                     },
                     _ => continue,
                 };
