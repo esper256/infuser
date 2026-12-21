@@ -68,7 +68,7 @@ INFUSER_TOUCH=1 node tests/library_detail_journey.mjs
 node tests/library_art_journey.mjs
 node tests/profile_appearance_journey.mjs
 node tests/chat_emoji_journey.mjs
-node tests/thanksgiving_journey.mjs
+node tests/thanksgiving_journey.mjs  # Both Thanksgiving and Infusemas
 ```
 
 Compare computed styles and bounding boxes for unintended layout changes.

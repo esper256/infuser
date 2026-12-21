@@ -115,7 +115,10 @@ function layoutTagRows(){
     fitTagRow(row,state);
   }
 }
-window.addEventListener('infuser-theme-change',()=>requestAnimationFrame(()=>{layoutTagRows();if(library)renderGames();}));
+window.addEventListener('infuser-theme-change',()=>{
+  if(window.InfuserThemes.current!=='infusemas')document.querySelector('.sleigh-ride')?.remove();
+  requestAnimationFrame(()=>{layoutTagRows();if(library)renderGames();});
+});
 window.addEventListener('resize',()=>{for(const {close} of tagRows.values())close();layoutTagRows();});
 window.addEventListener('scroll',()=>{for(const {close} of tagRows.values())close();},{passive:true});
 document.fonts.ready.then(()=>{for(const state of tagRows.values())state.layoutKey=null;layoutTagRows();});
@@ -1058,7 +1061,10 @@ function syncRecentMotion(){
 }
 $('recent-toggle').addEventListener('animationend',event=>{if(event.animationName==='recent-wiggle')$('recent-toggle').classList.remove('wiggling');});
 reactionMotion.addEventListener('change',syncRecentMotion);
-document.addEventListener('visibilitychange',syncRecentMotion);
+document.addEventListener('visibilitychange',()=>{
+  syncRecentMotion();
+  if(document.hidden)document.querySelector('.sleigh-ride')?.remove();
+});
 function recentAge(at,now=Date.now()/1000){
   const seconds=Math.max(0,now-at);
   if(seconds<45)return 'just now';
@@ -1740,7 +1746,7 @@ function setupUserSettings(signOut){
   }
   const appearanceScope=el('p','Saved for this group across your devices.','quiet settings-scope');appearanceScope.id='settings-appearance-scope';
   const themeLabel=el('label','Theme','settings-field'),themeSelect=el('select');themeSelect.id='theme-picker';
-  for(const theme of themes.catalog.filter(theme=>theme.status!=='retired')){
+  for(const theme of themes.catalog.filter(theme=>theme.status!=='retired'&&theme.status!=='seasonal')){
     const option=el('option',theme.name+(theme.status==='preview'?' · Preview':''));option.value=theme.id;themeSelect.append(option);
   }
   themeLabel.append(themeSelect);
@@ -1784,11 +1790,14 @@ function setupUserSettings(signOut){
   let renderedSchemeTheme='',wasSeasonallyLocked=false;
   function syncAppearance(){
     const activeTheme=themes.current,locked=themes.seasonalLocked;
-    const seasonal=themeSelect.querySelector('option[value="thanksgiving"]');
-    if(locked&&!seasonal){const option=el('option','thankfuser');option.value='thanksgiving';themeSelect.append(option);}
-    if(!locked&&seasonal)seasonal.remove();
+    const holiday=themes.catalog.find(theme=>theme.status==='seasonal');
+    const seasonal=themeSelect.querySelector('.seasonal');
+    if(seasonal&&seasonal.value!==holiday?.id)seasonal.remove();
+    if(holiday&&seasonal?.value!==holiday.id){
+      const option=el('option',holiday.name,'seasonal');option.value=holiday.id;themeSelect.append(option);
+    }
     themeSelect.disabled=!!me.inspecting||locked;
-    if(locked)appearanceScope.textContent='Happy Thanksgiving! Your usual theme and colors return tomorrow.';
+    if(locked)appearanceScope.textContent=holiday.notice;
     else if(wasSeasonallyLocked)renderAccount();
     wasSeasonallyLocked=locked;
     themeSelect.value=activeTheme;
@@ -2284,10 +2293,51 @@ function turkeyStampede(){
   }
   setTimeout(()=>flock.remove(),3100);
 }
+// Build one short timeline per burst. The compositor plays it without a frame loop.
+function sleighRide(){
+  const ride=el('div',undefined,'reaction-burst sleigh-ride');
+  ride.setAttribute('popover','manual');ride.setAttribute('aria-hidden','true');
+  document.body.append(ride);ride.showPopover();
+  const w=innerWidth,h=innerHeight,size=Math.min(180,w*.27,h*.28),lane=h*.32;
+  const fly=(kind,width,delay,duration,path)=>{
+    const sprite=el('span',undefined,kind);ride.append(sprite);
+    if(width)sprite.style.width=width+'px';
+    const frames=Array.from({length:37},(_,i)=>{
+      const t=i/36,[x,y,angle]=path(t);
+      return {transform:`translate(${x}px,${y}px) rotate(${angle}deg)`,opacity:kind==='present'?Math.min(1,t*15,(1-t)*6):1};
+    });
+    sprite.animate(frames,{delay,duration,fill:'both'});
+  };
+  const cross=t=>-size*1.25+(w+2.5*size)*t;
+  const sleighY=t=>lane+Math.min(h*.095,size*.6)*Math.sin(t*3*Math.PI);
+  for(let i=0;i<3;i++){
+    fly('dasher',size*.67,i*185,1460,t=>{
+      const leap=t*Math.PI*8+i;
+      return [cross(t),lane+(i-1)*size*.57+Math.sin(leap)*size*.26,Math.cos(leap)*17];
+    });
+  }
+  fly('sleigh',size,610,1460,t=>[cross(t),sleighY(t),Math.cos(t*3*Math.PI)*25-6]);
+  // Release from the sack along the flight path, then bounce twice with decreasing height.
+  const count=w<600?6:12;
+  for(let i=0;i<count;i++){
+    const release=(w*(i+1)/(count+1)+size)/(w+2.5*size);
+    const x=cross(release)+size*.2,y=sleighY(release)+size*.15,ground=h-40;
+    const drift=(i%2?1:-1)*Math.min(140,w*.16),spin=i%2?680:-520;
+    fly('present',0,610+1460*release,1190,t=>{
+      const fall=t/.62,bounce=t<.86?(t-.62)/.24:(t-.86)/.14;
+      const height=t<.62?y+(ground-y)*fall*fall-size*(1+i%3*.42)*4*fall*(1-fall)
+        :ground-h*(t<.86?.15:.045)*4*bounce*(1-bounce);
+      return [x+drift*t,height,spin*t];
+    });
+  }
+  fly('straggler',size*.55,2120,940,t=>[cross(t),h*.51+size*.31*Math.sin(9*Math.PI*t),Math.sin(13*Math.PI*t)*22]);
+  setTimeout(()=>ride.remove(),3150);
+}
 function updateConfetti(target){
   document.querySelector('.reaction-burst')?.remove();
   if(!target.isConnected||reactionMotion.matches||document.hidden)return;
-  if(window.InfuserThemes?.seasonalLocked){turkeyStampede();return;}
+  if(window.InfuserThemes?.current==='thanksgiving'){turkeyStampede();return;}
+  if(window.InfuserThemes?.current==='infusemas'){sleighRide();return;}
   const bounds=target.getBoundingClientRect(),x=bounds.left+bounds.width/2,y=bounds.top+bounds.height/2;
   const burst=el('div',undefined,'reaction-burst update-confetti');burst.setAttribute('popover','manual');burst.setAttribute('aria-hidden','true');document.body.append(burst);burst.showPopover();
   const colors=['#ff668a','#ffc857','#62dfb0','#66b8ff','#b38aff','#ff914d'];

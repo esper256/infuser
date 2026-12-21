@@ -2,8 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 const {chromium}=await import(process.env.INFUSER_PLAYWRIGHT||'playwright');
-const root=new URL('../',import.meta.url),out=new URL('.local/thanksgiving/',root);
-await mkdir(out,{recursive:true});
+const root=new URL('../',import.meta.url);
 const browser=await chromium.launch({headless:true,executablePath:process.env.INFUSER_CHROMIUM});
 const original={theme:'nightglass',schemes:{nightglass:'custom'},custom:{nightglass:{primary:'#123456',accent:'#fedcba',secondary:'#89abcd'}}};
 const me={player_id:'self',name:'Alex',avatar:'',avatar_prompt_seen:true,admin:false,profile_count:1,group:{id:'home',name:'Home'},appearance:original,avatars:[]};
@@ -11,15 +10,24 @@ const app={id:'lantern-keep',title:'Lantern Keep',description:'A cozy adventure.
 const csp="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 const appearanceWrites=[];
 try{
+ for(const christmas of [true,false])await checkHoliday(christmas);
+}finally{await browser.close();}
+
+async function checkHoliday(christmas){
+ const theme=christmas?'infusemas':'thanksgiving',brand=christmas?'infusemas':'thankfuser';
+ const burst=christmas?'.sleigh-ride':'.turkey-stampede';
+ const out=new URL('.local/'+theme+'/',root);
+ await mkdir(out,{recursive:true});
  const context=await browser.newContext({viewport:{width:1280,height:900},timezoneId:'America/Los_Angeles',serviceWorkers:'block'});
  await context.route('https://library.test/**',async route=>{
    const path=new URL(route.request().url()).pathname;
+   if(path==='/art/firefly')return route.fulfill({contentType:'image/webp',body:await readFile(new URL('docs/design-explorations/card-art-guide/firefly-drift.webp',root))});
    if(path==='/api/me')return route.fulfill({json:me});
    if(path==='/api/profile/appearance'){
      if(route.request().method()==='PUT')appearanceWrites.push(route.request().postDataJSON());
      return route.fulfill({json:{appearance:me.appearance}});
    }
-   if(path==='/api/library')return route.fulfill({json:{apps:[app],friends:[{id:'self',name:'Alex',status:'active'}],tags:[{id:'cozy',label:'Cozy',count:1}]}});
+   if(path==='/api/library')return route.fulfill({json:{apps:[christmas?{...app,title:'Firefly Drift',card_art_url:'/art/firefly'}:app],friends:[{id:'self',name:'Alex',status:'active'}],tags:[{id:'cozy',label:'Cozy',count:1}]}});
    if(path==='/api/chat')return route.fulfill({json:{messages:[]}});
    if(path==='/api/voice')return route.fulfill({json:{configured:false,available:false,participants:[],self:null,settings:{}}});
    if(path==='/api/visits')return route.fulfill({json:{enabled:false}});
@@ -30,7 +38,7 @@ try{
      try{
        let body=await readFile(new URL(file,root));
        if(file==='web/clubhouse.js')body=body.toString()+'\nwindow.testHolidayConfetti=updateConfetti;';
-       const type=file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':file.endsWith('.svg')?'image/svg+xml':file.endsWith('.woff2')?'font/woff2':'text/html';
+       const type=file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.webp')?'image/webp':file.endsWith('.png')?'image/png':file.endsWith('.svg')?'image/svg+xml':file.endsWith('.woff2')?'font/woff2':'text/html';
        return route.fulfill({body,contentType:type,headers:{'Content-Security-Policy':csp}});
      }catch{}
    }
@@ -38,14 +46,30 @@ try{
  });
  const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.addInitScript(()=>{window.cspViolations=[];document.addEventListener('securitypolicyviolation',event=>cspViolations.push(event.violatedDirective));});
- await page.clock.setFixedTime(new Date('2026-11-26T12:00:00-08:00'));
+ await page.clock.setFixedTime(new Date(christmas?'2026-12-24T12:00:00-08:00':'2026-11-26T12:00:00-08:00'));
  await page.goto('https://library.test/library');await page.locator('#account-trigger').waitFor();await page.locator('.game-open').waitFor();
- assert.equal(await page.evaluate(()=>InfuserThemes.current),'thanksgiving');
+ assert.equal(await page.evaluate(()=>InfuserThemes.current),theme);
  assert.deepEqual(await page.evaluate(()=>InfuserThemes.snapshot()),original);
- assert.equal(await page.locator('.brand-wordmark').getAttribute('aria-label'),'thankfuser Library');
+ assert.equal(await page.locator('.brand-wordmark').getAttribute('aria-label'),brand+' Library');
  await page.locator('.brand-icon').evaluate(img=>img.decode());
- assert((await page.locator('.brand-icon').getAttribute('src')).endsWith('/thanksgiving/turkey.png'));
- assert.equal(await page.locator('.thankfuser-wordmark').innerText(),'thankfuser');
+ assert((await page.locator('.brand-icon').getAttribute('src')).endsWith(christmas?'/infusemas/reindeer.webp':'/thanksgiving/turkey.png'));
+ assert.equal(await page.locator('.'+brand+'-wordmark').innerText(),brand);
+ if(christmas){
+   const snow=()=>page.evaluate(()=>getComputedStyle(document.body,'::before').animationName);
+   assert.equal(await snow(),'flurry');
+   await page.emulateMedia({reducedMotion:'reduce'});
+   assert.equal(await snow(),'none');
+   await page.emulateMedia({reducedMotion:'no-preference'});
+   await page.evaluate(()=>{
+     Object.defineProperty(document,'hidden',{configurable:true,value:true});
+     document.dispatchEvent(new Event('visibilitychange'));
+     testHolidayConfetti(document.querySelector('.game-open'));
+   });
+   assert.equal(await page.locator('.reaction-burst').count(),0);
+   assert.equal(await page.evaluate(()=>getComputedStyle(document.body,'::before').animationPlayState),'paused');
+   await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
+   await page.locator('.game-art.has-game-art').first().waitFor();
+ }
  async function checkWarmContrast(selector,background){
    const nodes=page.locator(selector);assert(await nodes.count()>0,selector+' is rendered');
    for(const node of await nodes.all()){
@@ -62,18 +86,18 @@ try{
    }
  }
  await page.locator('#recent-toggle').click();assert(await page.locator('#activity').isVisible());
- for(const selector of ['#feed .feed-row','#feed .feed-row small','#feed .feed-row p'])await checkWarmContrast(selector,['rgb(54, 37, 28)','rgb(66, 45, 32)']);
+ for(const selector of ['#feed .feed-row','#feed .feed-row small','#feed .feed-row p'])await checkWarmContrast(selector,christmas?['rgb(18, 49, 43)','rgb(27, 64, 54)']:['rgb(54, 37, 28)','rgb(66, 45, 32)']);
  await page.locator('#close-recent').click();
  await page.locator('.game-open').click();await page.locator('#game-detail').waitFor();
- for(const selector of ['.detail-star-btn','.reaction-choice','.feedback-bubble'])await checkWarmContrast(selector,'rgb(67, 48, 39)');
+ for(const selector of ['.detail-star-btn','.reaction-choice','.feedback-bubble'])await checkWarmContrast(selector,christmas?'rgb(33, 70, 59)':'rgb(67, 48, 39)');
  await page.locator('#close-game-detail').click();
  const saved=await page.evaluate(()=>localStorage.getItem('infuser.appearance.self'));
  await page.locator('#account-trigger').click();await page.locator('#open-settings').click();
  assert(await page.locator('#theme-scheme-group').isHidden(),'holiday cannot edit saved color schemes');
- assert(await page.locator('#theme-picker').isDisabled());assert.equal(await page.locator('#theme-picker').inputValue(),'thanksgiving');
- assert(await page.getByText('Happy Thanksgiving! Your usual theme and colors return tomorrow.').isVisible());
+ assert(await page.locator('#theme-picker').isDisabled());assert.equal(await page.locator('#theme-picker').inputValue(),theme);
+ assert(await page.getByText(christmas?'Merry Infusemas! Your usual theme and colors return December 26.':'Happy Thanksgiving! Your usual theme and colors return tomorrow.').isVisible());
  await page.evaluate(async()=>{await InfuserThemes.select('castle-keep');InfuserThemes.setCustomColors({primary:'#ffffff'});InfuserThemes.resetCustomColors();});
- assert.equal(await page.evaluate(()=>InfuserThemes.current),'thanksgiving');
+ assert.equal(await page.evaluate(()=>InfuserThemes.current),theme);
  assert.deepEqual(await page.evaluate(()=>InfuserThemes.snapshot()),original);
  await page.locator('#close-settings').click();
  for(const width of [1280,390,320]){
@@ -81,38 +105,45 @@ try{
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no holiday horizontal overflow at '+width);
    await page.screenshot({path:new URL('library-'+width+'.png',out).pathname});
    await page.evaluate(()=>testHolidayConfetti(document.querySelector('.game-open')));
-   const flock=page.locator('.turkey-stampede');await flock.waitFor();
+   const effect=page.locator(burst);await effect.waitFor();
    assert.equal(await page.locator('.update-confetti').count(),0);
-   assert.equal(await flock.getAttribute('aria-hidden'),'true');
-   assert.equal(await flock.evaluate(el=>getComputedStyle(el).pointerEvents),'none');
-   assert.equal(await flock.locator('.stampede-turkey').count(),width<600?12:20);
-   // Await an actual animation phase, not a sleep, to inspect the stampede mid-flight.
-   await page.waitForFunction(()=>document.querySelector('.stampede-turkey')?.getAnimations()[0]?.currentTime>650);
-   await page.screenshot({path:new URL('flock-'+width+'.png',out).pathname});
-   await flock.waitFor({state:'detached'});
+   assert.equal(await effect.getAttribute('aria-hidden'),'true');
+   assert.equal(await effect.evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+   if(christmas){
+     assert.equal(await effect.locator('.dasher').count(),3);
+     assert.equal(await effect.locator('.present').count(),width<600?6:12);
+     assert.equal(await effect.locator('.straggler').count(),1);
+     assert.equal(await page.locator('.turkey-stampede').count(),0);
+     await page.waitForFunction(()=>document.querySelector('.sleigh')?.getAnimations()[0]?.currentTime>1250);
+   }else{
+     assert.equal(await effect.locator('.stampede-turkey').count(),width<600?12:20);
+     await page.waitForFunction(()=>document.querySelector('.stampede-turkey')?.getAnimations()[0]?.currentTime>650);
+   }
+   await page.screenshot({path:new URL('burst-'+width+'.png',out).pathname});
+   await effect.waitFor({state:'detached'});
    assert.equal(await page.locator('.reaction-burst').count(),0);
  }
  await page.emulateMedia({reducedMotion:'reduce'});
  await page.evaluate(()=>testHolidayConfetti(document.querySelector('.game-open')));
- assert.equal(await page.locator('.reaction-burst').count(),0,'reduced motion suppresses the flock');
+ assert.equal(await page.locator('.reaction-burst').count(),0,'reduced motion suppresses the holiday effect');
  await page.emulateMedia({reducedMotion:'no-preference'});
- // Repeated bursts replace one another rather than accumulating flocks.
+ // Repeated bursts replace one another rather than accumulating effects.
  await page.evaluate(()=>{for(let i=0;i<3;i++)testHolidayConfetti(document.querySelector('.game-open'));});
- assert.equal(await page.locator('.turkey-stampede').count(),1);
- await page.locator('.turkey-stampede').waitFor({state:'detached'});
+ assert.equal(await page.locator(burst).count(),1);
+ await page.locator(burst).waitFor({state:'detached'});
  assert.equal(await page.evaluate(()=>localStorage.getItem('infuser.appearance.self')),saved);
  assert.deepEqual(appearanceWrites,[],'holiday never saves an appearance');
- await page.clock.setFixedTime(new Date('2026-11-27T00:00:01-08:00'));await page.evaluate(()=>InfuserThemes.refreshSeason());
+ await page.clock.setFixedTime(new Date(christmas?'2026-12-26T00:00:01-08:00':'2026-11-27T00:00:01-08:00'));await page.evaluate(()=>InfuserThemes.refreshSeason());
  assert.equal(await page.evaluate(()=>InfuserThemes.current),'nightglass');
  assert.equal(await page.evaluate(()=>InfuserThemes.currentScheme),'custom');
  assert.deepEqual(await page.evaluate(()=>InfuserThemes.snapshot()),original);
- assert.equal(await page.evaluate(()=>InfuserThemes.catalog.some(t=>t.id==='thanksgiving')),false);
+ assert.equal(await page.evaluate(()=>InfuserThemes.catalog.some(t=>t.status==='seasonal')),false);
  assert((await page.locator('.brand-icon').getAttribute('src')).startsWith('data:'));
  await page.locator('#account-trigger').click();await page.locator('#open-settings').click();
  assert.equal(await page.locator('#settings-appearance-scope').innerText(),'Saved for Home across your devices.');
- assert(await page.locator('#theme-picker').isEnabled());assert.equal(await page.locator('#theme-picker option[value=thanksgiving]').count(),0);await page.locator('#close-settings').click();
+ assert(await page.locator('#theme-picker').isEnabled());assert.equal(await page.locator('#theme-picker option[value='+theme+']').count(),0);await page.locator('#close-settings').click();
  await page.evaluate(()=>testHolidayConfetti(document.querySelector('.game-open')));
- await page.locator('.update-confetti').waitFor();assert.equal(await page.locator('.turkey-stampede').count(),0);
+ await page.locator('.update-confetti').waitFor();assert.equal(await page.locator(burst).count(),0);
  await page.locator('.update-confetti').waitFor({state:'detached'});
  assert.deepEqual(await page.evaluate(()=>cspViolations),[]);
  // Reload outside the holiday cannot preserve the temporary choice.
@@ -121,15 +152,19 @@ try{
  assert.deepEqual(await page.evaluate(()=>cspViolations),[]);assert.deepEqual(errors,[]);
  // The production midnight timeout enters and exits without a reload or manual refresh.
  const rollover=await context.newPage();
- await rollover.clock.install({time:new Date('2026-11-25T23:59:59-08:00')});
+ await rollover.clock.install({time:new Date(christmas?'2026-12-23T23:59:00-08:00':'2026-11-25T23:59:00-08:00')});
  await rollover.goto('https://library.test/library');await rollover.locator('#account-trigger').waitFor();
  assert.equal(await rollover.evaluate(()=>InfuserThemes.current),'nightglass');
- await rollover.clock.fastForward(1200);
- await rollover.waitForFunction(()=>InfuserThemes.current==='thanksgiving');
+ await rollover.clock.fastForward(61000);
+ await rollover.waitForFunction(id=>InfuserThemes.current===id,theme);
+ if(christmas){
+   await rollover.clock.fastForward(86400000);
+   assert.equal(await rollover.evaluate(()=>InfuserThemes.current),theme);
+ }
  await rollover.clock.fastForward(86400000);
  await rollover.waitForFunction(()=>InfuserThemes.current==='nightglass');
  assert.deepEqual(await rollover.evaluate(()=>InfuserThemes.snapshot()),original);
  assert.deepEqual(appearanceWrites,[]);
  await context.close();
- console.log('PASS: Thanksgiving brand, forced theme, saved custom appearance, all widths, Recently, flock cleanup/reduced motion, next-day restoration and production CSP.');
-}finally{await browser.close();}
+ console.log('PASS',brand,'branding, saved appearance, Recently, burst cleanup, reduced motion, midnight changes and CSP');
+}
