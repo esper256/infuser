@@ -5,7 +5,7 @@ import {assertV1} from './sdk_v1_contract.mjs';
 // Run the same game with a preview host, a dormant provider and a live one.
 export async function pilot({mode,open,transport,memberHeaders,json}) {
   const post = data => ({method:'POST',headers:memberHeaders,body:JSON.stringify(data)});
-  if(mode==='before-require'||mode==='require')return requireJourney({mode,open,transport,json,post,memberHeaders});
+  if(mode==='before-require'||mode==='require'||mode==='require_web_v1')return requireJourney({mode,open,transport,json,post,memberHeaders});
   const {app_id,setup_code,recommended_sdk_target,required_sdk_target} = await json('/api/my-games',post({title:'Pilot Race'}));
   const {token} = await json('/api/publisher/claim',post({app_id,token:setup_code.slice('infuser_setup_'.length)}));
   const headers = {Host:memberHeaders.Host, Authorization:'Bearer '+token, 'Content-Type':'application/json'};
@@ -250,9 +250,12 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
   const client=({app_id,token})=>{
     const headers={Host:memberHeaders.Host,Authorization:'Bearer '+token,'Content-Type':'application/json'};
     const root='/api/publisher/apps/'+app_id+'/builds/';
-    const stage=async(id,sdk,files=[])=>{
+    const stage=async(id,sdk,files=[],managed=false)=>{
       const manifest={schema_version:1,app_id,title:app_id,play_modes:['solo'],solo_runtime:'client_only',sdk};
-      await json(root+id,{method:'PUT',headers,body:JSON.stringify({manifest})});
+      const server=managed?{image:'sha256:'+'a'.repeat(64),container_port:8080,web:true}:undefined;
+      if(managed)Object.assign(manifest,{solo_runtime:'shared_server',server_start:'on_demand',
+        sessions:{policy:'multiple',max_players_per_session:2}});
+      await json(root+id,{method:'PUT',headers,body:JSON.stringify({manifest,server})});
       await json(root+id+'/files/index.html',{method:'PUT',headers,body:'<!doctype html>Race'});
       for(const file of files)await json(root+id+'/files/'+file,{method:'PUT',headers,body:'test'});
     };
@@ -286,7 +289,24 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
   // stays exact even though the Library now offers the owner an upgrade.
   await fresh.stage('godot',undefined,['run.wasm','run.pck']);
   await fresh.publish('godot',{},422);
+  await fresh.stage('managed',{major:1,api_major:1,required_capabilities:['sessions.v1','connections.websocket.v1']},[],true);
+  await fresh.publish('managed',{},mode==='require_web_v1'?422:200);
+  if(mode==='require'){
+    const game=(await json('/api/library',{headers:memberHeaders})).apps.find(g=>g.id===setup.app_id);
+    assert.equal(game.sdk_update.status,'available');
+    assert.equal(game.sdk_update.required,undefined);
+  }
   await fresh.stage('wasm',undefined,['run.wasm']);
+  if(mode==='require_web_v1'){
+    const caps=await json('/api/publisher/capabilities',{headers:fresh.headers});
+    assert.equal(caps.sdk_contract.required_target,1);
+    assert.equal(caps.sdk_contract.eligibility.required_target_scope,'web_v1');
+    assert.ok(caps.sdk_contract.eligibility.supported.includes('managed_sessions'));
+    await fresh.publish('wasm',{},422);
+    await fresh.stage('target',{target:1},['run.wasm']);
+    await fresh.publish('target');
+    return;
+  }
   await fresh.publish('wasm');
   const wasm=(await json('/api/library',{headers:memberHeaders})).apps.find(g=>g.id===setup.app_id);
   assert.equal(wasm.sdk_update.status,'available');

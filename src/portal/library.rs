@@ -274,7 +274,7 @@ impl View<'_> {
             );
             card["sdk_update"] =
                 crate::sdk_contract::migration(build.manifest.sdk.as_ref(), scope.deferral());
-            if scope.required(p.config().controller.requires_target_1())
+            if scope.required(p.config().controller.sdk_target_1)
                 && card["sdk_update"]["status"] == "available"
             {
                 card["sdk_update"]["required"] = json!(true);

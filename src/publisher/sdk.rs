@@ -100,7 +100,11 @@ fn init(project: &Path, args: &[String]) -> Result<()> {
                 println!("No built Web export found. Check SDK eligibility again after exporting.");
             }
         }
+        let managed = settings.get("sessions").is_some()
+            && authoring_manifest(&settings, "check-game", args)
+                .is_ok_and(|(_, manifest)| manifest.dedicated_sessions());
         let scope = crate::sdk_contract::export_scope(
+            managed,
             !settings["multiplayer"].is_null() || settings["solo_runtime"] == "shared_server",
             files
                 .iter()

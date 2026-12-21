@@ -890,7 +890,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     }
     if parsed.sdk.as_ref().and_then(|sdk| sdk.target).is_none()
         && crate::sdk_contract::target_scope(&parsed, files.iter().map(|(name, _)| name.as_str()))
-            .required(capabilities["sdk_contract"]["required_target"] == 1)
+            .required_by_host(&capabilities["sdk_contract"])
     {
         anyhow::bail!(
             "{} Nothing was uploaded.",

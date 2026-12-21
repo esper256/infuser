@@ -2,7 +2,7 @@
 
 Audience: game authors and their agents.
 
-**Managed Node hosting is implemented. The Node adapter remains in preview.** Use this recipe for plain JavaScript servers using HTTP/WebSocket, including
+[Managed sessions](../dedicated-sessions.md) can target SDK 1.0 when advertised. Use this recipe for plain JavaScript servers using HTTP/WebSocket, including
 Three.js games using `ws`. Keep the game's networking messages and room logic.
 The publisher uploads the client and server together; the author needs no Docker.
 

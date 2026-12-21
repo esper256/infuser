@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub mod catalog;
+use crate::config::TargetRollout;
 use catalog::Features;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -68,6 +69,7 @@ impl TryFrom<Declaration> for Requirement {
 pub(crate) enum TargetScope {
     Original,
     BrowserWasm,
+    ManagedSessions,
     Deferred(&'static str),
 }
 impl TargetScope {
@@ -78,8 +80,26 @@ impl TargetScope {
         }
     }
 
-    pub(crate) fn required(self, require: bool) -> bool {
-        require && self == Self::Original
+    pub(crate) fn required(self, policy: TargetRollout) -> bool {
+        match self {
+            Self::Original => {
+                matches!(policy, TargetRollout::Require | TargetRollout::RequireWebV1)
+            }
+            Self::BrowserWasm | Self::ManagedSessions => policy == TargetRollout::RequireWebV1,
+            Self::Deferred(_) => false,
+        }
+    }
+
+    pub(crate) fn required_by_host(self, contract: &Value) -> bool {
+        let rules = &contract["eligibility"];
+        contract["required_target"] == 1
+            && self.required(
+                if rules["version"] == 1 && rules["required_target_scope"] == "web_v1" {
+                    TargetRollout::RequireWebV1
+                } else {
+                    TargetRollout::Require
+                },
+            )
     }
 }
 
@@ -90,6 +110,7 @@ pub(crate) fn target_scope<'a>(
     files: impl Iterator<Item = &'a str>,
 ) -> TargetScope {
     export_scope(
+        manifest.dedicated_sessions(),
         manifest.multiplayer.is_some()
             || matches!(
                 manifest.solo_runtime,
@@ -100,6 +121,7 @@ pub(crate) fn target_scope<'a>(
 }
 
 pub(crate) fn export_scope<'a>(
+    managed_sessions: bool,
     server_or_multiplayer: bool,
     files: impl Iterator<Item = &'a str>,
 ) -> TargetScope {
@@ -114,7 +136,9 @@ pub(crate) fn export_scope<'a>(
             || path.ends_with(".wasm.gz")
             || path.ends_with(".wasm.br");
     }
-    if server_or_multiplayer {
+    if managed_sessions {
+        TargetScope::ManagedSessions
+    } else if server_or_multiplayer {
         TargetScope::Deferred(MULTIPLAYER_PREVIEW)
     } else if wasm && !godot {
         TargetScope::BrowserWasm
@@ -124,9 +148,8 @@ pub(crate) fn export_scope<'a>(
 }
 
 pub(crate) const NATIVE_PREVIEW: &str = "Keep all exports on the existing SDK until installed Infuser Play is verified for your platforms.";
-pub(crate) const MULTIPLAYER_PREVIEW: &str =
-    "Keep the current SDK until the multiplayer or managed server integration is verified.";
-pub(crate) const TARGET_REQUIRED: &str = "SDK 1.0 is required for new games and updates on this host. Follow docs/sdk-upgrades.md, preserve existing saves and exports, set sdk.target to 1 in infuser.game.json and run infuser sdk check before publishing.";
+pub(crate) const MULTIPLAYER_PREVIEW: &str = "Keep the current SDK for peer hosting or servers outside the managed WebSocket session protocol.";
+pub(crate) const TARGET_REQUIRED: &str = "SDK 1.0 is required for new games and updates on this host. Use the publisher from this host release or newer. Follow docs/sdk-upgrades.md, preserve existing saves and exports, set sdk.target to 1 in infuser.game.json and run infuser sdk check before publishing.";
 
 /// A preview major isn't a behavior target, even when both numbers are 1.
 pub fn migration(sdk: Option<&Requirement>, deferral: Option<&str>) -> Value {
@@ -153,7 +176,7 @@ pub fn migration(sdk: Option<&Requirement>, deferral: Option<&str>) -> Value {
 }
 
 pub fn target_contract(recommend: bool) -> Value {
-    let mut contract = json!({"status":"stable","eligibility":{"version":1,"supported":["original","browser_wasm"],"required_target_scope":"original"},"native":{"linux-x86_64":{"pipe":1,"status":"preview"}},"targets":[{"target":1,"major":1,"api_major":1}],
+    let mut contract = json!({"status":"stable","eligibility":{"version":1,"supported":["original","browser_wasm","managed_sessions"],"required_target_scope":"original"},"native":{"linux-x86_64":{"pipe":1,"status":"preview"}},"targets":[{"target":1,"major":1,"api_major":1}],
         "definitions":["achievements.v1","bests.v1"],"max_definition_bytes":catalog::MAX_BYTES,
         "max_awards":catalog::MAX_AWARDS,"max_bests":catalog::MAX_BESTS});
     if recommend {
@@ -333,14 +356,26 @@ mod tests {
             target_scope(&game, [infuser_native_protocol::MANIFEST].into_iter()),
             TargetScope::Deferred(NATIVE_PREVIEW)
         );
-        for require in [false, true] {
-            assert_eq!(TargetScope::Original.required(require), require);
+        for policy in [
+            TargetRollout::Off,
+            TargetRollout::Accept,
+            TargetRollout::Recommend,
+            TargetRollout::Require,
+            TargetRollout::RequireWebV1,
+        ] {
+            let expanded = policy == TargetRollout::RequireWebV1;
+            assert_eq!(
+                TargetScope::Original.required(policy),
+                policy == TargetRollout::Require || expanded
+            );
+            for case in [TargetScope::BrowserWasm, TargetScope::ManagedSessions] {
+                assert_eq!(case.required(policy), expanded);
+            }
             for case in [
-                TargetScope::BrowserWasm,
                 TargetScope::Deferred(NATIVE_PREVIEW),
                 TargetScope::Deferred(MULTIPLAYER_PREVIEW),
             ] {
-                assert!(!case.required(require));
+                assert!(!case.required(policy));
             }
         }
         game.solo_runtime = Some(crate::manifest::SoloRuntime::SharedServer);
@@ -352,6 +387,30 @@ mod tests {
             target_scope(&game, web.into_iter()),
             TargetScope::Deferred(MULTIPLAYER_PREVIEW)
         );
+    }
+
+    #[test]
+    fn managed_sessions_include_solo_and_mixed_web_exports_only() {
+        for mixed in [false, true] {
+            let mut value = json!({"schema_version":1,"app_id":"demo","title":"Demo","play_modes":["solo"],"solo_runtime":"shared_server",
+                "server_start":"on_demand","sessions":{"policy":"multiple","max_players_per_session":2},
+                "sdk":{"major":1,"api_major":1,"required_capabilities":["identity.v1","runtime_sessions.v1","sessions.v1","connections.websocket.v1"]}});
+            if mixed {
+                value["play_modes"] = json!(["solo", "multiplayer"]);
+                value["solo_runtime"] = json!("client_only");
+                value["multiplayer"] = json!({"mode":"dedicated","transport":"websocket","max_players":2,"join_policy":"anytime"});
+            }
+            let game: crate::manifest::Manifest = serde_json::from_value(value).unwrap();
+            game.validate().unwrap();
+            assert_eq!(
+                target_scope(&game, ["game.wasm"].into_iter()),
+                TargetScope::ManagedSessions
+            );
+            assert_eq!(
+                target_scope(&game, [infuser_native_protocol::MANIFEST].into_iter()),
+                TargetScope::Deferred(NATIVE_PREVIEW)
+            );
+        }
     }
 
     #[test]

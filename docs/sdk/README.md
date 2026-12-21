@@ -14,24 +14,28 @@ Your game still decides what progress means and when the player can act.
 | [Moonhop · JavaScript](../../examples/moonhop/README.md) | [Draw controller prompts](button-prompts.md) and [recover a lost save reply](../../examples/moonhop/README.md#what-if-the-save-reply-disappears) with JSON slots. |
 | [Pearl Drift · Godot Web](../../examples/pearl-drift/README.md) | [Play offline](../../examples/pearl-drift/README.md#play-offline), interrupt a save and follow the [GDScript checkpoint and conflict workflow](godot.md#save-and-recover). |
 | [Stone Run · Bevy WebAssembly](../../examples/stone-run/README.md) | Build a small Rust simulation and use the Web SDK for controls, progress and recovery. |
+| [Sun Vault · WebAssembly and Rust](../../examples/sun-vault/README.md) | See a solo game start without a server, then join an exact two-seat table and play with private hands. |
 
 ## Choose the target
 
-1. **Check every format in the build.** Target 1 covers client-only solo
-   browser games regardless of engine. For multiplayer, shared servers or
-   any Infuser Play export, keep the existing integration across all formats.
-   Use preview v1 for new games in those categories. Keep every export.
-   Browser eligibility is separate from testing a particular engine adapter.
-   The [Unity adapter](../engines/unity-web.md) remains experimental.
-2. **Check the host before every upload.** Use the game's [publishing
-   connection](../agents.md#connect-once) to read `GET /api/publisher/capabilities`.
-   For supported Web builds, take the first matching row below. A new game
-   without a connection can start locally and check before publishing.
+**Check the whole build.** Target 1 covers solo browser games and
+[managed WebSocket sessions](../dedicated-sessions.md) in any browser engine.
+This includes server-backed solo and games that only need a server for
+multiplayer. The [Unity adapter](../engines/unity-web.md) remains experimental.
+Keep the current SDK for peer hosting, legacy server proxies and any build
+shipping Infuser Play. Use preview v1 for new games in those categories.
+
+**Check the host before upload.** Use the [publishing connection](../agents.md#connect-once)
+to read `GET /api/publisher/capabilities`. Look in `sdk_contract.eligibility.supported`
+for `managed_sessions` on games with dedicated sessions or `browser_wasm` on
+solo WebAssembly exports without a Godot pack. If the corresponding entry
+is absent, keep the current SDK or use preview v1 for a new game.
+For eligible exports use the first matching row.
 
 | In `sdk_contract` | New game | Existing game |
 | --- | --- | --- |
-| Solo Wasm without a `.pck` | Follow `recommended_target` if `eligibility.supported` includes `browser_wasm`. Otherwise keep preview v1. | An upgrade is optional under the original `require` policy. Keep the SDK on routine updates. |
-| `required_target: 1` | Use target 1. | If below target 1, [upgrade](../sdk-upgrades.md) before the next build, including a small fix or a private beta. |
+| `required_target: 1` and `eligibility.required_target_scope: "web_v1"` | Use target 1. | [Upgrade](../sdk-upgrades.md) all eligible Web games before publishing. |
+| `required_target: 1` within the [original scope](../sdk-versioning.md#support) | Use target 1. | Upgrade before publishing even a small fix or private beta. |
 | `recommended_target: 1` | Use target 1. | Keep the current SDK unless an upgrade was requested. |
 | Target 1 in `targets` only | Use preview v1 unless explicitly choosing target 1. | Keep the current SDK unless an upgrade was requested. |
 | Contract absent or target unsupported | Use preview v1 if advertised. | Keep the current SDK. If the host cannot accept it, stop before uploading. |

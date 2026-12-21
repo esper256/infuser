@@ -2,13 +2,14 @@
 
 Audience: game authors and their agents.
 
-Solo browser games can use [SDK 1.0](../sdk/README.md#choose-the-target).
+Solo browser games and managed WebSocket games can use [SDK 1.0](../sdk/README.md#choose-the-target).
 See [Stone Run](../../examples/stone-run/README.md) for a working example.
 In JavaScript,
 [`sdk/v1/infuser.js`](../../sdk/v1/infuser.js) sets `window.Infuser`. The other
 in-tree adapter is the [Unity bridge](../../sdk/unity/Assets/Infuser/Web/bridge.mjs).
-There is no Rust crate. The block below is example glue a wasm game can copy,
-not a supported library. A Rust crate may come later.
+The block below is example glue for browser saves. The
+[Rust server crate](../../sdk/server-rust/README.md) handles dedicated
+sessions on the server side.
 
 Bevy's publish steps are in the [Bevy web recipe](bevy.md). The same save rules
 apply to any `wasm32-unknown-unknown` game that runs in the Infuser page.

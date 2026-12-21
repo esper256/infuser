@@ -21,8 +21,7 @@
     "join_friend"
   ],
   "sdk": {
-    "major": 1,
-    "api_major": 1,
+    "target": 1,
     "required_capabilities": [
       "identity.v1",
       "runtime_sessions.v1",

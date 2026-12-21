@@ -155,6 +155,7 @@ async fn main() -> Result<()> {
     ))?;
     if hosted {
         cfg.controller.retry_seconds = 3;
+        cfg.controller.sdk_target_1 = infuser::config::TargetRollout::RequireWebV1;
         cfg.controller.executable_packaging = Some(infuser::server_package::ExecutableSettings {
             base_image: std::env::var("INFUSER_EXECUTABLE_BASE")?,
             image_budget_mb: None,
