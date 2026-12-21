@@ -114,6 +114,57 @@ cannot resume another launch's reservation. Signing out ends personal web
 launches started by that Library session. Disabling membership or moving private
 groups still ends access. Background tabs can stay connected without relying on JavaScript timers.
 
+## Show match rules before joining
+
+A game can advertise a small set of public rules on each multiplayer session.
+The server chooses the values. The host advertises supported versions through
+`limits.discovery_versions` at registration. The browser can read the same
+list at `(await Infuser.ready).capabilities.sessions.discovery_versions`.
+This is optional with `sessions.v1`. Keep your label and existing handshake.
+No additional manifest requirement or extra network request is needed.
+
+```js
+// Add this option to createInfuserServer on Node.
+discovery: room => ({
+  format: 'trio', revision: 1, match_type: 'duel', clock_seconds: 60
+})
+```
+
+On Rust implement [Game::discovery](../examples/sun-vault/src/main.rs) and
+return `Some(Discovery { format: "trio".into(), revision: 1,
+match_type: "duel".into(), clock_seconds: 60 })`. The default omits details.
+Both adapters add the version and send details with admission and room reports
+only when the host advertises support. Other server languages can send the
+same optional `discovery` object with `"version": 1`.
+
+| Field | Meaning and limits |
+| --- | --- |
+| `format` | Rules or deck format identifier |
+| `revision` | Game catalog revision from 1 to 4,294,967,295 |
+| `match_type` | Game-defined mode identifier, such as `duel` or `practice` |
+| `clock_seconds` | Time allowed per turn in whole seconds from 1 to 86,400, or 0 for untimed |
+
+Both identifiers are 1–32 ASCII characters. Start with a lowercase letter,
+then use lowercase letters, digits, underscores or hyphens. Only those four
+fields and the version are accepted. Never include hands, private deck choices,
+live deadlines or player identifiers. Send an updated label for readers that
+cannot use these fields.
+
+```js
+for (const room of (await Infuser.presence.get()).sessions) {
+  if (!room.joinable) continue;
+  const info = room.discovery;
+  const label = info?.version === 1
+    ? `${room.label} · ${info.format} · ${info.clock_seconds || 'untimed'}`
+    : room.label;
+  offerJoin(room.id, label);
+}
+```
+
+Treat labels as text. A listing can be stale. Validate the current rules,
+revision, clock and submitted deck on the server at join even if discovery
+matched. [Sun Vault](../examples/sun-vault/web/game.js) shows the full flow.
+
 ## Resume from a new browser or device
 
 For a long online match add `sessions.recovery.v1` to

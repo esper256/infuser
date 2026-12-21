@@ -541,6 +541,7 @@ impl Platform {
         sessions.insert(
             "0123456789abcdef0123456789abcdef".into(),
             crate::dedicated::Session {
+                discovery: None,
                 id: "0123456789abcdef0123456789abcdef".into(),
                 label: "Play".into(),
                 activity: crate::dedicated::Activity::Solo,

@@ -26,8 +26,15 @@ pub(crate) struct Socket {
     pub max_message_bytes: usize,
 }
 
+#[derive(Default, Deserialize)]
+pub(crate) struct Limits {
+    #[serde(default)]
+    pub discovery_versions: Vec<u32>,
+}
 #[derive(Deserialize)]
 pub(crate) struct Registration {
+    #[serde(default)]
+    pub limits: Limits,
     #[serde(default)]
     pub recovery_seconds: u64,
     pub scope: Scope,
@@ -184,6 +191,34 @@ impl Api {
         Ok(())
     }
 
+    // A 401 can renew against a coordinator without discovery support.
+    async fn send_registered(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value)> {
+        let auth = self.registration()?;
+        if !auth.limits.discovery_versions.contains(&1)
+            && let Some(body) = body
+            && (body["session"].get("discovery").is_some()
+                || body["sessions"]
+                    .as_array()
+                    .is_some_and(|rooms| rooms.iter().any(|r| r.get("discovery").is_some())))
+        {
+            let mut stripped = body.clone();
+            if let Some(room) = stripped.get_mut("session").and_then(Value::as_object_mut) {
+                room.remove("discovery");
+            }
+            if let Some(rooms) = stripped.get_mut("sessions").and_then(Value::as_array_mut) {
+                for room in rooms.iter_mut().filter_map(Value::as_object_mut) {
+                    room.remove("discovery");
+                }
+            }
+            return self.fetch(&auth.token, method, path, Some(&stripped)).await;
+        }
+        self.fetch(&auth.token, method, path, body).await
+    }
     async fn request(
         &mut self,
         method: Method,
@@ -191,15 +226,12 @@ impl Api {
         body: Option<&Value>,
     ) -> Result<(u16, Value)> {
         self.register(false).await?;
-        let reply = self
-            .fetch(&self.registration()?.token, method.clone(), path, body)
-            .await?;
+        let reply = self.send_registered(method.clone(), path, body).await?;
         if reply.0 != 401 {
             return Ok(reply);
         }
         self.register(true).await?;
-        self.fetch(&self.registration()?.token, method, path, body)
-            .await
+        self.send_registered(method, path, body).await
     }
     pub async fn control(&mut self) -> Result<Control> {
         let (status, body) = self.request(Method::GET, "control", None).await?;

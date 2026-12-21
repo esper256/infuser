@@ -92,6 +92,21 @@ impl<G: Game> Host<G> {
             self.release(&id, why);
         }
     }
+    fn descriptor(&self, room: &Session) -> Value {
+        let mut value = json!(room);
+        if room.activity == Activity::Multiplayer
+            && self
+                .api
+                .registration()
+                .is_ok_and(|r| r.limits.discovery_versions.contains(&1))
+            && let Some(details) = self.game.discovery(room)
+        {
+            let mut details = json!(details);
+            details["version"] = json!(1);
+            value["discovery"] = details;
+        }
+        value
+    }
     pub async fn sync(&mut self, control: bool) -> anyhow::Result<()> {
         if control {
             let state = self.api.control().await?;
@@ -115,7 +130,7 @@ impl<G: Game> Host<G> {
         }
         let mut rooms = Vec::new();
         for room in sessions {
-            let mut value = json!(room);
+            let mut value = self.descriptor(&room);
             value["connections"] = json!(
                 self.seats
                     .values()
@@ -295,6 +310,7 @@ impl<G: Game> Host<G> {
         let resumed = p.request.action == Action::Resume;
         // Even a lost response may have changed the remote directory.
         self.last_report = None;
+        let session = self.descriptor(&session);
         let confirmed = tokio::time::timeout_at(
             deadline.into(),
             self.api.confirm(&connection, &json!({"session":session})),

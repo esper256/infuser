@@ -246,7 +246,10 @@ ui('browse').onclick=async()=>{
         if(player.player_id===self_id)continue;
         const join=document.createElement('button');
         join.dataset.room=room.id;
-        join.textContent='Join '+player.name+' · '+room.label;
+        const info=room.discovery;
+        const details=info?.version===1 ?
+          ' · '+info.match_type+' · '+info.format+' v'+info.revision+' · '+(info.clock_seconds?info.clock_seconds+'s':'untimed'):'';
+        join.textContent='Join '+player.name+' · '+room.label+details;
         join.onclick=()=>online({action:'join',target:{session_id:room.id,player_id:player.player_id}});
         list.append(join);
       }

@@ -9,6 +9,8 @@ use std::{
 };
 use sun_vault::{compare, legal};
 
+const FORMAT: &str = "trio";
+const REVISION: u32 = 1;
 const TURN: u64 = 60;
 const SETUP: Duration = Duration::from_secs(20);
 #[derive(Deserialize)]
@@ -151,8 +153,8 @@ impl Table {
             } => {
                 if self.stage != Stage::Setup
                     || !me.cards.is_empty()
-                    || format != "trio"
-                    || catalog != 1
+                    || format != FORMAT
+                    || catalog != REVISION
                     || seconds != TURN
                     || !legal(a, b, c)
                 {
@@ -276,6 +278,14 @@ impl Game for Vault {
         {
             table.send_views();
         }
+    }
+    fn discovery(&self, _room: &Session) -> Option<Discovery> {
+        Some(Discovery {
+            format: FORMAT.into(),
+            revision: REVISION,
+            match_type: "duel".into(),
+            clock_seconds: TURN as u32,
+        })
     }
     fn sessions(&self) -> Vec<Session> {
         self.rooms

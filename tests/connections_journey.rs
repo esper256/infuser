@@ -753,13 +753,52 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
         .await?;
     assert_eq!(late["accepted"], false);
     assert_eq!(late["seq"], 5);
-    let duplicate: Value = report(snapshot).await?.error_for_status()?.json().await?;
+    let duplicate: Value = report(snapshot.clone())
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     assert_eq!(duplicate["accepted"], false);
     assert_eq!(
         report(json!({"coordinator":"retired","seq":6,"sessions":[]}))
             .await?
             .status(),
         409
+    );
+    assert_eq!(registration["limits"]["discovery_versions"], json!([1]));
+    let presence = || {
+        http.get(format!("{base}/_infuser/api/v1/presence/v1"))
+            .header("host", "a.games.example.com")
+            .bearer_auth("a")
+            .send()
+    };
+    let before: Value = presence().await?.error_for_status()?.json().await?;
+    assert!(before["sessions"][0].get("discovery").is_none());
+    let mut updated = snapshot;
+    updated["seq"] = json!(6);
+    let details =
+        json!({"version":1,"format":"trio","revision":1,"match_type":"duel","clock_seconds":60});
+    updated["sessions"][0]["discovery"] = details.clone();
+    for (field, value) in [
+        ("version", json!(2)),
+        ("revision", json!(0)),
+        ("format", json!("a".repeat(33))),
+        ("format", json!("")),
+        ("match_type", json!("bad tag")),
+        ("clock_seconds", json!(86401)),
+        ("private_hand", json!([1, 2, 3])),
+    ] {
+        let mut invalid = updated.clone();
+        invalid["sessions"][0]["discovery"][field] = value;
+        assert_eq!(report(invalid).await?.status(), 422, "{field}");
+    }
+    let accepted: Value = report(updated).await?.error_for_status()?.json().await?;
+    assert_eq!(accepted["accepted"], true);
+    let after: Value = presence().await?.error_for_status()?.json().await?;
+    assert_eq!(after["sessions"][0]["discovery"], details);
+    assert_eq!(
+        after["sessions"][0]["players"],
+        before["sessions"][0]["players"]
     );
     // Reports remain scoped to the process's original private group.
     let mut wrong_scope: infuser::dedicated::Scope =

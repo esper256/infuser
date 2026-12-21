@@ -65,6 +65,16 @@ pub struct Seat {
     pub player: Player,
 }
 
+/// Optional public multiplayer settings. Use short lowercase identifiers.
+/// A zero clock means untimed. Never include private state in these fields.
+#[derive(Debug, Clone, Serialize)]
+pub struct Discovery {
+    pub format: String,
+    pub revision: u32,
+    pub match_type: String,
+    pub clock_seconds: u32,
+}
+
 /// Public room descriptor. Use only public information in the label.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Session {
@@ -148,6 +158,11 @@ pub trait Game: Send + 'static {
     /// Return all rooms, including pending and disconnected seats. Omitting
     /// a room retires it and releases every remaining seat.
     fn sessions(&self) -> Vec<Session>;
+    /// Called only for multiplayer on coordinators supporting discovery v1.
+    /// Keep validating compatibility in the private game handshake.
+    fn discovery(&self, _room: &Session) -> Option<Discovery> {
+        None
+    }
     fn suspend(&mut self, _seat: &Seat) {}
     /// Return false when a disconnected seat has forfeited or its clock ran out.
     fn can_resume(&self, _seat: &Seat) -> bool {

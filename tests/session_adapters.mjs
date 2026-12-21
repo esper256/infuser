@@ -38,6 +38,7 @@ async function until(check,what) {
     await delay(25);
   }
 }
+const details={format:'echo',revision:1,match_type:'friendly',clock_seconds:0};
 async function start(adapter,interrupt=false) {
   const server=createServer();
   const port=await listen(server);
@@ -51,6 +52,7 @@ async function start(adapter,interrupt=false) {
   const sockets=new WebSocketServer({noServer:true});
   const hosting=adapter.createInfuserServer({env:{...env,INFUSER_DEV:'1'},server,sockets,
     sessions:()=>occupied?[room]:[],
+    discovery:()=>({...details,private_state:'never serialized'}),
     admit({request}) {
       if(request.target && (!occupied || request.target.session_id!==room.id))throw new adapter.AdmissionError('session_ended');
       if(occupied>=2)throw new adapter.AdmissionError('session_full');
@@ -73,6 +75,7 @@ async function start(adapter,interrupt=false) {
 for(const [name,adapter] of [['legacy',frozen],['Node',node],['Rust',null],['Recover Node',node],['Recover Rust',null]]) {
   const recovery=name.startsWith('Recover');let seats;
   let epoch='one',seq=0,token=0,rooms,expire=true,lost,repeat=false;
+  let discovery=recovery,downgrade=false;
   let lostReport;
   const accepted=[];
   const api=createServer(async (req,res)=>{
@@ -85,11 +88,16 @@ for(const [name,adapter] of [['legacy',frozen],['Node',node],['Rust',null],['Rec
       assert.equal(req.headers.authorization,'Bearer bootstrap');
       assert.deepEqual(body,{app_id:'pond',instance_id:'runtime'});
       const exp=now()+120;
-      return respond({recovery_seconds:recovery?300:0,token:'token'+(++token),scope:{...scope,exp},expires_at:exp,coordinator:epoch,connection,draining:false});
+      return respond({limits:discovery?{discovery_versions:[2,1]}:{},recovery_seconds:recovery?300:0,token:'token'+(++token),scope:{...scope,exp},expires_at:exp,coordinator:epoch,connection,draining:false});
     }
     assert.equal(req.headers.authorization,'Bearer token'+token);
     if(path==='control')return respond({state:'running',instance_id:scope.instance_id,coordinator:epoch});
     if(path==='sessions'){
+      if(downgrade && body.sessions.some(r=>r.discovery)){
+        assert(discovery,'metadata was resent after a downgrade');
+        discovery=false;
+        return respond({},401);
+      }
       if(expire){expire=false;return respond({},401);}
       if(body.coordinator!==epoch)return respond({error:{code:'coordinator_restarted'}},409);
       if(name==='Rust' && seq===body.seq) {
@@ -134,11 +142,16 @@ for(const [name,adapter] of [['legacy',frozen],['Node',node],['Rust',null],['Rec
       const seat_id=id();
       const a=await open(signed('a',create,{seat_id}));
       assert(a);
+      await until(()=>rooms.length,'public match details');
+      for(const room of [accepted[0],rooms[0]])assert.deepEqual(room.discovery,{version:1,...details});
       const request={action:'resume',target:{session_id:accepted[0].id}};
       const newLaunch={seat_id,launch_id:'another-device'};
       assert.equal(await open(signed('a',request,newLaunch)),null);
+      downgrade=true;
       a.terminate();await once(a,'close');
       await until(()=>seats?.[seat_id]>now()+270,'private seat held');
+      assert.equal(discovery,false);
+      assert(!Object.hasOwn(rooms[0],'discovery'));
       const deadline=seats[seat_id];
       for(const change of [{player_id:'wrong'},{seat_id:id()},{guest:true}])
         assert.equal(await open(signed('a',request,{...newLaunch,...change})),null);
@@ -173,6 +186,7 @@ for(const [name,adapter] of [['legacy',frozen],['Node',node],['Rust',null],['Rec
     const b=racing.find(Boolean);
     await until(()=>rooms[0]?.connections.length===2,'full table');
     assert.equal(rooms[0].joinable,false);
+    for(const room of [accepted[0],rooms[0]])assert(!Object.hasOwn(room,'discovery'));
     if(name==='Rust' && process.env.INFUSER_QUIET_TURN) {
       const before=token;
       console.log('Quiet turn starts',new Date().toISOString());
