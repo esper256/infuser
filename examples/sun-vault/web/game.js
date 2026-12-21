@@ -211,6 +211,7 @@ ui('leave').onclick=async()=>{
   if(soloPractice)menu('Choose a table');
 };
 ui('browse').onclick=async()=>{
+  ui('browse').disabled=true;
   const list=ui('friends');
   list.replaceChildren();
   try {
@@ -228,6 +229,7 @@ ui('browse').onclick=async()=>{
     }
     if(!ui('menu').hidden)tell(list.children.length?'Choose your rival':'No open tables. Check again or open one.');
   } catch {if(!ui('menu').hidden)tell('Could not load tables. Try again.');}
+  finally {ui('browse').disabled=false;}
 };
 try {
   context=await sdk.ready;

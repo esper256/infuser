@@ -72,11 +72,16 @@ try {
     await a.locator('#create').click();
     await a.getByText('Waiting for your rival').waitFor();
     const id=await table(a);
+    // The private welcome can precede the public directory snapshot.
+    // Refresh through the actual UI until it lists this exact table.
     await b.waitForFunction(async id=>{
-      const {presence}=await import('/_infuser/sdk/v1.js');
-      return (await presence.get()).sessions.some(r=>r.id===id&&r.joinable&&r.players.length);
-    },id,{polling:300});
-    await b.locator('#browse').click();
+      const browse=document.querySelector('#browse');
+      if(browse.disabled)return false;
+      if(document.querySelector(`#friends button[data-room="${id}"]`))return true;
+      if(document.querySelector('#notice').textContent.startsWith('Could not'))throw Error('Discovery failed');
+      browse.click();
+      return false;
+    },id,{polling:500});
     await b.locator(`#friends button[data-room="${id}"]`).click();
     for(const frame of [a,b])await frame.getByText('Choose a card').waitFor();
     assert.equal(await table(b),id);
@@ -121,6 +126,13 @@ try {
   }
   assert.deepEqual(errors,[]);
   console.log('PASS two independent server tables, private decisions and lease release');
+} catch(error) {
+  for(const page of browser.contexts().flatMap(c=>c.pages())){
+    const game=page.frames().find(f=>f.parentFrame());
+    if(game)console.error('Game screen:',await game.locator('main').innerText({timeout:1000}).catch(()=>'unavailable'));
+  }
+  console.error('Browser errors:',errors);
+  throw error;
 } finally {
   await browser.close();
   child.kill('SIGINT');
