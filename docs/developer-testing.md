@@ -156,6 +156,15 @@ INFUSER_STATIC_SERVERS=/path/to/rust-musl:/path/to/static-c \
   cargo test --locked --test executable_bundle -- --ignored --nocapture
 ```
 
+For the assembly test, use a disposable Linux x86-64 Docker host with
+cgroup v2 CPU, PID, memory and swap enforcement, Docker 25+, GNU tar, a
+static C toolchain, and the Rust musl target. Run
+`bash tests/executable_worker.sh`. The test builds a minimal trusted base
+from local files, exercises a bad seal, checks a failing probe, then checks
+a static C server. It leaves the base staged. On a Docker daemon without
+working resource controls, `INFUSER_EXPECT_UNCONFINED=1` tests refusal
+only. A successful readiness probe does not certify session registration.
+
 ## Docker and Caddy
 
 `cargo test --locked` runs the fast API lifecycle journeys. To exercise Docker too:

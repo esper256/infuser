@@ -128,6 +128,9 @@ impl Recipe {
                     .any(|ext| self.entry.ends_with(ext)),
             "entry must be a relative JavaScript file"
         );
+        self.validate_limits(config)
+    }
+    pub fn validate_limits(&self, config: &Config) -> Result<()> {
         ensure!(
             self.health_path.starts_with('/')
                 && self.health_path.len() <= 200
