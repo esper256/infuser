@@ -8,6 +8,14 @@
   const pending = new Map();
   let next = 0;
   window.InfuserGodot = {
+    // Godot Web forwards Gamepad.index as the device ID. Keep empty slots.
+    faceButton(joypad, index) {
+      try {
+        const pad = navigator.getGamepads()[joypad];
+        if (!pad?.connected || pad.index !== joypad) return '';
+        return window.Infuser?.gamepads?.faceButton(pad, index) ?? '';
+      } catch { return ''; }
+    },
     async listen(callback) {
       const api = await sdk;
       for (const kind of ['pause','resume','save_now','closing']) {

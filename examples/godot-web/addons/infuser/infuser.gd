@@ -207,6 +207,10 @@ func action_label(action: StringName, joypad: int = -1) -> String:
 		if joypad >= 0 and event is InputEventJoypadButton and event.device in [-1, joypad]:
 			var index: int = event.button_index
 			if Input.is_joy_known(joypad) and index >= 0 and index < 4:
+				if _bridge != null:
+					var label := str(_bridge.faceButton(joypad, index))
+					if not label.is_empty():
+						return label
 				var id := Input.get_joy_name(joypad).to_lower()
 				if "dualshock" in id or "dualsense" in id or "playstation" in id or "ps5" in id or "ps4" in id:
 					return ["×","○","□","△"][index]
