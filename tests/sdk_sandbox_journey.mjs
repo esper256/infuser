@@ -78,9 +78,23 @@ async function moonhop(page,url,call) {
   await page.fill('#data','{"schema":1,"cleared":3}');
   await page.click('#save');
   await page.getByText('Wrote version 2').waitFor();
+  const prefs = {muted:true,gain:0.25,textScale:1.35};
+  assert.deepEqual(await win.frames()[1].evaluate(async value=>
+    (await import('/_infuser/sdk/v1.js')).environment.configure(value),prefs), {persisted:true});
   const other = await call('launch',{player:'river'});
+  async function settings(launch) {
+    await page.goto(launch.url);
+    return page.frames()[1].evaluate(async()=>{
+      const {muted,gain,textScale}=await (await import('/_infuser/sdk/v1.js')).environment.prepare();
+      return {muted,gain,textScale};
+    });
+  }
+  assert.deepEqual(await settings(other),prefs);
   assert.equal((await read(other.id)).data.cleared,3);
   const guest = await call('launch',{player:'guest'});
+  for (const launch of [guest,await call('launch',{player:'sky'})]) {
+    assert.deepEqual(await settings(launch),{muted:false,gain:1,textScale:1});
+  }
   await call('save',{id:guest.id,slot:'journey',data:first});
   for (const player of ['guest','sky']) {
     assert.equal((await read((await call('launch',{player})).id)).version,0);

@@ -8,6 +8,8 @@ export {DeviceSettingsError, LIMITS};
 function memoryTransport() {
   const store = createDeviceStore(memoryStorage(), {app: 'local', profile: 'guest', persisted: false});
   return async (op, fields) => {
+    if (op === 'environment-get') return {value:store.environment(), persisted:false};
+    if (op === 'environment-set') return store.setEnvironment(fields.value);
     if (op === 'get') return {value: store.get(fields.key), persisted: false};
     if (op === 'set') return store.set(fields.key, fields.value);
     if (op === 'remove') return store.remove(fields.key);
@@ -87,4 +89,9 @@ export function createDeviceApi(transport) {
   };
 }
 
-export const device = createDeviceApi(browserTransport());
+const transport = browserTransport();
+export const device = createDeviceApi(transport);
+export const environmentStore = {
+  read: () => transport('environment-get', {}),
+  write: value => transport('environment-set', {value})
+};

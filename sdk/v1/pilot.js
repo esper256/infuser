@@ -187,7 +187,6 @@ export const input = Object.freeze({
 
 // Read preferences explicitly before starting audio. These are device settings,
 // independent of voice and chat. Never use them for durable player progress.
-const preferenceKey = 'infuser.environment.v1';
 let preferences = {muted:null,gain:1,textScale:1};
 function applyPreferences(value) {
   const {muted,gain,textScale} = value;
@@ -200,8 +199,8 @@ let initialPreferences;
 function prepare() {
   if (!initialPreferences) initialPreferences = (async () => {
     try {
-      const saved = await device.get(preferenceKey);
-      applyPreferences(saved ?? {...preferences,muted:false});
+      const {value, persisted} = await environmentStore.read();
+      if (value || persisted) applyPreferences(value ?? {...preferences,muted:false});
     } catch { /* Unknown remains explicit when local storage cannot be read. */ }
   })();
   return initialPreferences.then(snapshot);
@@ -209,7 +208,7 @@ function prepare() {
 async function configure(patch) {
   await prepare();
   applyPreferences({...preferences,muted:preferences.muted ?? false,...patch});
-  try { return await device.set(preferenceKey,preferences); }
+  try { return {persisted:(await environmentStore.write(preferences)).persisted === true}; }
   catch { return {persisted:false}; }
 }
 const motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');

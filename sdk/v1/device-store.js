@@ -111,6 +111,14 @@ function readSettings(value) {
   return settings;
 }
 
+// A separate platform field keeps these settings out of game keys and quotas.
+function environment(value) {
+  const {muted, gain, textScale} = value ?? {};
+  if (typeof muted !== 'boolean' || !Number.isFinite(gain) || gain < 0 || gain > 1 ||
+      !Number.isFinite(textScale) || textScale < 0.5 || textScale > 3) return null;
+  return {muted,gain,textScale};
+}
+
 function readBlob(raw) {
   const empty = {settings: Object.create(null), resolution: null};
   if (!raw) return empty;
@@ -119,6 +127,7 @@ function readBlob(raw) {
     const resolution = parsed?.platform?.resolution;
     return {
       settings: readSettings(parsed?.settings),
+      environment: environment(parsed?.platform?.environment),
       resolution: resolution === 'hd' || resolution === 'max' ? resolution : null,
     };
   } catch {
@@ -147,7 +156,9 @@ export function createDeviceStore(storage, {app, profile, persisted}) {
 
   function commit(next) {
     const payload = {v: 1, settings: next.settings};
-    if (next.resolution) payload.platform = {resolution: next.resolution};
+    if (next.resolution || next.environment) {
+      payload.platform = {resolution: next.resolution ?? undefined, environment: next.environment ?? undefined};
+    }
     try { storage.setItem(key, JSON.stringify(payload)); }
     catch {
       durable = false;
@@ -175,7 +186,7 @@ export function createDeviceStore(storage, {app, profile, persisted}) {
       if (byteLength(settings) > LIMITS.maxBytes) {
         fail(`Device settings are limited to ${LIMITS.maxBytes} bytes for this game on this device.`, 'device_quota');
       }
-      commit({settings, resolution: current.resolution});
+      commit({...current, settings});
       return {persisted: durable};
     },
     remove(name) {
@@ -184,12 +195,19 @@ export function createDeviceStore(storage, {app, profile, persisted}) {
       if (Object.hasOwn(current.settings, name)) {
         const settings = copySettings(current.settings);
         delete settings[name];
-        commit({settings, resolution: current.resolution});
+        commit({...current, settings});
       }
       return {persisted: durable};
     },
     all() {
       return JSON.parse(JSON.stringify(load().settings));
+    },
+    environment() { return environment(load().environment); },
+    setEnvironment(value) {
+      const next = environment(value);
+      if (!next) fail('Invalid audio or text settings.', 'device_value');
+      commit({...load(), environment: next});
+      return {persisted: durable};
     },
     resolution() {
       return load().resolution;
@@ -197,7 +215,7 @@ export function createDeviceStore(storage, {app, profile, persisted}) {
     setResolution(mode) {
       if (mode !== 'hd' && mode !== 'max') fail('Resolution must be HD or MAX.', 'device_value');
       const current = load();
-      commit({settings: current.settings, resolution: mode});
+      commit({...current, resolution: mode});
       return {persisted: durable};
     },
   };

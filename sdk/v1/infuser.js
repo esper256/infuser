@@ -2,7 +2,7 @@
 // Import it, or include it as a module script for automatic heartbeats.
 import {sessionDenials, sessionFetch} from '/_infuser/sdk/v1/session-fetch.js';
 import {cloud as checkpoints} from '/_infuser/sdk/v1/cloud.js';
-import {device} from '/_infuser/sdk/v1/device.js';
+import {device, environmentStore} from '/_infuser/sdk/v1/device.js';
 // The player sets the build policy before even the first game script runs.
 function gameManagesRendering() {
   try {
