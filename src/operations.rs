@@ -299,7 +299,7 @@ fn strict_idle(p: &Platform, force: bool) -> anyhow::Result<bool> {
         || data
             .server_builds
             .values()
-            .any(|job| job.active() && !job.blocked(&p.controller.config))
+            .any(|job| job.active() && !p.recipe_blocked(job))
         || (!force
             && (state.games.values().any(|game| game.reserved())
                 || data

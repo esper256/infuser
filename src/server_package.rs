@@ -24,6 +24,20 @@ pub struct Settings {
     #[serde(default = "image_budget")]
     pub image_budget_mb: u64,
 }
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutableSettings {
+    pub base_image: String,
+    pub image_budget_mb: Option<u64>,
+}
+pub fn budget(settings: &crate::config::Settings) -> u64 {
+    settings
+        .node_packaging
+        .as_ref()
+        .map(|n| n.image_budget_mb)
+        .or_else(|| settings.executable_packaging.as_ref()?.image_budget_mb)
+        .unwrap_or_else(image_budget)
+}
 fn image_budget() -> u64 {
     2048
 }
@@ -49,6 +63,9 @@ impl Settings {
         );
         Ok(())
     }
+}
+pub fn local_image_id(image: &str) -> bool {
+    image.len() == 71 && image.starts_with("sha256:") && pinned_image(image)
 }
 pub fn pinned_image(image: &str) -> bool {
     let digest = image.rsplit_once("sha256:").map(|(_, d)| d).unwrap_or("");
@@ -235,7 +252,10 @@ impl Job {
     }
     /// Unavailable queued inputs stay protected from cleanup, but cannot
     /// reserve capacity or prevent maintenance of the host.
-    pub fn blocked(&self, config: &Config) -> bool {
+    pub fn blocked(&self, config: &Config, available_base: Option<&str>) -> bool {
+        if self.recipe.runtime == "executable" {
+            return self.state == Phase::Queued && !self.matches_base(available_base);
+        }
         self.state == Phase::Queued
             && (self.seal.is_some()
                 || self.recipe.node_version().ok().is_none_or(|major| {
@@ -245,6 +265,12 @@ impl Job {
                         .as_ref()
                         .is_some_and(|s| s.images.contains_key(&major.to_string()))
                 }))
+    }
+    pub fn matches_base(&self, available: Option<&str>) -> bool {
+        self.seal.as_ref().is_some_and(|seal| {
+            seal.recipe_version == executable::VERSION
+                && Some(seal.base_image.as_str()) == available
+        })
     }
     pub fn active(&self) -> bool {
         matches!(

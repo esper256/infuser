@@ -1024,7 +1024,13 @@ impl Database {
         *cached = Some((revision, std::sync::Arc::new(data)));
         Ok(())
     }
-    pub fn record_server_build_file(&self, key: &str, path: String, size: u64) -> Result<()> {
+    pub fn record_server_build_file(
+        &self,
+        key: &str,
+        path: String,
+        size: u64,
+        sha256: &str,
+    ) -> Result<()> {
         let mut c = self.connection.lock().unwrap();
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut data = (*self.cached_catalog(&tx)?).clone();
@@ -1032,6 +1038,9 @@ impl Database {
             .server_builds
             .get_mut(key)
             .ok_or_else(|| crate::portal::fault(404, "create a build with server_recipe first"))?;
+        if let Some(seal) = job.seal.as_mut() {
+            seal.sha256.insert(path.clone(), sha256.into());
+        }
         job.files.insert(path, size);
         let declaration = serde_json::to_string(job)?;
         tx.execute(

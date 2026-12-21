@@ -60,6 +60,7 @@ pub struct Settings {
     pub gifts: bool,
     /// Optional managed Node source packaging; older daemons reject this setting.
     pub node_packaging: Option<crate::server_package::Settings>,
+    pub executable_packaging: Option<crate::server_package::ExecutableSettings>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -155,6 +156,7 @@ impl Default for Settings {
             visits: false,
             gifts: false,
             node_packaging: None,
+            executable_packaging: None,
         }
     }
 }
@@ -304,10 +306,27 @@ impl Config {
         ensure!(!s.gifts || s.visits, "gifts require visits");
         if let Some(packaging) = &s.node_packaging {
             packaging.validate()?;
+        }
+        if let Some(exe) = &s.executable_packaging {
+            ensure!(
+                crate::server_package::local_image_id(&exe.base_image),
+                "pin the executable base image by local sha256 ID"
+            );
+            if let Some(budget) = exe.image_budget_mb {
+                ensure!(
+                    (256..=1048576).contains(&budget)
+                        && s.node_packaging
+                            .as_ref()
+                            .is_none_or(|n| n.image_budget_mb == budget),
+                    "use a single shared server image budget"
+                );
+            }
+        }
+        if s.node_packaging.is_some() || s.executable_packaging.is_some() {
             ensure!(
                 s.memory_budget_mb >= crate::server_package::BUILD_MEMORY_MB
                     && s.cpu_budget_millis >= crate::server_package::BUILD_CPU_MILLIS,
-                "host budget must accommodate one Node packaging worker"
+                "host budget must accommodate one server packaging worker"
             );
         }
         if let Some(port) = s.peerjs_port {

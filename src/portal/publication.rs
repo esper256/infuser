@@ -1,6 +1,7 @@
 //! Bounded publisher work, with artifact IO outside the gameplay coordination lock.
 use super::*;
 use crate::publish_limits as limits;
+use anyhow::Context;
 use axum::{
     extract::{FromRequestParts, MatchedPath},
     middleware::Next,
@@ -73,7 +74,7 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
     // header cannot hold either while the body is refused.
     let upload = if route.ends_with("/files/{*path}") {
         let limit = if route.contains("/server/files/") {
-            crate::server_package::SOURCE_FILE_BYTES as u64
+            p.server_file_limit(&app, &values)
         } else {
             limits::FILE_BYTES
         };
@@ -144,6 +145,9 @@ pub(super) async fn admit(State(p): State<Platform>, request: Request, next: Nex
         };
     parts.extensions.insert(guard.clone());
     if let Some((limit, declared)) = upload {
+        if route.contains("/server/files/") && p.server_file_limit(&app, &values) != limit {
+            return Error(fault(409, "server recipe changed; retry the upload")).into_response();
+        }
         let input = body
             .into_data_stream()
             .map(|chunk| chunk.map_err(|_| fault(400, "Upload was interrupted; retry the file.")));
@@ -540,9 +544,21 @@ pub(super) async fn create_build(
         fault(400, "provide server or server_recipe, not both")
     );
     if let Some(recipe) = &body.server_recipe {
-        recipe
-            .validate(p.config())
-            .map_err(|e| fault(422, &e.to_string()))?;
+        if recipe.runtime == "executable" {
+            ensure!(
+                p.executable.is_some(),
+                fault(422, "executable packaging is unavailable")
+            );
+            ensure!(
+                body.manifest.dedicated_sessions(),
+                fault(422, "executable servers require managed WebSocket sessions")
+            );
+            crate::server_package::executable::check_recipe(recipe)
+                .and_then(|_| recipe.validate_limits(p.config()))
+        } else {
+            recipe.validate(p.config())
+        }
+        .map_err(|e| fault(422, &e.to_string()))?;
         ensure!(
             body.manifest
                 .multiplayer
@@ -551,7 +567,7 @@ pub(super) async fn create_build(
                     && m.transport == crate::manifest::Transport::Websocket),
             fault(
                 422,
-                "the Node recipe currently supports ephemeral dedicated WebSocket servers"
+                "managed packaging currently supports ephemeral dedicated WebSocket servers"
             )
         );
     }
@@ -727,8 +743,12 @@ pub(super) async fn create_build(
             },
         );
         if let Some(recipe) = body.server_recipe {
-            d.server_builds
-                .insert(key, crate::server_package::Job::new(recipe));
+            let mut job=crate::server_package::Job::new(recipe);
+            if job.recipe.runtime=="executable" {
+                job.seal=Some(crate::server_package::Seal {base_image:p.executable_base().context("executable worker unavailable")?.into(),
+                    recipe_version:crate::server_package::executable::VERSION,sha256:Default::default()});
+            }
+            d.server_builds.insert(key,job);
         }
         Ok(())
     })?;

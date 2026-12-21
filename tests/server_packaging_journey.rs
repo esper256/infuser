@@ -476,3 +476,41 @@ fn source_and_dependency_boundaries_are_explicit() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn reopen_reconciles_only_unfinished_executable_uploads() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let cfg: Config = toml::from_str(&format!("[controller]\nstate_dir={:?}", root.path()))?;
+    let controller = Arc::new(Controller::open(cfg, Arc::new(Runtime))?);
+    let p = portal::Platform::open(controller.clone())?;
+    let inputs = root.path().join("server-sources/pond");
+    for name in ["draft", "queued"] {
+        let source = inputs.join(name);
+        std::fs::create_dir_all(source.join("partial"))?;
+        std::fs::write(source.join("known"), b"yes")?;
+        std::fs::write(source.join("partial/unrecorded"), b"orphan")?;
+        std::fs::write(source.join("partial/larger"), b"uncommitted")?;
+        p.db.edit(|data| {
+            let mut job = server_package::Job::new(serde_json::from_value(
+                json!({"runtime":"executable","platform":"linux-x86_64","entry":"known"}),
+            )?);
+            if name == "queued" {
+                job.state = Phase::Queued;
+            }
+            job.files.insert("known".into(), 3);
+            job.files.insert("partial/larger".into(), 1);
+            data.server_builds.insert(format!("pond/{name}"), job);
+            Ok(())
+        })?;
+    }
+    drop(p);
+    let reopened = portal::Platform::open(controller)?;
+    assert!(inputs.join("draft/known").is_file());
+    assert!(!inputs.join("draft/partial").exists());
+    assert!(inputs.join("queued/partial/unrecorded").is_file());
+    assert_eq!(
+        reopened.db.read()?.server_builds["pond/queued"].state,
+        Phase::Queued
+    );
+    Ok(())
+}
