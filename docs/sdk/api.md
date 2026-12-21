@@ -185,7 +185,22 @@ save, call `void sdk.achievements.reportEarned(['first_lantern'])` or
 | --- | --- |
 | `sdk.achievements.reportEarned(ids, {source})` | `{status:"recorded", added:[...]}`. Only newly earned IDs appear during play. An empty batch returns `skipped`. |
 | `sdk.achievements.list()` | `{status:"ok", ids:[...]}` for this player. |
+| `sdk.bests.get(id)` | With `bests.read.v1`, `{status:"ok", value}` for this player's declared metric. A null value means no record yet. Zero is a valid score. |
 | `sdk.bests.report(id, value, {source})` | `{status:"recorded", value}` with the retained minimum or maximum. Use integer units between −2,147,483,647 and 2,147,483,647. |
+
+To show a record before the first lap, check the launch capability and
+read the declared metric without writing a placeholder score.
+
+```js
+if (sdk.supports('bests.read.v1')) {
+  const result = await sdk.bests.get('lap_ms');
+  if (result.status === 'ok' && result.value !== null)
+    showBestTime(result.value);
+}
+```
+
+Older hosts can support reporting alone. Keep the game playable if the
+read is unavailable. The HTTP read is `GET /_infuser/api/v1/bests/v1/{metric}`.
 
 Use `source: "play"` for a new event and `source: "restore"` when resubmitting
 saved facts. Restore is quiet. See [Moonhop's saved crossing](../../examples/moonhop/web/progress.js#L30-L35)

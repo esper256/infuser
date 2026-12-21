@@ -8,7 +8,7 @@ const methods = {
   device:['get','set','remove','all','persisted'], runtime:['acquire','status','release'],
   peers:['create','join'], peerjs:['create','join'], sessions:['connect','disconnect'],
   launchIntent:['consume'], presence:['get','setActivity'],
-  achievements:['list','reportEarned'], bests:['report'], lifecycle:['mark','onRequest'],
+  achievements:['list','reportEarned'], bests:['report','get'], lifecycle:['mark','onRequest'],
   input:['createTracker','bind','prompt','rasterize'],
   environment:['current','prepare','configure','subscribe']
 };
@@ -44,5 +44,5 @@ export async function assertV1(sdk, context, records) {
     'cloud_checkpoints.v1','runtime_sessions.v1','presence.v1','launch_intents.v1',
     'sessions.v1','connections.websocket.v1','lifecycle.v1'])
     assert.equal(sdk.supports(name),true,name);
-  for (const name of ['achievements.v1','bests.v1']) assert.equal(sdk.supports(name),records,name);
+  for (const name of ['achievements.v1','bests.v1','bests.read.v1']) assert.equal(sdk.supports(name),records,name);
 }

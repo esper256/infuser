@@ -184,6 +184,7 @@ pub(crate) enum Operation {
     Mark(String),
     Earned,
     Report(Vec<String>, Source),
+    ReadBest(String),
     Best(String, i64, u32, Source),
 }
 
@@ -313,6 +314,16 @@ impl Database {
                         }
                     }
                     json!({"status":"recorded","added":added})
+                }
+                Operation::ReadBest(key) => {
+                    ensure!(
+                        f.bests().iter().any(|b| b.id == key),
+                        fault(422, "Unknown best.")
+                    );
+                    let value: Option<i64> = tx.query_row(
+                        "SELECT max(value) FROM sdk_progress WHERE app=?1 AND deployment=?2 AND beta=?3 AND player=?4 AND kind='best' AND id=?5",
+                        params![l.app, l.runtime_id(), beta, player, key], |r| r.get(0))?;
+                    json!({"status":"ok","value":value})
                 }
                 Operation::Best(key, value, rules, source) => {
                     let best = f
