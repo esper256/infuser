@@ -672,6 +672,32 @@ async fn publish_play_save_guest_react_update_and_revoke() -> Result<()> {
         .json()
         .await?;
     assert!(guest["chat_launch"].is_null());
+    assert_eq!(guest["name"], "Guest 1");
+    let second_guest: Value = game(2, reqwest::Method::GET, "/_infuser/api/v1/context")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(second_guest["name"], "Guest 2");
+    let snapshot: Value = game(1, reqwest::Method::GET, "/_infuser/api/v1/presence/v1")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    for player in [&guest, &second_guest] {
+        assert!(
+            snapshot["players"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["player_id"] == player["player_id"]
+                    && entry["name"] == player["name"]
+                    && entry["guest"] == true
+                    && entry["avatar"].is_null())
+        );
+    }
     assert_eq!(ctx["capabilities"]["device_settings"]["max_bytes"], 8192);
     assert!(
         ctx["capabilities"]["sdk"]["capabilities"]

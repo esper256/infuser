@@ -62,7 +62,7 @@ showPortrait(document.querySelector('#me'), await sdk.ready);
   Decode with `await image.decode()` before using the image as a texture.
   No Library login, external fetch or cross-origin permission is needed.
 - `avatars.fallback(name, player_id)` returns `{initials, background}` for
-  white text. Use the first code point of the first and last words, or
+  white text. Numbered guests use G1, G2 and so on. Otherwise use the first code point of the first and last words, or
   the first two of a single word, then uppercase in the local locale.
   Sum the code points of the player ID (name if absent) modulo six to index
   `#244d49`, `#44405e`, `#5a4933`, `#28465d`, `#573c52`, `#40533a`.

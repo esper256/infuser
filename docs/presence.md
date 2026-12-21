@@ -65,8 +65,9 @@ if (me.capabilities.presence?.version === 1) {
   screens and single player. No claim about gameplay mode is inferred.
 - `multiplayer` means membership in a live peer room or dedicated multiplayer session.
 - Accounts are deduplicated by opaque player ID. Guests have their own identity
-  and the name Guest; they do not pretend to be the signed-in owner. Multiple
-  independent guest launches can appear with the same display name.
+  and a numbered name such as Guest 2. The number stays with that launch
+  across reconnects and is local to the game deployment. Older launches
+  can still say Guest. Always use player IDs to identify seats.
 
 Online/game-open activity ages out after 90 seconds without heartbeat activity.
 Peer membership uses its existing 30-second coordinator lease. Disabled members

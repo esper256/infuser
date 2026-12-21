@@ -126,6 +126,7 @@ async fn borrowed_servers_isolate_admission_and_cut_off_expired_visits() -> Resu
             d.launches.insert(
                 who.into(),
                 Launch {
+                    guest_number: None,
                     deployment: (runtime != "pond").then(|| runtime.into()),
                     visit: (runtime != "pond").then(|| "visit".into()),
                     intent: None,
@@ -554,7 +555,7 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
         d.members.get_mut("a@example.test").unwrap().avatar = Some("loot-raccoon".into());
         for who in ["a","b","guest"] {
             let lease = controller.acquire("pond",who,now()-5)?;
-            d.launches.insert(who.into(),Launch{deployment:None,visit:None,intent:None,app:"pond".into(),build:"one".into(),email:if who=="b"{"b@example.test"}else{"a@example.test"}.into(),guest:who=="guest",host:format!("{who}.games.example.com"),token_hash:platform::hash(who),exchanged:true,expires:now()+300,ended:false, end_reason: None, library_session: String::new(),grant_expires:now()+120,seen:now(),lease_id:lease["lease_id"].as_str().map(str::to_owned),lease_token:lease["lease_token"].as_str().map(str::to_owned),beta:false});
+            d.launches.insert(who.into(),Launch{guest_number: None, deployment:None,visit:None,intent:None,app:"pond".into(),build:"one".into(),email:if who=="b"{"b@example.test"}else{"a@example.test"}.into(),guest:who=="guest",host:format!("{who}.games.example.com"),token_hash:platform::hash(who),exchanged:true,expires:now()+300,ended:false, end_reason: None, library_session: String::new(),grant_expires:now()+120,seen:now(),lease_id:lease["lease_id"].as_str().map(str::to_owned),lease_token:lease["lease_token"].as_str().map(str::to_owned),beta:false});
         }
         d.builds["pond/one"].manifest.validate()?;
         // Managed sessions are now an additive advertised capability.

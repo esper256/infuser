@@ -26,6 +26,26 @@ pub(crate) fn denied(id: Option<&str>, status: u16, reason: LaunchEnd) -> anyhow
 }
 
 impl Data {
+    // Reserve the number inside the launch write. An open tab can return after
+    // its heartbeat expires, so retain its number until authorization ends.
+    pub(crate) fn add_launch(&mut self, id: String, mut launch: Launch) {
+        if launch.guest {
+            let time = now();
+            let used: std::collections::BTreeSet<_> = self
+                .launches
+                .values()
+                .filter(|l| {
+                    l.guest
+                        && l.runtime_id() == launch.runtime_id()
+                        && (l.authorized(time) || l.live(time))
+                })
+                .filter_map(|l| l.guest_number)
+                .collect();
+            launch.guest_number = (1..).find(|n| !used.contains(n));
+        }
+        self.launches.insert(id, launch);
+    }
+
     pub(crate) fn launch_build(&self, id: &str, launch: &Launch) -> Result<&Build> {
         self.builds
             .get(&format!("{}/{}", launch.app, launch.build))
@@ -189,6 +209,12 @@ impl Database {
         Ok((id, l))
     }
     pub fn insert_launch(&self, id: &str, launch: &Launch) -> Result<()> {
+        if launch.guest {
+            return self.edit(|data| {
+                data.add_launch(id.to_owned(), launch.clone());
+                Ok(())
+            });
+        }
         self.connection.lock().unwrap().execute(
             "INSERT INTO runtime_launches(id,data) VALUES(?1,?2)
              ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE data!=excluded.data",

@@ -145,6 +145,8 @@ fn listed() -> bool {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Launch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest_number: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deployment: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visit: Option<String>,
@@ -228,6 +230,15 @@ impl LaunchEnd {
 pub const STALE: u64 = 7 * 24 * 60 * 60;
 
 impl Launch {
+    pub(crate) fn display_name(&self, data: &Data) -> String {
+        if self.guest {
+            self.guest_number
+                .map_or_else(|| "Guest".into(), |number| format!("Guest {number}"))
+        } else {
+            data.members[&self.email].name.clone()
+        }
+    }
+
     pub fn authorized(&self, time: u64) -> bool {
         self.exchanged && !self.ended && self.seen.saturating_add(STALE) > time
     }
@@ -1362,7 +1373,7 @@ pub fn preview(
         if let Some(intent) = &intent { intent.validate(&build.manifest)?; }
         let id=secret()[..32].to_string();let token=secret();
         let host=crate::game_urls::host(d, app, &id, &config.controller.domain);
-        d.launches.insert(id.clone(),Launch { deployment: None, visit: None,intent,app:app.into(),build:selected.build.clone(),email,guest:true,host:host.clone(),token_hash:hash(&token),exchanged:false,expires:now()+300,ended:false, end_reason: None, library_session: String::new(),grant_expires:now()+120,seen:now(),lease_id:None,lease_token:None,beta:false});
+        d.launches.insert(id.clone(),Launch { guest_number: None, deployment: None, visit: None,intent,app:app.into(),build:selected.build.clone(),email,guest:true,host:host.clone(),token_hash:hash(&token),exchanged:false,expires:now()+300,ended:false, end_reason: None, library_session: String::new(),grant_expires:now()+120,seen:now(),lease_id:None,lease_token:None,beta:false});
         Ok(serde_json::json!({"launch_id":id,"url":format!("https://{host}/_infuser/launch#infuser={token}")}))
     })
 }
