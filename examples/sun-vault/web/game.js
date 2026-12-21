@@ -22,7 +22,11 @@ function remember(id) {
     else sessionStorage.removeItem('table');
   } catch { /* The current page can still reconnect. */ }
 }
+function activity(value) {
+  if(sdk.supports('presence.v1'))void sdk.presence.setActivity(value).catch(()=>{});
+}
 function menu(message) {
+  activity('title_screen');
   clearInterval(timer);
   ui('table').hidden=true;
   ui('menu').hidden=false;
@@ -43,22 +47,37 @@ function interactive(){
     marked=true;void sdk.lifecycle.mark('interactive');
   }
 }
+function cardsOf(snapshot) {
+  const saved=snapshot.files['decks.json'];
+  if(snapshot.revision===null)return decks[0];
+  if(saved?.schema!==1 || !Array.isArray(saved.cards) || saved.cards.length!==3
+      || !saved.cards.every(Number.isSafeInteger) || !saved.cards.every(c=>c>=1&&c<=5)
+      || !rules.legal(...saved.cards))throw Error('Unsupported deck');
+  return saved.cards;
+}
 async function load() {
   ui('menu').hidden=true;
   try {
     const snapshot=await sdk.cloud.load('pvp-decks');
-    const saved=snapshot.files['decks.json'];
-    if(snapshot.revision!==null && (saved?.schema!==1 || !Array.isArray(saved.cards)
-        || saved.cards.length!==3 || !saved.cards.every(Number.isSafeInteger)
-        || !saved.cards.every(c=>c>=1&&c<=5) || !rules.legal(...saved.cards))) {
-      throw Error('Unsupported deck');
-    }
-    deck=saved?.cards ?? decks[0];
+    deck=cardsOf(snapshot);
     revision=snapshot.revision;
     pending=null;
+    conflict=snapshot.conflicts?.[0]?.candidate_revision;
+    if(conflict){
+      const other=cardsOf(await sdk.cloud.read('pvp-decks',conflict));
+      tell('Both versions preserved. Choose the deck to keep.');
+      for(const [id,label,cards] of [['current','Saved',deck],['candidate','Alternative',other]]){
+        ui(id).textContent=label+' · '+cards.join(' ');
+        ui(id).onclick=()=>{ui('resolve').hidden=true;deck=cards;void save();};
+      }
+      ui('resolve').hidden=false;
+      interactive();
+      return;
+    }
     sdk.saves.setDirty(false);
     try {resume=sessionStorage.getItem('table');} catch {}
     menu(context.guest?'Guest deck · temporary':'Choose your deck');
+    if(friend===false)tell('Could not read the invitation. Find a friend to try again.');
     if(friend){
       const intent=friend;friend=null;
       await online({intent});
@@ -72,17 +91,12 @@ async function save() {
   ui('menu').hidden=true;
   tell('Saving deck…');
   pending??={expectedRevision:revision,commitId:crypto.randomUUID(),
-    files:{'decks.json':{schema:1,cards:deck}},resolveCandidate:conflict};
+    files:{'decks.json':{schema:1,cards:deck}},candidateRevision:conflict};
   sdk.saves.setDirty(true);
   try {
-    const result=await sdk.cloud.commit('pvp-decks',pending);
+    const result=await (conflict?sdk.cloud.resolve:sdk.cloud.commit)('pvp-decks',pending);
     pending=null;
-    if(result.status==='conflict'){
-      conflict=result.candidate_revision;
-      revision=result.current_revision;
-      menu('Both versions preserved. Save again to choose this deck, or reload to use the current one.');
-      return;
-    }
+    if(result.status==='conflict'||conflict)return load();
     revision=result.revision;
     conflict=null;
     sdk.saves.setDirty(false);
@@ -117,7 +131,7 @@ function display(data) {
     const update=()=>{ui('clock').textContent=Math.max(0,Math.ceil((end-Date.now())/1000))+'s';};
     update();timer=setInterval(update,1000);
   }
-  if(stage==='finished')remember(null);
+  if(!solo && stage==='finished')remember(null);
 }
 function pick(card) {
   if(solo) {
@@ -134,14 +148,24 @@ function pick(card) {
   }
 }
 ui('solo').onclick=()=>{
+  activity('single_player');
   solo=[...decks[1]];
   display({stage:'pick',score:0,opponent:0,hand:[...deck],history:[]});
 };
-async function release(id) {
+async function release(id,message) {
+  ui('table').hidden=true;
+  clearInterval(timer);
+  tell('Leaving table…');
+  let deadline;
   try {
-    id??=(await sdk.runtime.status()).session_id;
-    if(id)await sdk.runtime.release(id);
-  } catch { /* A lost lease expires on the host. */ }
+    id??=(await sdk.runtime.status({signal:AbortSignal.timeout(5000)})).session_id;
+    if(id)await Promise.race([sdk.runtime.release(id),new Promise((_,reject)=>{
+      deadline=setTimeout(()=>reject(Error('Timeout')),5000);
+    })]);
+    menu(message);
+  } catch {
+    recovery('Could not confirm leaving. Try again.',()=>release(id,message));
+  } finally {clearTimeout(deadline);}
 }
 async function online(options) {
   if(ui('menu').hidden)return;
@@ -161,27 +185,30 @@ async function online(options) {
     ws.onclose=()=>{
       if(socket!==ws)return;
       socket=null;
-      menu(resume?'Connection lost. Try reconnecting to the same table.':'Table closed');
+      if(resume)menu('Connection lost. Try reconnecting to the same table.');
+      else void release(ws.infuser.lease_id,'Table closed');
     };
   } catch(error) {
     if(options.action==='resume' && ['resume_expired','session_ended'].includes(error.code))remember(null);
-    if(!resume)await release();
-    menu('Could not join · '+(error.code||'unavailable').replaceAll('_',' '));
+    const message='Could not join · '+(error.code||'unavailable').replaceAll('_',' ');
+    if(!resume)await release(undefined,message);
+    else menu(message);
   }
 }
 ui('create').onclick=()=>online({action:'create',activity:'multiplayer'});
 ui('resume').onclick=()=>online({action:'resume',target:{session_id:resume}});
 ui('leave').onclick=async()=>{
+  const soloPractice=!!solo;
   ui('leave').disabled=true;
   if(socket) {
     const old=socket;socket=null;
     remember(null);
     try {await sdk.sessions.disconnect(old);}catch{old.close(1000);}
-    await release(old.infuser.lease_id);
+    await release(old.infuser.lease_id,'Choose a table');
   }
   solo=null;
   ui('leave').disabled=false;
-  menu('Choose a table');
+  if(soloPractice)menu('Choose a table');
 };
 ui('browse').onclick=async()=>{
   const list=ui('friends');
@@ -193,6 +220,7 @@ ui('browse').onclick=async()=>{
       for(const player of room.players){
         if(player.player_id===self_id)continue;
         const join=document.createElement('button');
+        join.dataset.room=room.id;
         join.textContent='Join '+player.name+' · '+room.label;
         join.onclick=()=>online({action:'join',target:{session_id:room.id,player_id:player.player_id}});
         list.append(join);
@@ -205,6 +233,9 @@ try {
   context=await sdk.ready;
   ui('name').textContent=context.name;
   rules=(await WebAssembly.instantiateStreaming(fetch('rules.wasm'))).instance.exports;
-  if(sdk.supports('launch_intents.v1'))friend=(await sdk.launchIntent.consume()).intent;
+  if(sdk.supports('launch_intents.v1')){
+    try {friend=(await sdk.launchIntent.consume()).intent;}
+    catch {friend=false;}
+  }
   await load();
 } catch {recovery('Could not open Sun Vault. Retry or return to the Library.',()=>location.reload());}

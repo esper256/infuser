@@ -39,9 +39,16 @@ try {
   };
   const status=frame=>frame.evaluate(async()=>(await (await import('/_infuser/sdk/v1.js')).runtime.status()).state);
   const sky=await open('sky','load');
+  const competing=await open('sky');
   await sky.locator('#swap').click();
   await sky.locator('#save').click();
   await sky.getByText('Deck saved',{exact:true}).waitFor();
+  await competing.locator('#save').click();
+  await competing.getByText(/Both versions preserved/).waitFor();
+  await competing.locator('#current').click();
+  await competing.locator('#solo').waitFor();
+  assert.deepEqual(await competing.evaluate(async()=>
+    (await (await import('/_infuser/sdk/v1.js')).cloud.load('pvp-decks')).conflicts),[]);
   const river=await open('river');
   const cards=frame=>frame.locator('#cards .card').allTextContents();
   assert.deepEqual(await cards(sky),['2','3','4']);
@@ -70,7 +77,7 @@ try {
       return (await presence.get()).sessions.some(r=>r.id===id&&r.joinable&&r.players.length);
     },id,{polling:300});
     await b.locator('#browse').click();
-    await b.locator('#friends button').filter({hasText:id.slice(0,5)}).click();
+    await b.locator(`#friends button[data-room="${id}"]`).click();
     for(const frame of [a,b])await frame.getByText('Choose a card').waitFor();
     assert.equal(await table(b),id);
     return id;
@@ -81,6 +88,12 @@ try {
   const pick=async frame=>frame.locator('#hand button').first().click();
   await pick(river);
   await river.getByText('Card sealed').waitFor();
+  const navigated=river.page().waitForEvent('framenavigated',f=>f===river);
+  await river.evaluate(()=>location.reload());
+  await navigated;
+  await river.locator('#resume').click();
+  await river.getByText('Card sealed').waitFor();
+  assert.equal(await table(river),first);
   assert.equal(await sky.locator('#history').textContent(),'');
   await pick(sky);
   await sky.getByText('2 vs 1').waitFor();
@@ -97,6 +110,14 @@ try {
       await frame.locator('#solo').waitFor();
       assert.equal(await status(frame),'idle');
     }
+  }
+  await start(river,sky);
+  await river.locator('#leave').click();
+  await sky.getByText('Rival left').waitFor();
+  await sky.locator('#leave').click();
+  for(const frame of [river,sky]){
+    await frame.locator('#solo').waitFor();
+    assert.equal(await status(frame),'idle');
   }
   assert.deepEqual(errors,[]);
   console.log('PASS two independent server tables, private decisions and lease release');

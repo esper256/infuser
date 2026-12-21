@@ -33,6 +33,7 @@ struct Side {
     cards: Vec<u32>,
     choice: Option<u32>,
     score: u8,
+    released: bool,
 }
 impl Side {
     fn new(seat: &Seat) -> Self {
@@ -43,6 +44,7 @@ impl Side {
             cards: vec![],
             choice: None,
             score: 0,
+            released: false,
         }
     }
 }
@@ -62,6 +64,7 @@ struct Table {
     sides: Vec<Side>,
     stage: Stage,
     until: Instant,
+    waiting_until: Option<Instant>,
     revealed: Vec<[u32; 2]>,
     result: Option<&'static str>,
 }
@@ -74,6 +77,7 @@ impl Table {
             sides: vec![Side::new(seat)],
             stage: Stage::Setup,
             until: Instant::now() + SETUP,
+            waiting_until: None,
             revealed: vec![],
             result: None,
         }
@@ -97,6 +101,7 @@ impl Table {
         }
         // Confirm against the public descriptor that allowed this join.
         // The internal seat is already taken when the next request arrives.
+        self.waiting_until = Some(self.until);
         self.sides.push(Side::new(seat));
         self.stage = Stage::Setup;
         self.until = Instant::now() + SETUP;
@@ -289,16 +294,21 @@ impl Game for Vault {
             if reason == Release::Cancelled && i == 1 && t.stage == Stage::Setup {
                 t.sides.pop();
                 t.stage = Stage::Waiting;
+                t.until = t.waiting_until.take().unwrap_or(t.until);
+                t.expire(Instant::now());
                 t.send_views();
                 return;
             }
             t.sides[i].output = None;
+            t.sides[i].released = true;
             if t.stage != Stage::Finished {
                 t.finish("left");
                 t.send_views();
             }
-            let room = t.room.clone();
-            self.rooms.remove(&room);
+            if t.sides.iter().all(|side| side.released) {
+                let room = t.room.clone();
+                self.rooms.remove(&room);
+            }
         }
     }
     fn tick(&mut self, now: Instant) {
@@ -395,5 +405,27 @@ mod tests {
             table.expire(table.until);
             assert!(table.stage == Stage::Retired);
         }
+    }
+
+    #[test]
+    fn leaving_preserves_the_other_seat_until_release() {
+        let mut game = Vault::default();
+        let mut table = picking();
+        let room = table.room.clone();
+        let original = Instant::now() + Duration::from_secs(100);
+        table.stage = Stage::Setup;
+        table.waiting_until = Some(original);
+        game.rooms.insert(room.clone(), table);
+        game.release(&seat("b"), Release::Cancelled);
+        let table = game.rooms.get_mut(&room).unwrap();
+        assert_eq!(table.until, original);
+        assert_eq!(table.sides.len(), 1);
+        table.sides.push(Side::new(&seat("b")));
+        table.stage = Stage::Playing;
+        game.suspend(&seat("b"));
+        game.release(&seat("a"), Release::Left);
+        assert_eq!(game.rooms[&room].view(1)["result"], "left");
+        game.release(&seat("b"), Release::Left);
+        assert!(game.rooms.is_empty());
     }
 }
