@@ -152,7 +152,9 @@ Guests have separate identities. Never use a display name as an account/save key
 
 The helper serializes admissions. Your callback must reserve a seat before it
 returns, respect its abort signal, and finish within four seconds. `attach` may
-run again on resume; replace the old socket without creating another player.
+run again on resume. Replace the old socket without creating another player.
+Finish attachment within four seconds. Neither callback should await a
+queued helper method such as `hosting.report()`, which runs after admission.
 `release` must free that reservation even if attachment never happened. Do not
 leave a new empty room behind after a rejected reservation. Other game-specific
 entry paths must use the same atomic seat accounting.

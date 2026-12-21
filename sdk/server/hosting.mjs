@@ -24,6 +24,8 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
   if (!dev && (origin.protocol !== 'https:' || origin.origin !== env.INFUSER_CONNECTION_ISSUER)) throw new Error('Infuser API origin does not match its issuer');
   if (origin.pathname !== '/' || origin.search || origin.hash || origin.username || origin.password) throw new Error('Infuser API URL must be an origin');
   if (!sockets?.options?.noServer) throw new Error('Use a WebSocketServer with noServer:true');
+  const outsideScope = (identity, scope) => ['app_id','instance_id','group_id','build_id','deployment_id']
+    .some(field => identity[field] !== scope[field]);
   let registration, registering, coordinator, seq = 0, queue = Promise.resolve(), stopped = false;
   let controlState = 'starting', lastContact = Date.now();
   const reservations = new Map(); // launch/session -> held seat, including reconnect grace.
@@ -49,7 +51,7 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
           || (scope.deployment_id ?? scope.app_id) !== (env.INFUSER_DEPLOYMENT_ID ?? env.INFUSER_GAME_ID)
           || !scope.build_id || !scope.group_id || !result.token || !result.coordinator
           || !Number.isSafeInteger(result.expires_at) || result.expires_at <= seconds()
-          || scope.exp !== result.expires_at) {
+          || scope.exp !== result.expires_at || (registration && outsideScope(scope,registration.scope))) {
         throw new Error('Invalid Infuser registration scope');
       }
       if (coordinator !== result.coordinator) {coordinator=result.coordinator;seq=0;}
@@ -165,8 +167,7 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
       await register();
       // An instance token can be renewed, but no game may receive a proof
       // for another build or a different deployment of the same source app.
-      if (['app_id','instance_id','group_id','build_id','deployment_id'].some(
-          field => identity[field] !== registration.scope[field])) {
+      if (outsideScope(identity,registration.scope)) {
         deny(raw,'identity_expired');
         return;
       }
@@ -191,15 +192,23 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
         resumed = true;
       } else {
         const pending = Promise.resolve(admit({identity, request:intent, signal:abort.signal}));
-        // A late callback still owns its reservation until we explicitly release it.
-        pending.then(value=>{if(abort.signal.aborted) Promise.resolve(value?.release?.('admission_cancelled')).catch(onError);}).catch(()=>{});
         const expired = new Promise((_,reject)=>{admissionTimer=setTimeout(()=>{abort.abort();reject(new AdmissionError('admission_rejected'));},4000);});
-        const reservation = await Promise.race([pending,expired]);
-        clearTimeout(admissionTimer);
+        let reservation;
+        try {
+          reservation = await Promise.race([pending,expired]);
+        } catch(error) {
+          // Only the timeout owns a possible late result. A resolved race
+          // transfers sole ownership to this admission, even on cancellation.
+          if (abort.signal.aborted) pending.then(value=>value?.release?.('admission_cancelled'),()=>{}).catch(onError);
+          throw error;
+        } finally { clearTimeout(admissionTimer); }
+        if (abort.signal.aborted) {
+          await reservation?.release?.('admission_cancelled');
+          throw new AdmissionError('admission_rejected');
+        }
         if (!reservation?.session || typeof reservation.attach !== 'function' || typeof reservation.release !== 'function') {
           await reservation?.release?.('invalid_reservation');throw new AdmissionError('admission_rejected');
         }
-        if (abort.signal.aborted) throw new AdmissionError('admission_rejected');
         entry = {key:identity.launch_id+'/'+reservation.session.id,reservation,identity,released:false};
         if (reservations.has(entry.key)) {entry=undefined;await reservation.release('already_connected');throw new AdmissionError('already_connected');}
         if (intent.target && reservation.session.id !== intent.target.session_id) {entry=undefined;await reservation.release('wrong_session');throw new AdmissionError('session_ended');}
@@ -225,7 +234,14 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
         serial(snapshot).catch(onError);
       });
       try {
-        await entry.reservation.attach(socket,{identity,resumed});
+        const result = entry.reservation.attach(socket,{identity,resumed,signal:abort.signal});
+        if (result?.then) {
+          const expired = new Promise((_,reject)=>{
+            admissionTimer=setTimeout(()=>{abort.abort();reject(new AdmissionError('admission_rejected'));},4000);
+          });
+          await Promise.race([result,expired]);
+          clearTimeout(admissionTimer);
+        }
         attached=true;
       } catch(error) {
         // A failed attach must not start a new reconnect grace period.

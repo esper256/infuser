@@ -40,7 +40,7 @@ async function fixture(t,create,options={}) {
       assert.equal(request.headers.Authorization,'Bearer bootstrap');
       assert.deepEqual(body,{app_id:'pond',instance_id:'runtime'});
       const exp=Math.floor(Date.now()/1000)+120;
-      return send({scope:{...scope,exp},token:'token'+(++number),expires_at:exp,
+      return send({scope:{...scope,...options.changedScope,exp},token:'token'+(++number),expires_at:exp,
         connection:{path:'/socket'},coordinator:epoch,draining:false});
     }
     assert.equal(request.headers.Authorization,'Bearer token'+number);
@@ -69,6 +69,7 @@ async function fixture(t,create,options={}) {
       calls.push('reserve '+identity.player_id);
       options.reserved?.();
       await options.wait;
+      if(options.malformed)return {release:()=>calls.push('release')};
       return {session:room,release:()=>calls.push('release'),attach(){
         if(options.failAttach)throw Error('attach failed');
         if(options.failAsyncAttach)return Promise.reject(Error('attachment failed'));
@@ -129,11 +130,11 @@ for(const fault of ['failAttach','failAsyncAttach','rejectTransport'])test(fault
   assert.equal(f.calls.filter(x=>x==='release').length,1);
 });
 
-test('cancelling a pending admission frees its late reservation exactly once',async t=>{
+for(const malformed of [false,true])test('cancelled admission releases once, malformed='+malformed,async t=>{
   let reserved,finish;
   const started=new Promise(resolve=>{reserved=resolve;});
   const wait=new Promise(resolve=>{finish=resolve;});
-  const f=await fixture(t,current,{reserved,wait});
+  const f=await fixture(t,current,{reserved,wait,malformed});
   const raw=f.open('one');
   await started;
   raw.destroy();
@@ -153,3 +154,14 @@ test('a friend leaving between reserve and commit preserves the exact denial',as
   assert.deepEqual(f.decisions.map(d=>d.body),[{session:room},{error:'friend_left'}]);
   assert.deepEqual(f.reports.at(-1).sessions,[]);
 });
+
+for(const field of ['build_id','group_id','deployment_id'])
+  test('renewal cannot switch '+field,async t=>{
+    const options={};
+    const f=await fixture(t,current,options);
+    options.changedScope={[field]:'different'};
+    options.unauthorized=true;
+    await assert.rejects(f.hosting.report(),/registration scope/);
+    // A rejected renewal must leave the previous credential installed.
+    assert.equal(f.reports.length,1);
+  });
