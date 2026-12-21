@@ -12,7 +12,7 @@ const codes = new Set(['session_ended','session_full','friend_left','session_una
 
 // Instantiate once. sockets is a ws.WebSocketServer({noServer:true}); admit reserves
 // a seat atomically and returns {session, attach(socket), release(reason), suspend?}.
-export function createInfuserServer({server, sockets, admit, sessions, onControl = () => {}, onError = error => console.warn('Infuser:', error.code || 'error', error.message), env = process.env}) {
+export function createInfuserServer({server, sockets, admit, sessions, discovery, onControl = () => {}, onError = error => console.warn('Infuser:', error.code || 'error', error.message), env = process.env}) {
   const verify = createConnectionVerifier(env);
   if (!verify) {
     if(env.INFUSER_INSTANCE_TOKEN || env.INFUSER_API_URL)throw new Error('Incomplete Infuser server configuration');
@@ -63,15 +63,32 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
     try {return await registering;} finally {registering=undefined;}
   }
   async function api(path, body, method) {
-    let auth = await register();
-    try {return await fetchJson(path,auth.token,body,method);}
+    // A new coordinator can advertise fewer versions on credential renewal.
+    const send=auth=>{
+      if(!auth.limits?.discovery_versions?.includes(1)){
+        if(body?.session)delete body.session.discovery;
+        for(const room of body?.sessions || [])delete room.discovery;
+      }
+      return fetchJson(path,auth.token,body,method);
+    };
+    const auth=await register();
+    try {return await send(auth);}
     catch(error) {
       if (error.status !== 401) throw error;
-      auth = await register(true);
-      return fetchJson(path,auth.token,body,method);
+      return send(await register(true));
     }
   }
-  const descriptor = value => ({id:value.id,label:value.label,activity:value.activity,joinable:value.joinable,max_players:value.max_players});
+  const descriptor = value => {
+    const room={id:value.id,label:value.label,activity:value.activity,joinable:value.joinable,max_players:value.max_players};
+    if(room.activity==='multiplayer' && registration?.limits?.discovery_versions?.includes(1)){
+      const details=discovery?.(value);
+      if(details){
+        const {format,revision,match_type,clock_seconds}=details;
+        room.discovery={version:1,format,revision,match_type,clock_seconds};
+      }
+    }
+    return room;
+  };
   async function release(entry, reason) {
     if (entry.released) return;
     entry.released = true; clearTimeout(entry.timer);

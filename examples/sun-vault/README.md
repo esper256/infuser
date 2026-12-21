@@ -41,6 +41,7 @@ and run `node tests/sun_vault_journey.mjs` in the same shell.
 | Progress | [Browser](web/game.js) reads the `pvp-decks` checkpoint before saving. It retains the same commit on retry and offers an explicit choice on conflict. Keep a game's existing solo save IDs when adding this group. |
 | Discovery | The browser reads presence without a lease. It consumes a launch intent once and sends both IDs. A failed exact join returns to the menu. Creating a separate room requires a click. |
 | Private state | [Server](src/main.rs) implements [Game](../../sdk/server-rust/src/lib.rs). The creator submits a legal deck, catalog revision, clock and format before advertising. A successful final join closes the table. Invalid setup times out. |
+| Finding a table | The [room listing](../../docs/dedicated-sessions.md#show-match-rules-before-joining) shows the mode, format, catalog revision and turn clock when supported. The server checks each deck against the same rules. |
 | Decisions | Each choice needs the current game and decision IDs and a card still in that hand. Only completed rounds enter public history. A reconnect gets a new private view with the original deadline. |
 | Exit | Leave disconnects the socket and then releases the lease. Each new duel gets fresh IDs and cards. The example stores active tables in memory and lets signed-in players [recover from a new launch](../../docs/dedicated-sessions.md#resume-from-a-new-browser-or-device) while the turn clock still runs. Guests can reconnect from the original launch for 30 seconds. |
 

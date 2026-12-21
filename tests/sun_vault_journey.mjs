@@ -69,7 +69,7 @@ try {
   console.log('PASS offline practice, deck isolation, guest and load recovery');
 
   const table=frame=>frame.evaluate(()=>sessionStorage.getItem('table'));
-  async function start(a,b) {
+  async function start(a,b,legacy=false) {
     await a.locator('#create').click();
     await a.getByText('Waiting for your rival').waitFor();
     const id=await table(a);
@@ -83,13 +83,28 @@ try {
       browse.click();
       return false;
     },id,{polling:500});
-    await b.locator(`#friends button[data-room="${id}"]`).click();
+    const join=b.locator(`#friends button[data-room="${id}"]`);
+    if(legacy)assert.match(await join.textContent(),/Sun Vault · [0-9a-f]{5}$/);
+    else assert.match(await join.textContent(),/duel · trio v1 · 60s$/);
+    await join.click();
     for(const frame of [a,b])await frame.getByText('Choose a card').waitFor();
     assert.equal(await table(b),id);
     return id;
   }
   const first=await start(river,sky);
-  const second=await start(river2,sky2);
+  // A host without match details still supplies the label. The same game
+  // handshake validates the deck and turn settings on both tables.
+  await sky2.evaluate(()=>{
+    const original=window.fetch;
+    window.fetch=async(...args)=>{
+      const response=await original(...args);
+      if(!response.ok || !response.url.endsWith('/presence/v1'))return response;
+      const snapshot=await response.json();
+      for(const room of snapshot.sessions)delete room.discovery;
+      return Response.json(snapshot);
+    };
+  });
+  const second=await start(river2,sky2,true);
   assert.notEqual(first,second);
   const pick=async frame=>frame.locator('#hand button').first().click();
   await pick(river);

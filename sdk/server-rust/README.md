@@ -32,10 +32,13 @@ HTTP health check, signed upgrade, pings, token renewal and session reports.
    untrusted. Reject stale match and decision IDs. A text or binary frame
    goes through unchanged.
 4. In `sessions`, include pending and suspended seats' rooms. Report
-   joinability from game state. Omit a room to close it permanently.
+   joinability from game state. Use [discovery](../../docs/dedicated-sessions.md#show-match-rules-before-joining)
+   for optional public rules. Omit a room to close it permanently.
    `control` tells the game when to stop offering new games and rematches.
 5. On `suspend`, discard that connection's sender and retain private state.
-   An unexpected loss allows a 30-second same-launch resume. `release`
+   By default a player has 30 seconds to resume from the same launch.
+   For [cross-launch recovery](../../docs/dedicated-sessions.md#resume-from-a-new-browser-or-device),
+   use `can_resume` to end a hold when a turn expires. `release`
    frees the seat once, including cancelled reservations that never attached.
    A clean code 1000 leave releases immediately.
 

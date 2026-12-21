@@ -304,9 +304,11 @@ pub(super) fn live_sessions(
         let reason = if p.draining(data,app).is_some() {Some("server_draining")}
             else if session.connections.len() >= session.max_players as usize {Some("full")}
             else if !session.joinable {Some("closed")} else {None};
-        json!({"id":session.id,"label":session.label,"activity":session.activity,
+        let mut room=json!({"id":session.id,"label":session.label,"activity":session.activity,
             "joinable":reason.is_none(),"reason":reason,
-            "max_players":session.max_players,"players":players.into_values().collect::<Vec<_>>()})
+            "max_players":session.max_players,"players":players.into_values().collect::<Vec<_>>()});
+        if let Some(details)=&session.discovery {room["discovery"]=json!(details);}
+        room
     }).collect()
 }
 

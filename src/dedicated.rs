@@ -3,6 +3,7 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const DISCOVERY_VERSION: u32 = 1;
 pub const CAPABILITY: &str = "sessions.v1";
 pub const REPORT_SECONDS: u64 = 45;
 pub const RECOVERY: &str = "sessions.recovery.v1";
@@ -120,7 +121,38 @@ pub fn session_id(id: &str) -> bool {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct Discovery {
+    version: u32,
+    format: String,
+    revision: u32,
+    match_type: String,
+    clock_seconds: u32,
+}
+impl Discovery {
+    fn validate(&self) -> Result<()> {
+        let token = |s: &str| {
+            (1..=32).contains(&s.len())
+                && s.starts_with(|c: char| c.is_ascii_lowercase())
+                && s.bytes().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-')
+                })
+        };
+        ensure!(
+            self.version == DISCOVERY_VERSION
+                && token(&self.format)
+                && token(&self.match_type)
+                && self.revision > 0
+                && self.clock_seconds <= 86400,
+            "invalid public session details"
+        );
+        Ok(())
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Session {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery: Option<Discovery>,
     pub id: String,
     pub label: String,
     pub activity: Activity,
@@ -131,6 +163,13 @@ pub struct Session {
 }
 impl Session {
     pub fn validate(&self, declaration: &Declaration) -> Result<()> {
+        if let Some(details) = &self.discovery {
+            ensure!(
+                self.activity == Activity::Multiplayer,
+                "only multiplayer sessions advertise match details"
+            );
+            details.validate()?;
+        }
         ensure!(
             session_id(&self.id),
             "session IDs must be fresh 32-character lowercase hex IDs"
@@ -206,7 +245,7 @@ pub fn fault(status: u16, code: &'static str, message: &'static str) -> anyhow::
 }
 
 pub fn capabilities() -> serde_json::Value {
-    serde_json::json!({"version":1,"status":"candidate","policies":["shared","multiple"],"max_sessions":MAX_SESSIONS,
+    serde_json::json!({"version":1,"status":"candidate","discovery_versions":[DISCOVERY_VERSION],"policies":["shared","multiple"],"max_sessions":MAX_SESSIONS,
         "report_interval_seconds":10,"report_expiry_seconds":REPORT_SECONDS,"reconnect_grace_seconds":RECONNECT_SECONDS,
         "max_message_bytes":crate::connections::MAX_MESSAGE_BYTES,"max_connections_per_launch":crate::connections::MAX_PER_LAUNCH,
         "max_active_connections":crate::connections::MAX_CONNECTIONS})
