@@ -7,7 +7,7 @@ It connects the game's existing room logic to Infuser's players and Join Friend.
 After integration, return to [Explicit play modes](agents.md#explicit-play-modes)
 and continue through saves, presentation, publication, and handoff.
 
-SDK v1 candidate for browser games using Node `ws`. One managed process can host
+The version 1 server protocol is independent of the browser SDK target and server language. The reference adapter uses Node `ws`. One managed process can host
 one shared multiplayer run or several explicitly created runs. Infuser handles
 verified player identity, discovery, cold start and connection lifetime. The game
 keeps its room rules, simulation, saves and text/binary gameplay messages.
@@ -143,7 +143,7 @@ The sketch uses game-owned functions. A complete runnable example is
 [Dedicated Server Lab](../examples/dedicated-node/README.md). Each descriptor is
 `{id,label,activity,joinable,max_players}`. Generate a new `sessionId()` for each
 run; never reuse an ended run's ID. Use `solo` or `multiplayer` as the activity.
-Only multiplayer runs should be joinable. Keep the label short and useful.
+Only multiplayer runs should be joinable. Use a printable, nonblank label of at most 80 characters. Keep private game data out of labels.
 
 `identity` includes opaque `player_id`, display `name`, `guest`, `launch_id`,
 `connection_id`, `app_id`, `build_id`, `instance_id` and `group_id`. Use the verified
@@ -152,7 +152,9 @@ Guests have separate identities. Never use a display name as an account/save key
 
 The helper serializes admissions. Your callback must reserve a seat before it
 returns, respect its abort signal, and finish within four seconds. `attach` may
-run again on resume; replace the old socket without creating another player.
+run again on resume. Replace the old socket without creating another player.
+Finish attachment within four seconds. Neither callback should await a
+queued helper method such as `hosting.report()`, which runs after admission.
 `release` must free that reservation even if attachment never happened. Do not
 leave a new empty room behind after a rejected reservation. Other game-specific
 entry paths must use the same atomic seat accounting.
@@ -186,6 +188,8 @@ An old title screen must reopen from the Library to use the new backend. Do not
 make a gameplay session immortal merely because a title-screen tab remains open.
 
 ## HTTP contract and debugging
+
+These routes define the version 1 managed WebSocket protocol.
 
 Browser attempts use the game launch cookie and exact game origin:
 
@@ -264,7 +268,33 @@ the installation issuer from `INFUSER_CONNECTION_ISSUER`, audience
 `connection_id`. Proofs last at most 60 seconds. The signed payload contains the
 identity fields listed above and `request:{action,activity,target}`; target has
 `session_id` and optional `player_id`. Keep gameplay bodies out of identity checks.
-The Node helper implements this contract and the reconnect reservation lifecycle.
+Before game code sees a connection, match the proof's `app_id`, `group_id`,
+`build_id`, `instance_id` and optional `deployment_id` against the scope returned by
+registration. A home deployment omits the deployment ID in both. A borrowed
+deployment must match exactly. Reject expired, incomplete or replayed proofs.
+The low-level Node signature verifier alone has no registration context.
+Use the hosting helper for these checks.
+
+### Adapter behavior
+
+- Allow four seconds for a game to reserve a seat. The gateway bounds the
+  whole upstream WebSocket handshake to ten seconds. On cancellation or
+  failed attachment release the reservation exactly once, including a late
+  callback. A lost admission response can be retried with the same ID and
+  identical body. Never run game admission twice.
+- For an exact join, keep the requested room accepting the reserved player
+  until the admission response. A missing friend, closed room or full table
+  ends this attempt. Never substitute a new room. Only then attach the socket
+  and report any change to joinability.
+- Renew the 120-second token with 30 seconds to spare. On a changed coordinator
+  register and send a fresh complete snapshot. A stale token or coordinator
+  cannot grant a new seat. Stop serving retired instances.
+- Handle WebSocket ping and pong even when players send no turns. Normal close
+  (1000) releases the seat. After an interruption retain it for at most 30
+  seconds for the same launch and session. Discard it after expiry or process loss.
+- Treat new optional fields as additive. An incompatible change requires a
+  negotiated capability or a new protocol version. Hosted games can keep
+  shipping their original v1 helper.
 
 Use [publisher diagnostics](server-diagnostics.md) for process logs, startup/crash
 details and recent attempts. Agent publication checks do not require Google login;

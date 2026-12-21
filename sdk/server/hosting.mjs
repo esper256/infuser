@@ -24,6 +24,8 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
   if (!dev && (origin.protocol !== 'https:' || origin.origin !== env.INFUSER_CONNECTION_ISSUER)) throw new Error('Infuser API origin does not match its issuer');
   if (origin.pathname !== '/' || origin.search || origin.hash || origin.username || origin.password) throw new Error('Infuser API URL must be an origin');
   if (!sockets?.options?.noServer) throw new Error('Use a WebSocketServer with noServer:true');
+  const outsideScope = (identity, scope) => ['app_id','instance_id','group_id','build_id','deployment_id']
+    .some(field => identity[field] !== scope[field]);
   let registration, registering, coordinator, seq = 0, queue = Promise.resolve(), stopped = false;
   let controlState = 'starting', lastContact = Date.now();
   const reservations = new Map(); // launch/session -> held seat, including reconnect grace.
@@ -44,6 +46,14 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
     if (registering) return registering;
     registering = (async()=>{
       const result = await fetchJson('/api/server/v1/register',env.INFUSER_INSTANCE_TOKEN,{app_id:env.INFUSER_GAME_ID,instance_id:env.INFUSER_INSTANCE_ID});
+      const scope = result.scope;
+      if (!scope || scope.app_id !== env.INFUSER_GAME_ID || scope.instance_id !== env.INFUSER_INSTANCE_ID
+          || (scope.deployment_id ?? scope.app_id) !== (env.INFUSER_DEPLOYMENT_ID ?? env.INFUSER_GAME_ID)
+          || !scope.build_id || !scope.group_id || !result.token || !result.coordinator
+          || !Number.isSafeInteger(result.expires_at) || result.expires_at <= seconds()
+          || scope.exp !== result.expires_at || (registration && outsideScope(scope,registration.scope))) {
+        throw new Error('Invalid Infuser registration scope');
+      }
       if (coordinator !== result.coordinator) {coordinator=result.coordinator;seq=0;}
       registration = result;
       if (controlState === 'starting') controlState = result.draining ? 'draining' : 'running';
@@ -68,7 +78,7 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
     if (entry.socket?.readyState < 2) entry.socket.close(1001,'Session ended');
     await entry.reservation.release?.(reason);
   }
-  async function snapshot() {
+  async function snapshot(recover = true) {
     const rooms = new Map((sessions ? await sessions() : []).map(s => [s.id,{...descriptor(s),connections:[]}]));
     for (const entry of reservations.values()) {
       if (entry.released) continue;
@@ -83,9 +93,9 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
       const result = await api('/api/server/v1/sessions',body,'PUT');
       seq = Math.max(seq,result.seq);
     } catch(error) {
-      if (error.code !== 'coordinator_restarted') throw error;
+      if (!recover || error.code !== 'coordinator_restarted') throw error;
       await register(true);
-      return snapshot();
+      return snapshot(false);
     }
   }
   async function sync() {
@@ -114,15 +124,54 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
     raw.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     const deadline=setTimeout(()=>raw.destroy(),1000);deadline.unref?.();
   }
+  // The admission route commits a single result per connection. A dropped
+  // response can be recovered by repeating the identical body once.
+  async function confirm(path, body) {
+    try { return await api(path, body); }
+    catch (error) {
+      if (error.status || !(error instanceof TypeError || error instanceof SyntaxError || error.name === 'TimeoutError')) throw error;
+      return api(path, body);
+    }
+  }
+  // ws may defer its callback for an asynchronous verifyClient hook.
+  // A rejected upgrade closes the raw socket without invoking the callback.
+  async function accept(request, raw, head, signal) {
+    let timer, cancel;
+    try {
+      return await new Promise((resolve,reject)=>{
+        let done=false;
+        cancel=()=>{done=true;reject(new AdmissionError('admission_rejected'));};
+        timer=setTimeout(cancel,4000);
+        signal.addEventListener('abort',cancel,{once:true});
+        sockets.handleUpgrade(request,raw,head,socket=>{
+          if(done || signal.aborted){socket.terminate();return;}
+          done=true;
+          socket.on('error',()=>{});
+          resolve(socket);
+        });
+      });
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort',cancel);
+    }
+  }
   async function upgrade(request, raw, head) {
+    if (stopped || raw.destroyed) { deny(raw,'admission_rejected'); return; }
     let identity;
     try {identity=verify(request);} catch {deny(raw,'identity_expired');return;}
-    let entry, attached = false, resumed = false, admissionTimer;
+    let entry, attached = false, resumed = false, confirming = false, attachFailed = false, admissionTimer;
     const abort = new AbortController();
     const disconnected = () => abort.abort();
     raw.once('close',disconnected);
     try {
       await register();
+      // An instance token can be renewed, but no game may receive a proof
+      // for another build or a different deployment of the same source app.
+      if (outsideScope(identity,registration.scope)) {
+        deny(raw,'identity_expired');
+        return;
+      }
+      if (abort.signal.aborted || raw.destroyed) return;
       if (request.url !== registration.connection.path) throw new AdmissionError('admission_rejected');
       let intent = identity.request;
       if (!intent || !['play','create','join','resume'].includes(intent.action)) throw new AdmissionError('admission_rejected');
@@ -143,46 +192,83 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
         resumed = true;
       } else {
         const pending = Promise.resolve(admit({identity, request:intent, signal:abort.signal}));
-        // A late callback still owns its reservation until we explicitly release it.
-        pending.then(value=>{if(abort.signal.aborted) Promise.resolve(value?.release?.('admission_cancelled')).catch(onError);}).catch(()=>{});
         const expired = new Promise((_,reject)=>{admissionTimer=setTimeout(()=>{abort.abort();reject(new AdmissionError('admission_rejected'));},4000);});
-        const reservation = await Promise.race([pending,expired]);
-        clearTimeout(admissionTimer);
+        let reservation;
+        try {
+          reservation = await Promise.race([pending,expired]);
+        } catch(error) {
+          // Only the timeout owns a possible late result. A resolved race
+          // transfers sole ownership to this admission, even on cancellation.
+          if (abort.signal.aborted) pending.then(value=>value?.release?.('admission_cancelled'),()=>{}).catch(onError);
+          throw error;
+        } finally { clearTimeout(admissionTimer); }
+        if (abort.signal.aborted) {
+          await reservation?.release?.('admission_cancelled');
+          throw new AdmissionError('admission_rejected');
+        }
         if (!reservation?.session || typeof reservation.attach !== 'function' || typeof reservation.release !== 'function') {
           await reservation?.release?.('invalid_reservation');throw new AdmissionError('admission_rejected');
         }
-        if (abort.signal.aborted) throw new AdmissionError('admission_rejected');
         entry = {key:identity.launch_id+'/'+reservation.session.id,reservation,identity,released:false};
-        if (reservations.has(entry.key)) {await reservation.release('already_connected');entry=undefined;throw new AdmissionError('already_connected');}
-        if (intent.target && reservation.session.id !== intent.target.session_id) {await reservation.release('wrong_session');entry=undefined;throw new AdmissionError('session_ended');}
+        if (reservations.has(entry.key)) {entry=undefined;await reservation.release('already_connected');throw new AdmissionError('already_connected');}
+        if (intent.target && reservation.session.id !== intent.target.session_id) {entry=undefined;await reservation.release('wrong_session');throw new AdmissionError('session_ended');}
         reservations.set(entry.key,entry);
       }
-      await api('/api/server/v1/connections/'+identity.connection_id+'/admission',{session:descriptor(entry.reservation.session)});
+      confirming = true;
+      const decision = await confirm('/api/server/v1/connections/'+identity.connection_id+'/admission',
+        {session:descriptor(entry.reservation.session)});
+      if (decision.accepted !== true) throw new AdmissionError('admission_rejected');
       if (abort.signal.aborted || raw.destroyed) throw new AdmissionError('admission_rejected');
       // handleUpgrade commits only after Infuser accepts the exact reserved room.
-      sockets.handleUpgrade(request,raw,head,socket=>{
-        const old = entry.socket;
-        clearTimeout(entry.timer);entry.identity=identity;entry.disconnectedAt=0;entry.socket=socket;
-        if (old && old !== socket) old.terminate();
-        socket.once('close',code=>{
-          if (entry.socket !== socket || entry.released) return;
-          entry.socket=null;entry.disconnectedAt=Date.now();
-          if(code===1000){serial(async()=>{await release(entry,'left_session');await snapshot();}).catch(onError);return;}
-          Promise.resolve().then(()=>entry.reservation.suspend?.()).catch(onError);
-          entry.timer=setTimeout(()=>serial(async()=>{await release(entry,'reconnect_expired');await snapshot();}).catch(onError),30000);
-          entry.timer.unref?.();
-          serial(snapshot).catch(onError);
-        });
-        socket.on('error',()=>{});
-        attached=true;
-        try {entry.reservation.attach(socket,{identity,resumed});} catch(error) {socket.terminate();throw error;}
+      const socket = await accept(request,raw,head,abort.signal);
+      const old = entry.socket;
+      clearTimeout(entry.timer);entry.identity=identity;entry.disconnectedAt=0;entry.socket=socket;
+      if (old && old !== socket) old.terminate();
+      socket.once('close',code=>{
+        if (entry.socket !== socket || entry.released) return;
+        entry.socket=null;entry.disconnectedAt=Date.now();
+        if(code===1000){serial(async()=>{await release(entry,'left_session');await snapshot();}).catch(onError);return;}
+        Promise.resolve().then(()=>entry.reservation.suspend?.()).catch(onError);
+        entry.timer=setTimeout(()=>serial(async()=>{await release(entry,'reconnect_expired');await snapshot();}).catch(onError),30000);
+        entry.timer.unref?.();
+        serial(snapshot).catch(onError);
       });
-      await snapshot();
+      try {
+        const result = entry.reservation.attach(socket,{identity,resumed,signal:abort.signal});
+        if (result?.then) {
+          const expired = new Promise((_,reject)=>{
+            admissionTimer=setTimeout(()=>{abort.abort();reject(new AdmissionError('admission_rejected'));},4000);
+          });
+          await Promise.race([result,expired]);
+          clearTimeout(admissionTimer);
+        }
+        // An abort listener can resolve the game's promise before the
+        // timeout rejects. Only a still-open transport owns a live seat.
+        if (abort.signal.aborted || raw.destroyed || socket.readyState !== 1) {
+          throw new AdmissionError('admission_rejected');
+        }
+        attached=true;
+      } catch(error) {
+        // A failed attach must not start a new reconnect grace period.
+        attachFailed=true;
+        entry.socket=null;
+        socket.terminate();
+        throw error;
+      }
+      await snapshot().catch(onError);
     } catch(error) {
       const code = codes.has(error.code) ? error.code : 'admission_rejected';
-      try {await api('/api/server/v1/connections/'+identity.connection_id+'/admission',{error:code});} catch {}
-      if (entry && !attached && !resumed) await release(entry,code);
-      deny(raw,code);
+      if (entry && !attached && (!resumed || attachFailed)) {
+        await release(entry,code).catch(onError);
+      }
+      if (!raw.destroyed && !raw.writableEnded) {
+        // A typed rejection precedes the gateway commit. Preserve its code
+        // for the browser, but never contradict a possibly accepted decision.
+        if (!confirming || ([409,429].includes(error.status) && codes.has(error.code))) {
+          try {await api('/api/server/v1/connections/'+identity.connection_id+'/admission',{error:code});} catch {}
+        }
+        deny(raw,code);
+      }
       if (!(error instanceof AdmissionError)) onError(new AdmissionError('admission_rejected','Game admission failed'));
     } finally {clearTimeout(admissionTimer);raw.removeListener('close',disconnected);}
   }
