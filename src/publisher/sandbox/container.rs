@@ -31,7 +31,7 @@ impl Image {
             .and_then(|s| s.remove("dir"))
             .context("Missing server.dir")?;
         let recipe: Recipe = serde_json::from_value(server)?;
-        executable::check_recipe(&recipe)?;
+        executable::Target::host()?.check_recipe(&recipe)?;
         recipe.validate_limits(cfg)?;
         let source = executable::root(
             project,

@@ -15,7 +15,7 @@ const project=join(root,'game');
 const ready=join(root,'ready.json');
 const credentials=join(root,'credentials.json');
 const fixture=spawn('target/debug/examples/dedicated_fixture',
-  ['examples/sun-vault',ready,'--hosted-executable'],{stdio:'inherit'});
+  ['examples/sun-vault/dist',ready,'--hosted-executable'],{stdio:'inherit'});
 const exit=once(fixture,'exit');
 let browser,proxy;
 async function until(check,label,timeout=45000){
@@ -39,7 +39,7 @@ try {
   await writeFile(credentials,JSON.stringify({app_id:config.app_id,token:config.token,
     api_url:'https://127.0.0.1:'+port}),{mode:0o600});
   for(const part of ['infuser.game.json','web','server-dist']){
-    await cp(join('examples/sun-vault',part),join(project,part),{recursive:true});
+    await cp(join('examples/sun-vault/dist',part),join(project,part),{recursive:true});
   }
   async function publish(){
     const {stdout}=await run('target/debug/infuser',['publish',credentials,project,'--ca-cert',config.cert],{timeout:120000});

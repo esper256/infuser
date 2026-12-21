@@ -41,12 +41,15 @@ describe these container settings.
 
 Leave the table below absent to keep executable publishing off. All readers
 must understand isolated images before enabling the writer. Verify a backup
-and restore including pinned bases. On a disposable development host with
-Docker, cgroup v2, GCC, Chromium and the development [test dependencies](development.md),
+and restore including pinned bases. Use the same Linux architecture for
+the test host, Infuser controller and Docker daemon. ARM64 advertises
+`linux-arm64` and x86-64 advertises `linux-x86_64`. Each requires its own
+trusted base and game binaries. On a disposable development host with
+Docker, cgroup v2, GCC, jq, Chromium and the development [test dependencies](development.md),
 run the certification journey with the same pinned base you intend to stage.
 
 ```sh
-rustup target add x86_64-unknown-linux-musl wasm32-unknown-unknown
+rustup target add "$(uname -m)-unknown-linux-musl" wasm32-unknown-unknown
 cargo build --locked --example dedicated_fixture --bin infuser
 bash examples/sun-vault/build.sh
 INFUSER_EXECUTABLE_BASE=$(bash deploy/executable-base/build.sh)
@@ -58,7 +61,11 @@ Use a separate Docker daemon for this rehearsal. It uses disposable
 credentials, a loopback HTTPS proxy and simulated members. It publishes
 Sun Vault, exercises Join Friend, queues a deliberately broken server and
 rolls back to a compatible retained build. Stage the tested image by exact
-local ID on the host. Add the table to the private config and restart.
+local ID on the host. For example, run
+`docker image save -o executable-base.tar "$INFUSER_EXECUTABLE_BASE"`
+on the test machine, transfer the archive securely and run
+`docker image load -i executable-base.tar` on the destination. Verify the
+loaded ID matches the tested ID. Add the table to the private config and restart.
 
 ```toml
 [controller.executable_packaging]
@@ -67,7 +74,9 @@ base_image = "sha256:REPLACE_WITH_TESTED_LOCAL_IMAGE_ID"
 
 The image budget is shared with Node. If you set `image_budget_mb` on both,
 use the same value. The worker checks the base and effective resource limits
-before advertising this recipe. The single static executable can use up to
+before advertising this recipe. Check the controller logs and confirm the
+[executable recipe and platform](dedicated-sessions.md#deploy-a-dedicated-server)
+appear in publisher capabilities before asking authors to deploy. The single static executable can use up to
 the 128 MiB source budget. Other files retain the 16 MiB limit.
 
 HTTP 200 is sufficient for the disposable packaging probe. A new hosted

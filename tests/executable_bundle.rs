@@ -4,8 +4,10 @@ use serde_json::json;
 use std::{fs, path::Path};
 
 fn recipe() -> Recipe {
-    serde_json::from_value(json!({"runtime":"executable","platform":PLATFORM,"entry":"duel"}))
-        .unwrap()
+    serde_json::from_value(
+        json!({"runtime":"executable","platform":X86_64.platform,"entry":"duel"}),
+    )
+    .unwrap()
 }
 
 // A synthetic header is enough to exercise parsing. Never execute these bytes.
@@ -28,19 +30,41 @@ fn elf() -> Vec<u8> {
 }
 
 #[test]
+fn publisher_checks_the_destination_independently_of_its_own_cpu() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut r = recipe();
+    for (target, other, machine) in [(ARM64, X86_64, 183), (X86_64, ARM64, 62)] {
+        r.platform = Some(target.platform.into());
+        target.check_recipe(&r)?;
+        require_host(&r, &[target.capability()])?;
+        assert!(other.check_recipe(&r).is_err());
+        assert!(require_host(&r, &[other.capability()]).is_err());
+        let mut bytes = elf();
+        bytes[18] = machine;
+        fs::write(tmp.path().join("duel"), bytes)?;
+        Inventory::scan(&r, tmp.path())?;
+        r.platform = Some(other.platform.into());
+        assert!(Inventory::scan(&r, tmp.path()).is_err());
+    }
+    r.platform = Some("linux-unknown".into());
+    assert!(Inventory::scan(&r, tmp.path()).is_err());
+    Ok(())
+}
+
+#[test]
 fn static_elf_and_pie_with_bounded_headers() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let file = tmp.path().join("duel");
     let mut bytes = elf();
     fs::write(&file, &bytes)?;
-    check_elf(&file)?;
+    check_elf(&file, X86_64)?;
     bytes[16] = 3;
     bytes[56] = 2;
     bytes[120] = 2;
     bytes[128] = 176;
     bytes[152] = 32;
     fs::write(&file, &bytes)?;
-    check_elf(&file)?;
+    check_elf(&file, X86_64)?;
     for (offset, value) in [
         (0, 0),
         (4, 1),
@@ -60,11 +84,14 @@ fn static_elf_and_pie_with_bounded_headers() -> Result<()> {
         let mut invalid = bytes.clone();
         invalid[offset] = value;
         fs::write(&file, invalid)?;
-        assert!(check_elf(&file).is_err(), "accepted mutation at {offset}");
+        assert!(
+            check_elf(&file, X86_64).is_err(),
+            "accepted mutation at {offset}"
+        );
     }
     for n in [0, 63, 64, 120, 207, 255] {
         fs::write(&file, &bytes[..n])?;
-        assert!(check_elf(&file).is_err());
+        assert!(check_elf(&file, X86_64).is_err());
     }
     Ok(())
 }
@@ -72,7 +99,7 @@ fn static_elf_and_pie_with_bounded_headers() -> Result<()> {
 #[test]
 fn executable_requires_matching_host_and_exact_paths() -> Result<()> {
     let r = recipe();
-    require_host(&r, &[capability()])?;
+    require_host(&r, &[X86_64.capability()])?;
     for field in [
         "version",
         "platform",
@@ -81,7 +108,7 @@ fn executable_requires_matching_host_and_exact_paths() -> Result<()> {
         "max_entry_bytes",
         "port",
     ] {
-        let mut host = capability();
+        let mut host = X86_64.capability();
         host.as_object_mut().unwrap().remove(field);
         assert!(require_host(&r, &[host]).is_err());
     }
@@ -170,11 +197,11 @@ fn sealed_bytes_are_exact() -> Result<()> {
 }
 
 #[test]
-#[ignore = "set INFUSER_STATIC_SERVERS to a path list of locally compiled static Linux x86-64 fixtures"]
+#[ignore = "set INFUSER_STATIC_SERVERS to a path list of locally compiled static Linux fixtures for this host"]
 fn compiled_exports() -> Result<()> {
     let files = std::env::var_os("INFUSER_STATIC_SERVERS").unwrap();
     for binary in std::env::split_paths(&files) {
-        check_elf(&binary)?;
+        check_elf(&binary, Target::host()?)?;
         println!("Verified {}", binary.display());
     }
     Ok(())

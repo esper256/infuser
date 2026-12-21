@@ -77,7 +77,7 @@ optional achievement and best storage.
 | Native Godot or dual format | Use `infuser sdk sandbox . --godot` with the complete project, the standard Infuser autoload and Godot on PATH. Choose **Godot command** and run the printed command in a second terminal. If assets require importing, first append `--headless --import` to that command, then run it unchanged. A temporary project copy uses a loopback bootstrap for the add-on's native HTTP calls. If a Web export is present, use **Play Web** as the same player to check shared saves. |
 | Peer-hosted WebRTC | Open River and Sky and create or join the same room in game. Local Infuser handles signaling and supplies a loopback TURN relay. For PeerJS also start a local PeerServer and pass `--peerjs-port 7780` (or its actual port). |
 | Dedicated, persistent world or shared solo Node backend | Install the declared server's locked dependencies first. Pass `--node-server` to allow executing `server.entry` under local Node. The sandbox supplies the port, health checks, instance identity, connection API and WebSocket proxy. Open two players for a shared run. |
-| Linux x86-64 executable with managed WebSocket sessions | Stage the [trusted base](#run-an-executable-server) and pass `--executable-server`. The sandbox assembles an isolated image and issues disposable credentials. |
+| Linux ARM64 or x86-64 executable with managed WebSocket sessions | Stage the [trusted base](#run-an-executable-server) and pass `--executable-server`. The sandbox assembles an isolated image and issues disposable credentials. |
 | Existing backend using `/_infuser/server/` | Run the game server yourself on loopback. Use `--server-port PORT` for its HTTP and WebSocket traffic. Provide a successful GET at `server.health_path` (default `/healthz`). This path does not register managed sessions. |
 
 For [PeerJS](../../examples/peerjs-fixture/README.md), stage the browser
@@ -97,32 +97,36 @@ infuser sdk sandbox .local/dedicated-sdk-project --node-server
 Follow [Sun Vault](../../examples/sun-vault/README.md) to build a complete
 two-seat card game, or use your own game.
 
-Use Linux x86-64 with a local Docker Engine at `/var/run/docker.sock`,
+Use Linux ARM64 or x86-64 with a local Docker Engine at `/var/run/docker.sock`,
 cgroup v2 CPU, memory, swap and PID limits, and permission to use Docker.
 Use a development engine separate from a running Infuser installation.
 A live controller treats sandbox containers as untracked during recovery.
 Only run trusted Web exports. The server can be written in any language
-that produces a self-contained static Linux x86-64 ELF executable.
+that produces a self-contained static Linux ELF executable.
+The sandbox runs the native architecture of the development machine. For
+publication, rebuild for the [destination platform](../dedicated-sessions.md#deploy-a-dedicated-server)
+if it differs.
 
-From a trusted Infuser checkout with Rust's `x86_64-unknown-linux-musl`
-target already installed, build the guard once and keep its immutable
+From a trusted Infuser checkout, build the guard once and keep its immutable
 image ID in the same shell. Use a game with [managed sessions](../dedicated-sessions.md),
 a built Web export and a separate private server directory.
 
 ```sh
+rustup target add "$(uname -m)-unknown-linux-musl"
 INFUSER_EXECUTABLE_BASE=$(bash deploy/executable-base/build.sh)
 export INFUSER_EXECUTABLE_BASE
 infuser sdk sandbox /path/to/game --executable-server
 ```
 
-For example, add these fields to the game's `infuser.game.json`.
+On ARM64, add these fields to the game's `infuser.game.json`. On x86-64,
+set `platform` to `linux-x86_64` and supply an x86-64 binary.
 
 ```json
 {
   "web_dir": "web",
   "server": {
     "runtime": "executable",
-    "platform": "linux-x86_64",
+    "platform": "linux-arm64",
     "dir": "server-dist",
     "entry": "duel",
     "health_path": "/healthz"

@@ -3,7 +3,7 @@ use infuser::{
     config::Config,
     server_package::{
         Job, Seal,
-        executable::{Inventory, VERSION},
+        executable::{ARM64, Inventory, Target, VERSION, X86_64},
         worker::{DockerWorker, Engine, ExecutableWorker, Progress},
     },
 };
@@ -43,7 +43,7 @@ async fn sealed_image_readiness() -> Result<()> {
     )?;
     fs::write(dir.join("catalog"), b"rules")?;
     let mut job = Job::new(serde_json::from_value(json!({
-        "runtime":"executable","platform":"linux-x86_64","entry":"bin/duel",
+        "runtime":"executable","platform":Target::host()?.platform,"entry":"bin/duel",
         "startup_seconds":4,"health_path":"/ready",
     }))?);
     let inventory = Inventory::scan(&job.recipe, &dir)?;
@@ -138,12 +138,23 @@ async fn real_publisher_queue() -> Result<()> {
         .await?;
     assert_eq!(
         caps["server_packaging"]["recipes"],
-        json!([infuser::server_package::executable::capability()])
+        json!([Target::host()?.capability()])
     );
     let build = "apps/pond/builds/first";
     let request = json!({"manifest":{"schema_version":1,"app_id":"pond","title":"Pond","play_modes":["solo","multiplayer"],"solo_runtime":"client_only","server_start":"on_demand","sessions":{"policy":"multiple","max_players_per_session":2},
     "sdk":{"major":1,"api_major":1,"required_capabilities":["identity.v1","runtime_sessions.v1","connections.websocket.v1","sessions.v1"]},
-    "multiplayer":{"mode":"dedicated","transport":"websocket","max_players":2,"join_policy":"anytime"}},"server_recipe":{"runtime":"executable","platform":"linux-x86_64","entry":"bin/duel","health_path":"/ready","startup_seconds":8}});
+    "multiplayer":{"mode":"dedicated","transport":"websocket","max_players":2,"join_policy":"anytime"}},"server_recipe":{"runtime":"executable","platform":Target::host()?.platform,"entry":"bin/duel","health_path":"/ready","startup_seconds":8}});
+    let other = if Target::host()? == ARM64 {
+        X86_64
+    } else {
+        ARM64
+    };
+    let mut mismatch = request.clone();
+    mismatch["server_recipe"]["platform"] = json!(other.platform);
+    assert_eq!(
+        call("PUT", build).json(&mismatch).send().await?.status(),
+        422
+    );
     let response = call("PUT", build).json(&request).send().await?;
     ensure!(
         response.status().is_success(),

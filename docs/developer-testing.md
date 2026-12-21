@@ -148,7 +148,8 @@ profile game tabs, extensions, GPU load or the user's whole computer.
 
 Run `cargo test --locked --test executable_bundle --test publisher_journey`
 for the parser, private file inventory and host negotiation checks. To check
-real static Linux x86-64 binaries, pass a path list to the optional test.
+real static Linux binaries, pass the optional test a path list matching the
+test machine’s architecture (ARM64 or x86-64).
 It reads ELF headers without executing the files.
 
 ```sh
@@ -156,7 +157,7 @@ INFUSER_STATIC_SERVERS=/path/to/rust-musl:/path/to/static-c \
   cargo test --locked --test executable_bundle -- --ignored --nocapture
 ```
 
-For the assembly test, use a disposable Linux x86-64 Docker host with
+For the assembly test, use a disposable Linux ARM64 or x86-64 Docker host with
 cgroup v2 CPU, PID, memory and swap enforcement, Docker 25+, GNU tar, a
 static C toolchain, and the Rust musl target. Run
 `bash tests/executable_worker.sh`. The test builds a minimal trusted base

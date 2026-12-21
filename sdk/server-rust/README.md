@@ -1,7 +1,7 @@
 # Infuser server for Rust
 
 This optional crate adapts [managed sessions v1](../../docs/dedicated-sessions.md)
-to a Rust rules engine. It runs in the Linux x86-64 executable container.
+to a Rust rules engine. It runs in the Linux ARM64 or x86-64 executable container.
 The protocol also works with other languages. The crate uses the private
 loopback gateway provided by Infuser.
 
@@ -50,14 +50,17 @@ validate any returned result against current state.
 ## Try the fixture
 
 With Rust 1.89 or later, the musl target and a suitable C compiler,
-build from this directory on Linux x86-64. The compiler override below
-uses the local x86-64 compiler for ring's assembly and C objects.
+build from this directory on Linux ARM64 or x86-64. Match the
+[advertised platform](../../docs/dedicated-sessions.md#deploy-a-dedicated-server).
+This example uses the native compiler for ring's assembly and C objects.
 
 ```sh
-CC_x86_64_unknown_linux_musl=gcc cargo build --locked --release --example echo --target x86_64-unknown-linux-musl
+target="$(uname -m)-unknown-linux-musl"
+rustup target add "$target"
+env "CC_$(uname -m)_unknown_linux_musl=gcc" cargo build --locked --release --example echo --target "$target"
 ```
 
-Copy only `target/x86_64-unknown-linux-musl/release/examples/echo` into
+Copy only `target/$target/release/examples/echo` into
 a private server directory. Declare that entry and use the
 [executable sandbox](../../docs/sdk/sandbox.md#run-an-executable-server).
 A bare binary without Infuser credentials can answer readiness probes only.

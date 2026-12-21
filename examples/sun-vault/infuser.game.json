@@ -35,7 +35,7 @@
   },
   "server": {
     "runtime": "executable",
-    "platform": "linux-x86_64",
+    "platform": "linux-arm64",
     "dir": "server-dist",
     "entry": "duel",
     "health_path": "/healthz",
