@@ -1,9 +1,17 @@
 import {sessionFetch} from './session-fetch.js';
 import {ready, runtime, InfuserError} from '/_infuser/sdk/v1.js';
 
+// Default packaged startup (90 s) plus time to negotiate the socket and admit the player.
+const connectBudgetMs = 105_000;
 const base = '/_infuser/api/v1/connections/v1';
 function failure(code, message, status = 409) {
   const error = new InfuserError(message || code, status);error.code=code;return error;
+}
+// WebSocket upgrades hide the HTTP response. The attempt retains its code.
+function attemptFailure(code, fallback) {
+  return code === 'capacity_unavailable'
+    ? failure(code, 'Game connections are full. Try again shortly.', 429)
+    : failure(code, fallback);
 }
 async function api(path, options={}) {
   const response=await sessionFetch(base+path,{credentials:'same-origin',...options});
@@ -39,7 +47,7 @@ export async function connect(options={}) {
     : {action:options.action || 'play',activity:options.activity ?? null,target:options.target ?? null};
   if(options.intent && options.intent.kind !== 'join_friend') throw failure('invalid_target','Unknown launch intent.',422);
   const abort=new AbortController();
-  const deadline=setTimeout(()=>abort.abort(failure('connection_timeout','The game took too long to connect.',504)),Math.min(90000,Math.max(1000,options.timeoutMs || 60000)));
+  const deadline=setTimeout(()=>abort.abort(failure('connection_timeout','The game took too long to connect.',504)),Math.min(connectBudgetMs,Math.max(1000,options.timeoutMs || connectBudgetMs)));
   const cancel=()=>abort.abort(failure('cancelled','Connection cancelled.',499));
   options.signal?.addEventListener('abort',cancel,{once:true});
   if(options.signal?.aborted)cancel();
@@ -87,7 +95,7 @@ export async function connect(options={}) {
       if(bufferError)throw bufferError;
       result=await api('/'+id,{signal});
       if(result.state==='connected' && result.admitted)break;
-      if(['failed','cancelled','closed'].includes(result.state))throw failure(result.error?.code || 'connection_lost','Could not join this session.');
+      if(['failed','cancelled','closed'].includes(result.state))throw attemptFailure(result.error?.code || 'connection_lost','Could not join this session.');
       await pause(50,signal);
     }
     if(socket.readyState!==WebSocket.OPEN)throw failure('connection_lost','The connection closed during admission.');
@@ -106,7 +114,7 @@ export async function connect(options={}) {
       try {
         for(let n=0;n<10;n++) {
           const result=await api('/'+id,{signal:AbortSignal.timeout(1500)});
-          if(result.error?.code) {error=failure(result.error.code,result.error.code.replaceAll('_',' '));break;}
+          if(result.error?.code) {error=attemptFailure(result.error.code,result.error.code.replaceAll('_',' '));break;}
           if(['closed','cancelled'].includes(result.state))break;
           await pause(50,signal);
         }

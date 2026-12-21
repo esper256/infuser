@@ -13,6 +13,7 @@ pub const PUBLIC_KEY_FILE: &str = "connection-public-key";
 pub const PROOF_SECONDS: u64 = 60;
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 pub const MAX_CONNECTIONS: usize = 256;
+pub const MAX_ISOLATED_CONNECTIONS: usize = 32;
 pub const MAX_PER_LAUNCH: usize = 4;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

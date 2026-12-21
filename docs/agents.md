@@ -155,7 +155,8 @@ the Library that a player chose single player.
   [Upgrading a two-player game](engines/godot-multiplayer.md#upgrading-a-two-player-game):
   the manifest cap, one dictionary of remote players, and the host relay.
   Test with relay forced; LAN-only and direct-only networking are unsupported.
-- **Dedicated / persistent world:** one managed server per game. Plain Node HTTP/WebSocket
+- **Dedicated / persistent world:** [one managed server per game deployment](dedicated-sessions.md#two-pairs-of-players-one-server)
+  can host a shared world or multiple matches. Plain Node HTTP/WebSocket
   games can use the [Node server recipe](engines/node-server.md) when advertised by
   the installation. A static Linux x86-64 server in any language can use the
   [executable recipe](sdk/sandbox.md#run-an-executable-server) when advertised.

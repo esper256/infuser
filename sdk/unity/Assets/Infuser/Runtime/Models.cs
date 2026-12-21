@@ -37,7 +37,7 @@ namespace Infuser.Unity
         public string action = "play", activity = "multiplayer";
         public SessionTarget target;
         public LaunchIntent intent;
-        public int timeoutMs = 60000;
+        public int timeoutMs; // Zero uses the hosted SDK's connection deadline.
     }
     [Serializable] public sealed class SessionConnection
     {

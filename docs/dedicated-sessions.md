@@ -17,6 +17,35 @@ Check that the installation advertises both `sessions.v1` and
 keep working. Other transports need their own adapter; this is not Socket.IO,
 WebRTC, raw TCP or UDP support.
 
+## Two pairs of players, one server
+
+Infuser runs one server per game deployment in a Library. Rooms share its CPU,
+memory and connection budget. A borrowed deployment in another Library runs
+separately. Consider a two-seat game like [Sun Vault](../examples/sun-vault/README.md).
+
+1. The first player opens the title screen. Discovery and client-only solo play
+   leave the server asleep. When the player chooses **Host**, call
+   `sessions.connect({action:'create', activity:'multiplayer'})`. The SDK requests
+   a lease (this launch's reservation on the server), waits for readiness and
+   opens a socket for the server to admit.
+2. A friend joins that exact room. The second player gets a separate lease and
+   socket on the same process.
+3. A second pair wants to play. With `policy: "multiple"`, one explicitly creates
+   a second room and the other joins it. When all rooms are full, automatic
+   matchmaking fails. With `shared`, everyone plays in one world
+   and a full world means waiting for space.
+4. The first pair leaves. Their clients disconnect and release their leases.
+   The second room keeps running. After the last lease and any reconnect holds
+   end, the idle countdown begins. New demand during that interval reuses the
+   warm server. [Pending updates](#lifetime-and-updates) can retire it sooner.
+
+In the `server` object of `infuser.game.json`, `startup_seconds` bounds the
+wait for server readiness from the start of the instance (default 90).
+`idle_seconds` controls how long an unused server stays warm (default 120).
+[Sun Vault's recipe](../examples/sun-vault/infuser.game.json) sets it to 45.
+Closing a tab can leave a lease or a reserved seat until expiry, so measure
+idle time from the end of demand, even if the last socket closed earlier.
+
 ## Declare the game's behavior
 
 Follow [target selection](sdk/README.md#choose-the-target). When the host
@@ -44,10 +73,16 @@ fresh room. Use `shared` for a game designed around a single shared world.
 Both allow independent server-backed single-player runs. Declare `solo_runtime:
 "shared_server"` if single player is supported by this path. The existing
 `multiplayer.max_players` must match `max_players_per_session` (2–256 for multiplayer;
-1 is allowed for a single-player-only server). Capacity
-is per gameplay session, not the total server process. The effective process and
-connection limits come from `capabilities.sessions`; show capacity errors and
-never try to bypass them with a second container.
+1 is allowed for a single-player-only server). That player limit is per room.
+
+Read `(await Infuser.ready).capabilities.sessions` for the host's limits.
+`max_sessions` bounds rooms per process (32). Across games, the host permits
+`max_active_connections` (256), with `max_connections_per_launch` (4) per launch.
+Isolated executable servers also share `max_isolated_connections` (32) across
+the host, including pending WebSocket upgrades. At one socket per player that
+allows at most 16 simultaneous two-player matches on an otherwise free host.
+Older hosts can omit this field. These are ceilings, never a live count of free
+seats. On `capacity_unavailable`, offer to try again later.
 
 Games with browser-only single player can keep `solo_runtime: "client_only"`
 alongside dedicated multiplayer. That mode uses no server or `sessions.connect()`;
@@ -76,9 +111,12 @@ const sessionId = socket.infuser.session.id;
 This warms the backend, requests admission, and returns an ordinary WebSocket
 **after the game server accepts the player**. Early welcome frames are delivered
 after the awaiting caller attaches handlers. Existing gameplay framing stays intact.
-Options include `binaryType`, `signal` and `timeoutMs` (default 60 seconds, maximum
-90). Preserve `socket.infuser.lease_id` for explicit release when returning to the
-title screen. Failed startup has a bounded lease even if the caller disappears.
+Options include `binaryType`, `signal` and `timeoutMs`. The default and maximum
+connection wait is 105,000 ms, allowing 90 seconds for startup plus 15 seconds
+for admission. The cold-start lease covers that same window with the default
+settings. Increasing `startup_seconds` beyond 90 doesn't extend the client
+deadline. Set a smaller `timeoutMs` for a shorter wait (minimum 1,000 ms).
+Preserve `socket.infuser.lease_id` for release when leaving.
 
 | Player choice | `sessions.connect()` options |
 | --- | --- |
@@ -86,7 +124,8 @@ title screen. Failed startup has a bounded lease even if the caller disappears.
 | Single player | `{activity:'solo'}` |
 | Play (co-op default, Play Solo unchecked) | `{action:'create',activity:'multiplayer'}` — requires `multiple` while another run exists |
 | Join a displayed run | `{action:'join',target:{session_id,player_id}}` — player ID is optional |
-| Resume this launch's disconnected run | `{action:'resume',target:{session_id}}` |
+| Resume this launch's disconnected run without cross-launch recovery | `{action:'resume',target:{session_id}}` |
+| Reclaim a signed-in player's [reserved seat](#resume-from-a-new-browser-or-device) with recovery enabled | `{action:'recover',claim}` from `sessions.resumable()` |
 | Launcher Join Friend | `{intent:(await Infuser.launchIntent.consume()).intent}` — only when an intent was returned |
 
 If multiplayer runs exist but none can accept this player, automatic matchmaking
@@ -100,18 +139,63 @@ An exact join or resume never creates a replacement world. Catch `error.code`:
 such as `backend_unavailable`, `connection_timeout` and `connection_lost`.
 Refresh the choices and let the player decide. Do not retry as an untargeted join.
 
-To leave deliberately:
+### Loading, cancellation and leaving
+
+For a fresh match, let the player cancel while the SDK waits. This example
+assumes a single launch with no active connection or reserved seat. Disable
+other join actions until cleanup finishes. Supply your own UI functions.
 
 ```js
-await Infuser.sessions.disconnect(socket);
-await Infuser.runtime.release(socket.infuser.lease_id);
+async function hostMatch(cancelButton) {
+  const controller = new AbortController();
+  cancelButton.onclick = () => controller.abort();
+  showLoading('Starting game…');
+  try {
+    const socket = await Infuser.sessions.connect({
+      action: 'create', activity: 'multiplayer', signal: controller.signal
+    });
+    socket.onmessage = event => handleGameMessage(event.data);
+    socket.onclose = () => showReconnectOrTitleScreen();
+    return socket;
+  } catch (error) {
+    // An interrupted request may have acquired a lease before we got a socket.
+    try {
+      const state = await Infuser.runtime.status({signal: AbortSignal.timeout(5000)});
+      if (state.session_id) await Infuser.runtime.release(state.session_id);
+    } catch {
+      showTitle('Could not confirm leaving. The startup lease will expire.');
+      return null;
+    }
+    showTitle(error.code === 'cancelled' ? '' : error.message);
+    return null;
+  } finally {
+    cancelButton.onclick = null;
+    hideLoading();
+  }
+}
 ```
 
-This preserves the browser launch and cloud saves. Keep heartbeating while the
-player is still in the game. Closing with WebSocket code 1000 releases the game
-seat. By default an unexpected disconnect holds a seat for up to 30 seconds. A fresh launch
-cannot resume another launch's reservation. Signing out ends personal web
-launches started by that Library session. Disabling membership or moving private
+For a deliberate exit, detach the reconnect handler and release the matching
+lease even if the disconnect request fails.
+
+```js
+socket.onclose = null;
+try {
+  await Infuser.sessions.disconnect(socket);
+} finally {
+  await Infuser.runtime.release(socket.infuser.lease_id);
+}
+```
+
+On unexpected loss, preserve the seat while offering resume. Never apply fresh
+match cleanup to a retry that still needs its lease. See [Sun Vault's client](../examples/sun-vault/web/game.js)
+for the full recovery and release flow.
+
+Releasing a lease preserves the browser launch and cloud saves. Keep heartbeating
+while the player is still in the game. Closing with WebSocket code 1000 releases
+the seat. By default an unexpected disconnect holds it for up to 30 seconds
+for the same launch. Cross-launch recovery is opt-in. Signing out ends personal
+web launches started by that Library session. Disabling membership or moving private
 groups still ends access. Background tabs can stay connected without relying on JavaScript timers.
 
 ## Show match rules before joining
@@ -332,6 +416,8 @@ Browser attempts use the game launch cookie and exact game origin:
 - `GET /_infuser/api/v1/connections/v1` supplies coordinator epoch and connection settings.
 - `PUT /_infuser/api/v1/connections/v1/ID` prepares a request. ID is the epoch plus
   32 random lowercase hex characters. Retry the same ID and body after a lost response.
+  Connection limits return HTTP 429 with `capacity_unavailable` at preparation or
+  upgrade. After an upgrade rejection, read the code from the attempt below.
 - `GET .../ID` returns state, admitted session and a typed error outside the
   WebSocket handshake. `DELETE .../ID` cancels it. A consumed ID cannot open again.
 - `GET .../ID/socket` upgrades exactly once. The SDK supplies the declared protocols.
@@ -339,7 +425,7 @@ Browser attempts use the game launch cookie and exact game origin:
 Server routes use the provided instance credential for registration, then its
 short-lived scoped bearer token: `POST /api/server/v1/register`,
 `PUT /api/server/v1/sessions`, `POST /api/server/v1/connections/ID/admission`,
-and `GET /api/server/v1/control`. The Node helper owns these calls, sequence
+and `GET /api/server/v1/control`. The Node and Rust adapters handle these calls, sequence
 numbers, coordinator changes and credential refresh. Reports cannot authorize a
 new player; admission is tied to an existing verified connection attempt.
 

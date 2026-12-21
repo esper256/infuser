@@ -584,6 +584,7 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
         .error_for_status()?
         .json()
         .await?;
+    assert_eq!(options["limits"]["max_isolated_connections"], 32);
     let epoch = options["epoch"].as_str().unwrap();
     // A mixed game keeps client-only solo while using the server for multiplayer.
     let response = request(
@@ -601,6 +602,31 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
         response.json::<Value>().await?["error"]["code"],
         "unsupported_activity"
     );
+    // Pending attempts count too. A full launch reports the same typed code
+    // as an exhausted isolated transport and frees slots on cancellation.
+    let limit = infuser::connections::MAX_PER_LAUNCH;
+    let path = |n| format!("/{epoch}{:032x}", 100 + n);
+    for n in 0..=limit {
+        let response = request(&http, &base, "a", PUT, &path(n))
+            .json(&json!({"activity":"multiplayer"}))
+            .send()
+            .await?;
+        if n == limit {
+            assert_eq!(response.status(), 429);
+            assert_eq!(
+                response.json::<Value>().await?["error"]["code"],
+                "capacity_unavailable"
+            );
+        } else {
+            response.error_for_status()?;
+        }
+    }
+    for n in 0..limit {
+        request(&http, &base, "a", DELETE, &path(n))
+            .send()
+            .await?
+            .error_for_status()?;
+    }
     // Old SDKs acquire before naming the room. Repeating that step must
     // neither block a real resume nor move the drain deadline.
     db.edit(|d| {

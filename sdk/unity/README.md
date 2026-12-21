@@ -104,8 +104,10 @@ Use the [dedicated-session contract](../../docs/dedicated-sessions.md) and
 | Join Friend | `intent = launch.intent`; keep its session and player target |
 | Resume after transport loss | `action = "resume"`, target the original session ID |
 
-Set `timeoutMs` if needed; the browser SDK bounds it to 1–90 seconds. Do not create
-a replacement session when a targeted join/resume fails.
+Leave `timeoutMs` at zero to use the [browser SDK's connection deadline](../../docs/dedicated-sessions.md#browser-enter-a-run).
+Set a positive value in milliseconds for a shorter wait. Existing exports that
+send 60000 keep that explicit limit until rebuilt with the updated adapter.
+Never create a replacement session when a targeted join/resume fails.
 
 Subscribe before connecting: `SocketMessageReceived(SocketMessage)` provides
 `IsBinary`, `Bytes`, or `text`; `SocketEnded(NetworkEnd)` provides code/reason.

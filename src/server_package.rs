@@ -113,8 +113,9 @@ fn cpu() -> u64 {
 fn idle() -> u64 {
     120
 }
+pub(crate) const DEFAULT_STARTUP_SECONDS: u64 = 90;
 fn startup() -> u64 {
-    90
+    DEFAULT_STARTUP_SECONDS
 }
 fn stop() -> u64 {
     30

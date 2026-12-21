@@ -98,11 +98,10 @@ pub(super) async fn acquire(State(p): State<Platform>, h: HeaderMap) -> Answer {
             .is_some_and(|a| a.build == launch.build),
         fault(409, "a newer build is available; reopen the game")
     );
-    if data.builds[&build_key(&launch.app, &launch.build)]
+    let dedicated = data.builds[&build_key(&launch.app, &launch.build)]
         .manifest
-        .dedicated_sessions()
-        && p.draining(&data, launch.runtime_id()).is_some()
-    {
+        .dedicated_sessions();
+    if dedicated && p.draining(&data, launch.runtime_id()).is_some() {
         // The original SDK calls acquire before naming the resume target.
         // Return the existing lease without moving its deadline.
         let existing = p.runtime_view(&launch, false)?;
@@ -128,7 +127,9 @@ pub(super) async fn acquire(State(p): State<Platform>, h: HeaderMap) -> Answer {
                     || a.state == crate::connections::State::Pending && a.identity.exp > now())),
         fault(409, "a recovery attempt is in progress")
     );
-    let lease = p.controller.acquire(launch.runtime_id(), &id, now())?;
+    let lease = p
+        .controller
+        .acquire_for_launch(launch.runtime_id(), &id, now(), dedicated)?;
     launch.lease_id = lease["lease_id"].as_str().map(str::to_owned);
     launch.lease_token = lease["lease_token"].as_str().map(str::to_owned);
     // Controller acquisition is idempotent by launch ID. If the catalog write
