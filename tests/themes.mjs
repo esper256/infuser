@@ -562,3 +562,28 @@ test('holiday override restores custom colors and survives profile switches with
   app.setDate(new Date(2026,10,27));const leaving=app.themes.refreshSeason();app.load('field-notes');await leaving;
   assert.equal(app.themes.current,'field-notes');
 });
+
+test('Infusemas takes over December 24 and 25 only, without changing profile or browser settings',async()=>{
+  for(const year of [2026,2027,2028]){
+    for(const day of [23,24,25,26]){
+      const active=day===24||day===25;
+      const app=boot('castle-keep',{now:new Date(year,11,day,12).getTime()});
+      assert.equal(app.themes.seasonalLocked,active);
+      assert.equal(app.themes.current,active?'infusemas':'castle-keep');
+      assert.equal(app.themes.catalog.some(t=>t.id==='infusemas'),active);
+      assert.equal(app.themes.catalog.some(t=>t.id==='thanksgiving'),false);
+      if(active)await app.themes.select('nightglass');
+      assert.equal(app.themes.snapshot().theme,'castle-keep');
+      assert.equal(app.values.get('infuser.theme'),'castle-keep');
+    }
+  }
+  const app=boot('nightglass',{now:new Date(2026,10,26).getTime()});
+  app.setDate(new Date(2026,11,24));
+  const enter=app.themes.refreshSeason();app.load('infusemas');await enter;
+  assert.equal(app.themes.current,'infusemas','a tab asleep since Thanksgiving picks the right holiday');
+  await app.themes.bindProfile('friend',{theme:'field-notes',schemes:{},custom:{}});
+  assert.equal(app.themes.current,'infusemas');
+  app.setDate(new Date(2026,11,26));
+  const exit=app.themes.refreshSeason();app.load('field-notes');await exit;
+  assert.equal(app.themes.current,'field-notes');
+});

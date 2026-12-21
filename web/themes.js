@@ -9,11 +9,22 @@
   const profilePrefix = 'infuser.appearance.';
   const sessionProfileKey = 'infuser.profile';
   const defaultId = 'nightglass';
-  const holidayId = 'thanksgiving';
-  const holidayTheme = Object.freeze({id: holidayId, name: 'thankfuser', status: 'seasonal'});
-  // U.S. Thanksgiving in each device's local calendar: the fourth Thursday.
-  const isThanksgiving = date => date.getMonth() === 10 && date.getDay() === 4 && date.getDate() >= 22 && date.getDate() <= 28;
-  let holidayActive = isThanksgiving(new Date());
+  const thanksgiving = Object.freeze({
+    id: 'thanksgiving', name: 'thankfuser', status: 'seasonal', icon: '/assets/themes/thanksgiving/turkey.png',
+    notice: 'Happy Thanksgiving! Your usual theme and colors return tomorrow.',
+  });
+  const christmas = Object.freeze({
+    id: 'infusemas', name: 'infusemas', status: 'seasonal', icon: '/assets/themes/infusemas/reindeer.webp',
+    notice: 'Merry Infusemas! Your usual theme and colors return December 26.',
+  });
+  // Each device's local calendar. Thanksgiving is the fourth Thursday of November.
+  function holidayOn(date) {
+    const day = date.getDate();
+    if (date.getMonth() === 10 && date.getDay() === 4 && day >= 22 && day <= 28) return thanksgiving;
+    if (date.getMonth() === 11 && (day === 24 || day === 25)) return christmas;
+    return null;
+  }
+  let holiday = holidayOn(new Date());
   const defaultCustom = Object.freeze({primary: '#122128', accent: '#b5ead6', secondary: '#e8d5a4'});
   const hexColor = /^#[0-9a-f]{6}$/i;
   const nightglassSchemes = Object.freeze([
@@ -154,7 +165,7 @@
     }
   }
   function schemeFor(themeId) {
-    if (themeId === holidayId) return '';
+    if (holiday && themeId === holiday.id) return '';
     const id = resolve(themeId);
     return resolveScheme(id, savedSchemes[id]);
   }
@@ -319,7 +330,7 @@
       const sheet = registered.find(item => item && item.id === id && typeof item.href === 'string' && item.href);
       return sheet ? sheet.href : null;
     }
-    return id === holidayId || catalog.some(theme => theme.id === id) ? '/assets/themes/' + id + '.css' : null;
+    return id === holiday?.id || catalog.some(theme => theme.id === id) ? '/assets/themes/' + id + '.css' : null;
   }
   function escapeAttr(value) {
     return String(value).replace(/[&"<>]/g, char => ({'&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;'}[char]));
@@ -402,18 +413,24 @@
     if (typeof document.querySelectorAll !== 'function') return;
     for (const image of document.querySelectorAll('.brand-icon,.chooser-brand > img')) {
       if (!originalBrand.has(image)) originalBrand.set(image, image.getAttribute('src'));
-      const src = holidayActive ? '/assets/themes/thanksgiving/turkey.png' : originalBrand.get(image);
+      const src = holiday?.icon ?? originalBrand.get(image);
       if (image.getAttribute('src') !== src) image.setAttribute('src', src);
     }
+    const name = holiday?.name ?? 'Infuser';
     const wordmark = document.querySelector('.brand-wordmark');
-    if (wordmark) wordmark.setAttribute('aria-label', (holidayActive ? 'thankfuser' : 'Infuser') + ' Library');
+    if (wordmark) wordmark.setAttribute('aria-label', name + ' Library');
     const chooser = document.querySelector('.chooser-brand > span');
-    if (chooser) chooser.textContent = holidayActive ? 'thankfuser' : 'Infuser';
-    if (/^(Infuser|thankfuser)( ·|$)/.test(document.title)) document.title = document.title.replace(/^(Infuser|thankfuser)/, holidayActive ? 'thankfuser' : 'Infuser');
+    if (chooser) chooser.textContent = name;
+    const icon = document.querySelector('.brand-icon');
+    if (icon) for (const logo of document.querySelectorAll('.feed-platform-logo')) {
+      if (logo.src !== icon.src) logo.src = icon.src;
+    }
+    const title = document.title.replace(/^(Infuser|thankfuser|infusemas)(?= ·|$)/, name);
+    if (title !== document.title) document.title = title;
   }
   function applyNow(id) {
     preferredTheme = id;
-    id = holidayActive ? holidayId : id;
+    id = holiday?.id ?? id;
     document.documentElement.dataset.theme = id;
     applySchemeFor(id);
     paintChrome();
@@ -424,7 +441,7 @@
   function applyState(state, shouldPersist = false) {
     const normalized = normalizeAppearance(state);
     const mine = ++generation;
-    const effective = holidayActive ? holidayId : normalized.theme;
+    const effective = holiday?.id ?? normalized.theme;
     const href = hrefFor(effective);
     const finish = () => {
       if (mine !== generation) return;
@@ -443,8 +460,8 @@
   let diagnosticAppearance;
   window.InfuserThemes = Object.freeze({
     get diagnosticAppearance(){return diagnosticAppearance;},
-    get catalog() { return holidayActive ? Object.freeze([...catalog, holidayTheme]) : catalog; },
-    get seasonalLocked() { return holidayActive; },
+    get catalog() { return holiday ? Object.freeze([...catalog, holiday]) : catalog; },
+    get seasonalLocked() { return !!holiday; },
     refreshSeason,
     defaultId, defaultCustom,
     get current() { return document.documentElement.dataset.theme; },
@@ -452,7 +469,7 @@
     get profileId() { return activeProfileId; },
     snapshot() { return currentSnapshot(); },
     schemesFor(themeId = document.documentElement.dataset.theme) {
-      return themeId === holidayId ? emptySchemes : schemesOf(resolve(themeId));
+      return holiday && themeId === holiday.id ? emptySchemes : schemesOf(resolve(themeId));
     },
     schemeFor(themeId = document.documentElement.dataset.theme) {
       return schemeFor(themeId);
@@ -499,7 +516,7 @@
       return applyState(target, true).then(() => migrated, () => migrated);
     },
     select(id) {
-      if (holidayActive) return Promise.resolve();
+      if (holiday) return Promise.resolve();
       const selected = resolve(id);
       const mine = ++generation;
       const href = hrefFor(selected);
@@ -513,7 +530,7 @@
       return ensure(selected, href).then(finish);
     },
     selectScheme(schemeId, themeId = document.documentElement.dataset.theme) {
-      if (holidayActive) return '';
+      if (holiday) return '';
       const target = resolve(themeId);
       const schemes = schemesOf(target);
       if (!schemes.length) return '';
@@ -529,7 +546,7 @@
       return resolved;
     },
     setCustomColors(colors, themeId = document.documentElement.dataset.theme) {
-      if (holidayActive) return customColorsFor(preferredTheme);
+      if (holiday) return customColorsFor(preferredTheme);
       const target = resolve(themeId);
       const schemes = schemesOf(target);
       if (!schemes.some(scheme => scheme.id === 'custom')) return customColorsFor(target);
@@ -545,7 +562,7 @@
       return next;
     },
     resetCustomColors(themeId = document.documentElement.dataset.theme) {
-      if (holidayActive) return customColorsFor(preferredTheme);
+      if (holiday) return customColorsFor(preferredTheme);
       const target = resolve(themeId);
       delete savedCustom[target];
       persist();
@@ -557,7 +574,7 @@
       return customColorsFor(target);
     },
   });
-  const initialTheme = holidayActive ? holidayId : bootState.theme;
+  const initialTheme = holiday?.id ?? bootState.theme;
   const initialHref = hrefFor(initialTheme);
   if (initialHref) preloadInitial(initialTheme, initialHref);
   applyNow(initialHref == null ? defaultId : bootState.theme);
@@ -571,10 +588,13 @@
       const midnight = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
       seasonTimer = setTimeout(() => { void refreshSeason(); }, Math.max(1, midnight - date + 20));
     }
-    const next = isThanksgiving(date);
-    if (next === holidayActive) return;
-    holidayActive = next;
-    try { await applyState(currentSnapshot()); } catch { /* Retry loading on the next focus. */ holidayActive = !next; }
+    const next = holidayOn(date);
+    const previous = holiday;
+    if (next === christmas && document.hidden) document.documentElement.dataset.seasonPaused = '';
+    else delete document.documentElement.dataset.seasonPaused;
+    if (next === previous) return;
+    holiday = next;
+    try { await applyState(currentSnapshot()); } catch { /* Retry loading on the next focus. */ holiday = previous; }
   }
   void refreshSeason();
   window.addEventListener('focus', () => { void refreshSeason(); });

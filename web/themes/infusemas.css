@@ -1,0 +1,125 @@
+/* The Library after dark, lit by the tree. */
+@font-face{font-family:Infusemas;src:url('/assets/themes/cartridge-club/fredoka-600-latin.woff2') format('woff2');font-weight:600;font-display:swap}
+[data-theme="infusemas"]{
+  --page:#071c1a;--browser-chrome:#071c1a;--panel:#12312b;--field:#0a221e;--surface:#183c32;--detail-panel:#102d27;
+  --feedback-bubble:#21463b;--line:#456f5d;--ink:#fff8e9;--quiet:#bdd2c7;--accent:#ffd578;--accent-hover:#ffe5a6;
+  --accent-pressed:#f4bd59;--button-ink:#302006;--green:#80ebb5;--presence-online:#80ebb5;--warm:#ffa498;--focus:#ffeaac;
+  --glass:linear-gradient(145deg,#1b4339f7,#0b2521fa);--card-dock:linear-gradient(125deg,#184638ef,#0c241ff5);
+  --secondary-bg:#25483e;--secondary-hover:#325d4c;--secondary-ink:#fff8e9;
+  --add-bg:#84283b;--add-border:#d97473;--add-hover-bg:#9a3042;--add-hover-border:#ffb586;
+  --header-line:#e6c27542;--search-bg:#0d2723;--search-border:#477260;
+  --dock-border:#dbbd724a;--dock-top-border:#ffde9480;--self-glow-1:#ffd57833;--self-glow-2:#ffd57866;
+  --dialog-border:#997f4b;--dialog-top-border:#ffdc8e;--notice-bg:#284738fa;--notice-border:#b69a5f;
+  --own-bubble-tint:#96f5c2;--own-meta-ink:#f8dfaa;--tag-pill-bg:#0a241ed9;
+  --label-ink:#eee1c2;--placeholder-ink:#acc5b6;--input-hover-border:#7ba18e;--input-focus-border:#ffdc8e;
+  --text-button-ink:#ffe4aa;--close-ink:#f0ddbd;
+}
+[data-theme="infusemas"] body{
+  background:url('infusemas/snow.svg'),radial-gradient(ellipse at 6% 0,#11654369,transparent 53%),
+    radial-gradient(ellipse at 99% 10%,#b4482d38,transparent 45%),linear-gradient(#0c2823,var(--page) 68%);
+}
+[data-theme="infusemas"] .add-game{color:var(--ink)}
+[data-theme="infusemas"] .game{background:#12312b;border-color:#d7b67075;box-shadow:0 16px 35px #0005}
+[data-theme="infusemas"] .game:hover{border-color:var(--accent)}
+/* Snow rests on the outside edge, clear of the art and tags. */
+[data-theme="infusemas"] .game:not(.hidden-game)::after{
+  content:'';position:absolute;pointer-events:none;inset:-8px 6% auto;height:8px;
+  background:radial-gradient(ellipse 12% 85% at 14% 110%,#fff 76%,transparent 84%),
+    radial-gradient(ellipse 15% 120% at 30% 110%,#e3fbf7 77%,transparent 86%),
+    radial-gradient(ellipse 37% 64% at 39% 105%,#ceeceb 80%,transparent 88%),
+    radial-gradient(ellipse 13% 82% at 85% 110%,#e5f6f2 72%,transparent 85%);
+}
+[data-theme="infusemas"] .game:nth-child(even)::after{transform:scaleX(-1)}
+[data-theme="infusemas"] :is(.game-title,#game-detail-title){color:#fff6db}
+[data-theme="infusemas"] :is(.tag-filter,.tag-chip){background:#15382e;color:#e7f7e8;border-color:#527563}
+[data-theme="infusemas"] .game-tags .tag-chip{background:var(--tag-pill-bg)}
+[data-theme="infusemas"] :is(.tag-filter,.tag-chip):hover{border-color:var(--accent)}
+[data-theme="infusemas"] :is(.tag-filter,.tag-chip).selected{background:#87263b;color:#fff8e9;border-color:#f19088}
+[data-theme="infusemas"] .chat-bubble{background:#21463b;color:var(--ink);border-color:#49705d}
+[data-theme="infusemas"] .chat-message.mine .chat-bubble{background:#315444}
+[data-theme="infusemas"] .chat-meta{color:#d7e7d9}
+[data-theme="infusemas"] .admin-region{background:var(--panel);border-color:var(--line)}
+[data-theme="infusemas"] .admin-region>summary:hover{background:var(--secondary-bg)}
+[data-theme="infusemas"] .feed-row{background:#12312b;border-color:var(--line);color:var(--ink)}
+[data-theme="infusemas"] .feed-entry:nth-child(3n+2)>.feed-row,
+[data-theme="infusemas"] .feed-row:nth-child(3n+2){background:#1b4036;border-color:#69856a}
+[data-theme="infusemas"] .feed-row small{color:#ffe2a4}
+[data-theme="infusemas"] .feed-row p{color:var(--quiet)}
+
+[data-theme="infusemas"] .brand-wordmark{text-decoration:none}
+[data-theme="infusemas"] .brand-wordmark>img{display:none}
+[data-theme="infusemas"] :is(.infusemas-wordmark,.chooser-brand>span){
+  font-family:Infusemas,system-ui,sans-serif;font-weight:600;letter-spacing:-.035em;
+  color:#ffde91;text-shadow:0 2px #8b2b32,0 4px 10px #071512;
+}
+[data-theme="infusemas"] .infusemas-wordmark{display:block;width:max-content;font-size:32px;line-height:1.2;position:relative}
+[data-theme="infusemas"] .infusemas-wordmark::before{
+  content:'';position:absolute;inset:.14em 0 auto;height:.35em;
+  background:radial-gradient(ellipse 7% 42% at 24% 26%,#fff 70%,transparent 85%),
+    radial-gradient(ellipse 13% 36% at 48% 90%,#efffff 70%,transparent 85%),
+    radial-gradient(ellipse 12% 40% at 84% 84%,#fff 70%,transparent 85%);
+}
+[data-theme="infusemas"] :is(.brand-icon,.chooser-brand>img){content:url('infusemas/reindeer.webp');object-fit:contain}
+[data-theme="infusemas"] .brand-icon{width:50px;height:50px;filter:drop-shadow(0 3px 3px #0006)}
+[data-theme="infusemas"] #recent-toggle::before{
+  background:repeating-conic-gradient(#ff604f 0deg 9deg,#fbc45200 10deg 30deg,#ffcf50 31deg 40deg,transparent 41deg 60deg,#45ffb0 61deg 70deg,transparent 71deg 90deg);
+  mask:radial-gradient(closest-side,transparent 57%,black 65% 71%,transparent 79%);filter:blur(1px);
+}
+[data-theme="infusemas"] header::before,[data-theme="infusemas"] header::after{
+  content:'';position:absolute;pointer-events:none;inset:auto 0 -14px;height:32px;background:url('infusemas/lights.svg') center top repeat-x;
+}
+[data-theme="infusemas"] header::after{opacity:0}
+@media(max-width:650px){
+  [data-theme="infusemas"] .infusemas-wordmark{font-size:23px}
+  [data-theme="infusemas"] header::before,[data-theme="infusemas"] header::after{height:23px;bottom:-10px;background-size:184px auto}
+}
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+  /* The same occasional wiggle that signals new activity lights up the nose and garland. */
+  [data-theme="infusemas"] #recent-toggle.wiggling::after{
+    content:'';pointer-events:none;position:absolute;inset:0;z-index:2;
+    background:radial-gradient(circle at 50% 51%,#fffacc 1%,#ff432aac 21%,transparent 51%);animation:nose-glow 1.65s both;
+  }
+  [data-theme="infusemas"] header:has(#recent-toggle.wiggling)::after{
+    filter:brightness(1.8) drop-shadow(0 0 4px #ffca72);mask:linear-gradient(90deg,transparent 40%,black 50%,transparent 60%) 100% 0/300% 100%;
+    animation:light-sweep 1.65s ease-out both;
+  }
+  /* Two small layers coast down the edges, resting between flurries. */
+  [data-theme="infusemas"] body.library-page::before,[data-theme="infusemas"] body.library-page::after{
+    content:'';position:fixed;top:-5px;left:12px;width:4px;height:4px;pointer-events:none;z-index:2;border-radius:50%;
+    background:#fff;box-shadow:8px -18vh 1px #fff,-3px -32vh 0 -1px #fff,13px -42vh 0 #fff9,1px -55vh 1px #fffc;
+    animation:flurry 38s linear infinite;opacity:0;
+  }
+  [data-theme="infusemas"] body.library-page::after{left:auto;right:25px;animation-delay:2s;animation-duration:43s}
+  [data-theme="infusemas"][data-season-paused] body.library-page::before,
+  [data-theme="infusemas"][data-season-paused] body.library-page::after{animation-play-state:paused}
+}
+@keyframes nose-glow{0%,65%,100%{opacity:0}20%{opacity:.89}}
+@keyframes light-sweep{0%,12%{opacity:0;mask-position:100% 0}23%,83%{opacity:1}100%{opacity:0;mask-position:0 0}}
+@keyframes flurry{
+  0%,32%,100%{opacity:0}2%,29%{opacity:.74}
+  0%{transform:translate(0,0)}8%{transform:translate(8px,40vh)}16%{transform:translate(-6px,80vh)}
+  24%{transform:translate(5px,120vh)}32%,100%{transform:translate(0,160vh)}
+}
+@media(forced-colors:active){
+  [data-theme="infusemas"] .infusemas-wordmark{color:CanvasText;text-shadow:none}
+  [data-theme="infusemas"] :is(header,.infusemas-wordmark)::before,[data-theme="infusemas"] header::after,
+  [data-theme="infusemas"] .game:not(.hidden-game)::after{display:none}
+}
+
+[data-theme="infusemas"] .sleigh-ride{contain:strict}
+[data-theme="infusemas"] .sleigh-ride>span{position:absolute;left:0;top:0;background-size:contain;background-repeat:no-repeat}
+[data-theme="infusemas"] .dasher{background-image:url('infusemas/dasher.webp');aspect-ratio:1.5}
+[data-theme="infusemas"] .sleigh{background-image:url('infusemas/sleigh.webp');aspect-ratio:1.5}
+[data-theme="infusemas"] .straggler{background-image:url('infusemas/reindeer.webp');aspect-ratio:1}
+[data-theme="infusemas"] .sleigh-ride .present{
+  width:clamp(17px,2.6vw,38px);aspect-ratio:1;border-radius:12%;box-shadow:0 3px 6px #0005;
+  background:linear-gradient(90deg,transparent 38%,#ffde79 38% 60%,transparent 60%),
+    linear-gradient(transparent 22%,#ffdf7b 22% 34%,#73310670 34% 42%,transparent 42%),linear-gradient(135deg,#ff6252,#a21234);
+}
+[data-theme="infusemas"] .present::before,[data-theme="infusemas"] .present::after{
+  content:'';position:absolute;bottom:95%;left:15%;width:27%;height:18%;border:3px solid #ffd868;
+  border-radius:75% 75% 10% 75%;transform:rotate(20deg)
+}
+[data-theme="infusemas"] .present::after{left:47%;transform:scaleX(-1) rotate(20deg)}
+[data-theme="infusemas"] .present:nth-child(3n){filter:hue-rotate(136deg)}
+[data-theme="infusemas"] .present:nth-child(3n+1){filter:hue-rotate(236deg)}

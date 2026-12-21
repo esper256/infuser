@@ -64,7 +64,8 @@ fn schemes_for(theme: &str) -> &'static [&'static str] {
 impl Appearance {
     pub fn validate(self) -> Result<Self> {
         ensure!(
-            self.theme != "thanksgiving" && known_theme(&self.theme),
+            !matches!(self.theme.as_str(), "thanksgiving" | "infusemas")
+                && known_theme(&self.theme),
             fault(400, "Choose a theme from the list.")
         );
         let mut schemes = BTreeMap::new();
@@ -158,6 +159,12 @@ pub(super) async fn put_appearance(
 // and asset paths here, add `bytes` arms, and add a catalog entry in
 // `web/themes.js`. Do not add a stylesheet `<link>` in HTML.
 const FILES: &[&str] = &[
+    "infusemas.css",
+    "infusemas/reindeer.webp",
+    "infusemas/sleigh.webp",
+    "infusemas/dasher.webp",
+    "infusemas/lights.svg",
+    "infusemas/snow.svg",
     "thanksgiving.css",
     "thanksgiving/turkey.png",
     "nightglass.css",
@@ -292,6 +299,30 @@ fn requested_version(uri: &axum::http::Uri) -> Option<&str> {
 
 fn bytes(path: &str) -> Option<(&'static str, &'static [u8])> {
     Some(match path {
+        "infusemas.css" => (
+            "text/css",
+            include_bytes!("../../web/themes/infusemas.css").as_slice(),
+        ),
+        "infusemas/reindeer.webp" => (
+            "image/webp",
+            include_bytes!("../../web/themes/infusemas/reindeer.webp").as_slice(),
+        ),
+        "infusemas/sleigh.webp" => (
+            "image/webp",
+            include_bytes!("../../web/themes/infusemas/sleigh.webp").as_slice(),
+        ),
+        "infusemas/dasher.webp" => (
+            "image/webp",
+            include_bytes!("../../web/themes/infusemas/dasher.webp").as_slice(),
+        ),
+        "infusemas/lights.svg" => (
+            "image/svg+xml",
+            include_bytes!("../../web/themes/infusemas/lights.svg").as_slice(),
+        ),
+        "infusemas/snow.svg" => (
+            "image/svg+xml",
+            include_bytes!("../../web/themes/infusemas/snow.svg").as_slice(),
+        ),
         "thanksgiving.css" => (
             "text/css",
             include_bytes!("../../web/themes/thanksgiving.css").as_slice(),
@@ -544,6 +575,7 @@ mod tests {
         assert!(sheets.iter().any(|sheet| sheet.id == "cartridge-club"));
         assert!(sheets.iter().any(|sheet| sheet.id == "funny-pages"));
         assert!(sheets.iter().any(|sheet| sheet.id == "field-notes"));
+        assert!(sheets.iter().any(|sheet| sheet.id == "infusemas"));
         for sheet in sheets {
             assert!(
                 script.contains(&format!(
@@ -629,6 +661,11 @@ mod tests {
         assert!(default_dropped.schemes.is_empty());
 
         for bad in [
+            Appearance {
+                theme: "infusemas".into(),
+                schemes: BTreeMap::new(),
+                custom: BTreeMap::new(),
+            },
             Appearance {
                 theme: "thanksgiving".into(),
                 schemes: BTreeMap::new(),
