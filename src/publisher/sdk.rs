@@ -4,8 +4,9 @@ use std::{fs, io::Write};
 
 pub(super) const HELP:&str="Usage: infuser sdk init [PROJECT] --engine web|godot --target 1
        infuser sdk check PROJECT (--offline | --credentials FILE) [--web-dir DIR] [--ca-cert FILE] [--playtest]
-       infuser sdk sandbox [PROJECT] [--web-dir DIR] [--node-server | --server-port PORT] [--peerjs-port PORT] [--godot] [--no-records]
+       infuser sdk sandbox [PROJECT] [--web-dir DIR] [--node-server | --executable-server | --server-port PORT] [--peerjs-port PORT] [--godot] [--no-records]
 Sandbox serves a trusted export on loopback with disposable saves. --node-server runs the declared Node server. --godot enables native Godot source play.
+--executable-server requires Docker and a staged INFUSER_EXECUTABLE_BASE image ID.
 Init creates a starter in an empty directory. Existing games get a migration preview.
 Playtest explicitly runs a trusted web export in Playwright with disposable storage.";
 

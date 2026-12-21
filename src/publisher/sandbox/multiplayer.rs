@@ -8,6 +8,7 @@ pub(super) async fn platform(
     manifest: &Manifest,
     args: &[String],
     host: &str,
+    mut spec: Option<crate::config::Game>,
 ) -> Result<(Platform, impl Sized + use<>)> {
     let state = cfg.controller.state_dir.clone();
     let peer = manifest
@@ -56,8 +57,12 @@ pub(super) async fn platform(
             true,
         )?;
     }
-    let mut spec = None;
-    let engine: Arc<dyn Engine> = if managed {
+    let isolated = spec.is_some();
+    let engine: Arc<dyn Engine> = if isolated {
+        Arc::new(crate::docker::Docker {
+            settings: cfg.controller.clone(),
+        })
+    } else if managed {
         let server = &settings["server"];
         let health_path = server["health_path"].as_str().unwrap_or("/healthz");
         ensure!(
@@ -119,16 +124,18 @@ pub(super) async fn platform(
     let p = Platform::open(c.clone())?;
     if let Some(spec) = spec {
         c.register(APP, spec)?;
-        let controller = c.clone();
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(std::time::Duration::from_millis(200));
-            loop {
-                tick.tick().await;
-                if let Err(err) = controller.reconcile(now()).await {
-                    eprintln!("Local server: {err}");
+        if !isolated {
+            let controller = c.clone();
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(std::time::Duration::from_millis(200));
+                loop {
+                    tick.tick().await;
+                    if let Err(err) = controller.reconcile(now()).await {
+                        eprintln!("Local server: {err}");
+                    }
                 }
-            }
-        });
+            });
+        }
     }
     let relay = if let Some(config) = &p.controller.config.controller.turn {
         p.listen_turn_bridge()?;
