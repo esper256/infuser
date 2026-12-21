@@ -5,6 +5,7 @@ pub mod sdk;
 use crate::{
     artifact::{self, ReuseFile},
     publish_limits as limits,
+    server_package::executable,
     store::secret,
 };
 use anyhow::{Context, Result, ensure};
@@ -39,6 +40,7 @@ async fn plan_uploads(
     token: &str,
     build_url: &str,
     files: &[(String, PathBuf)],
+    checked: &BTreeMap<String, String>,
 ) -> Result<UploadPlan> {
     println!("Checking {} files for reuse…", files.len());
     let mut plan = UploadPlan::default();
@@ -48,7 +50,10 @@ async fn plan_uploads(
         let mut pending = BTreeMap::new();
         for (name, path) in batch {
             let metadata = path.metadata()?;
-            let sha256 = artifact::sha256_file(path).with_context(|| format!("hash {name}"))?;
+            let sha256 = match checked.get(name) {
+                Some(hash) => hash.clone(),
+                None => artifact::sha256_file(path).with_context(|| format!("hash {name}"))?,
+            };
             entries.push(ReuseFile {
                 path: name.clone(),
                 bytes: metadata.len(),
@@ -453,10 +458,19 @@ pub async fn run(args: &[String]) -> Result<()> {
             .context("server must be an object")?
             .remove("dir");
         let declaration: crate::server_package::Recipe = serde_json::from_value(server)?;
-        let source = project
-            .join(dir)
-            .canonicalize()
-            .context("server source directory does not exist")?;
+        let source = if declaration.runtime == "executable" {
+            let path = executable::root(&project, Path::new(&dir))?;
+            ensure!(
+                engine != "vite" || !path.starts_with(project.join("public")),
+                "keep server.dir outside Vite public/"
+            );
+            path
+        } else {
+            project
+                .join(dir)
+                .canonicalize()
+                .context("server source directory does not exist")?
+        };
         ensure!(
             source.is_dir() && source.starts_with(&project),
             "server dir must be inside this project"
@@ -506,17 +520,21 @@ pub async fn run(args: &[String]) -> Result<()> {
             packaging["version"] == 1 && packaging["enabled"] == true,
             "this Infuser has not enabled managed server packaging yet"
         );
-        ensure!(
-            packaging["recipes"]
-                .as_array()
-                .is_some_and(
-                    |recipes| recipes.iter().any(|r| r["runtime"] == recipe.runtime
-                        && r["node_majors"]
-                            .as_array()
-                            .is_some_and(|versions| versions.contains(&json!(recipe.node_major))))
-                ),
-            "requested Node recipe/version is unavailable on this Infuser"
-        );
+        let recipes = packaging["recipes"]
+            .as_array()
+            .context("missing server recipes")?;
+        if recipe.runtime == "executable" {
+            executable::require_host(recipe, recipes)?;
+        } else {
+            let major = recipe.node_version()?;
+            ensure!(
+                recipes.iter().any(|r| r["runtime"] == "node"
+                    && r["node_majors"]
+                        .as_array()
+                        .is_some_and(|versions| versions.contains(&json!(major)))),
+                "requested Node recipe/version is unavailable on this Infuser"
+            );
+        }
     }
     if let Some(sdk) = &parsed.sdk {
         sdk.verify_host(&capabilities["sdk_contract"])?;
@@ -726,48 +744,68 @@ pub async fn run(args: &[String]) -> Result<()> {
     let mut files = Vec::new();
     walk(&export, &export, &mut files)?;
     let mut server_files = Vec::new();
-    if let Some(source) = &server_source {
-        let web = export.canonicalize()?;
-        ensure!(
-            &web != source,
-            "web export and server source must be separate directories; set web_dir to the public client export"
-        );
-        files.retain(|(_, path)| !path.starts_with(source));
-        walk(source, source, &mut server_files)?;
-        server_files.retain(|(_, path)| !path.starts_with(&web));
-        ensure!(
-            server_files.len() <= limits::FILE_COUNT,
-            "too many server source files"
-        );
-        let mut server_bytes = 0;
-        for (name, path) in &server_files {
+    let mut inventory = None;
+    if let (Some(source), Some(recipe)) = (&server_source, &recipe) {
+        if recipe.runtime == "executable" {
             ensure!(
-                crate::server_package::source_path(name),
-                "exclude unsupported file from server source: {name}"
+                !export.starts_with(source) && !source.starts_with(&export),
+                "server.dir and web_dir must be disjoint"
             );
-            let size = path.metadata()?.len();
+            // An export hook may have replaced a parent directory.
             ensure!(
-                size <= crate::server_package::SOURCE_FILE_BYTES as u64,
-                "server source file exceeds {} MiB: {name}",
-                crate::server_package::SOURCE_FILE_BYTES as u64 / limits::MIB
+                executable::root(&project, source.strip_prefix(&project)?)? == *source,
+                "server.dir changed during export"
             );
-            server_bytes += size;
+            let bundle = executable::Inventory::scan(recipe, source)?;
+            server_files.extend(
+                bundle
+                    .sizes
+                    .keys()
+                    .map(|name| (name.clone(), source.join(name))),
+            );
+            inventory = Some(bundle);
+        } else {
+            let web = export.canonicalize()?;
+            ensure!(
+                &web != source,
+                "web export and server source must be separate directories; set web_dir to the public client export"
+            );
+            files.retain(|(_, path)| !path.starts_with(source));
+            walk(source, source, &mut server_files)?;
+            server_files.retain(|(_, path)| !path.starts_with(&web));
+            ensure!(
+                server_files.len() <= limits::FILE_COUNT,
+                "too many server source files"
+            );
+            let mut server_bytes = 0;
+            for (name, path) in &server_files {
+                ensure!(
+                    crate::server_package::source_path(name),
+                    "exclude unsupported file from server source: {name}"
+                );
+                let size = path.metadata()?.len();
+                ensure!(
+                    size <= crate::server_package::SOURCE_FILE_BYTES as u64,
+                    "server source file exceeds {} MiB: {name}",
+                    crate::server_package::SOURCE_FILE_BYTES as u64 / limits::MIB
+                );
+                server_bytes += size;
+            }
+            ensure!(
+                server_bytes <= crate::server_package::SOURCE_BYTES,
+                "server source exceeds {} MiB",
+                crate::server_package::SOURCE_BYTES / limits::MIB
+            );
+            ensure!(
+                server_files.iter().any(|(name, _)| name == &recipe.entry),
+                "server entry file is missing from its source folder"
+            );
+            crate::server_package::dependencies(
+                &std::fs::read(source.join("package.json"))?,
+                &std::fs::read(source.join("package-lock.json"))?,
+            )?;
+            server_files.sort_by(|a, b| a.0.cmp(&b.0));
         }
-        ensure!(
-            server_bytes <= crate::server_package::SOURCE_BYTES,
-            "server source exceeds {} MiB",
-            crate::server_package::SOURCE_BYTES / limits::MIB
-        );
-        let recipe = recipe.as_ref().unwrap();
-        ensure!(
-            server_files.iter().any(|(name, _)| name == &recipe.entry),
-            "server entry file is missing from its source folder"
-        );
-        crate::server_package::dependencies(
-            &std::fs::read(source.join("package.json"))?,
-            &std::fs::read(source.join("package-lock.json"))?,
-        )?;
-        server_files.sort_by(|a, b| a.0.cmp(&b.0));
     }
     if let Some(native) = &native {
         files.retain(|(name, _)| !name.starts_with("infuser-native/"));
@@ -859,6 +897,10 @@ pub async fn run(args: &[String]) -> Result<()> {
             crate::sdk_contract::TARGET_REQUIRED
         );
     }
+    let checked = match (&inventory, &server_source) {
+        (Some(bundle), Some(source)) => bundle.public_hashes(source, &files)?,
+        _ => BTreeMap::new(),
+    };
     let build = format!("b-{}-{}", crate::controller::now(), &secret()[..8]);
     let build_url = format!(
         "{api}/api/publisher/apps/{}/builds/{build}",
@@ -878,7 +920,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     )
     .await?;
     let plan = if capabilities["file_reuse"]["version"] == 1 {
-        let plan = plan_uploads(&http, &connection.token, &build_url, &files).await?;
+        let plan = plan_uploads(&http, &connection.token, &build_url, &files, &checked).await?;
         files.retain(|(name, _)| plan.uploads.contains_key(name));
         plan
     } else {
@@ -891,7 +933,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     };
     for (name, path) in files {
         let bytes = std::fs::read(path)?;
-        if let Some(digest) = plan.uploads.get(&name) {
+        if let Some(digest) = plan.uploads.get(&name).or_else(|| checked.get(&name)) {
             ensure!(
                 artifact::sha256(bytes.as_slice())? == *digest,
                 "{name} changed during publication. Finish exporting and publish again."
@@ -914,7 +956,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         .await
         .with_context(|| format!("upload {name}"))?;
     }
-    if recipe.is_some() {
+    if let Some(recipe) = &recipe {
         println!("Uploading {} server source files…", server_files.len());
         for (name, path) in server_files {
             let mut url = reqwest::Url::parse(&format!("{build_url}/server/files/"))?;
@@ -922,7 +964,11 @@ pub async fn run(args: &[String]) -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("invalid server upload URL"))?
                 .pop_if_empty()
                 .extend(name.split('/'));
-            let bytes = std::fs::read(path)?;
+            let bytes = if let Some(bundle) = &inventory {
+                bundle.read_upload(&path, &name)?
+            } else {
+                std::fs::read(path)?
+            };
             response(
                 http.put(url)
                     .bearer_auth(&connection.token)
@@ -934,6 +980,9 @@ pub async fn run(args: &[String]) -> Result<()> {
             )
             .await
             .with_context(|| format!("upload server/{name}"))?;
+        }
+        if let (Some(bundle), Some(source)) = (&inventory, &server_source) {
+            bundle.verify(source, recipe)?;
         }
         let job_url = format!("{build_url}/server-build");
         let mut job = response(
@@ -948,6 +997,11 @@ pub async fn run(args: &[String]) -> Result<()> {
             tokio::time::Instant::now() + std::time::Duration::from_secs(PACKAGING_WAIT_SECONDS);
         let mut last_state = String::new();
         loop {
+            if let Some(reason) = job["blocked"].as_str() {
+                anyhow::bail!(
+                    "Server packaging paused for {build}. {reason} The current game is unchanged."
+                );
+            }
             let state = job["state"]
                 .as_str()
                 .context("server-build response missing state")?;
