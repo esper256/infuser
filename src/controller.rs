@@ -383,7 +383,9 @@ impl Controller {
             };
             i.idle_since = None;
             let lease = i.leases.get_mut(&key).unwrap();
-            lease.expires = time + self.config.controller.lease_seconds;
+            lease.expires = lease
+                .expires
+                .max(time + self.config.controller.lease_seconds);
             let token = lease.token.clone();
             let expires = lease.expires;
             let mut view = self.view(id, i, time);
@@ -427,12 +429,37 @@ impl Controller {
                 if !matches!(i.phase, Phase::Starting | Phase::Ready) {
                     return Err(fault(409, "app is no longer running"));
                 }
-                l.expires = time + self.config.controller.lease_seconds;
+                l.expires = l.expires.max(time + self.config.controller.lease_seconds);
                 i.idle_since = None;
             }
             let mut view = self.view(id, i, time);
             view["expires_at"] = json!(i.leases.get(lease_id).map(|l| l.expires));
             Ok(view)
+        })
+    }
+
+    // A v1 adapter holds the original seat for 30 seconds on unexpected
+    // loss. Protect that window even with short leases and one-second idle.
+    // Never create, revive or transfer a lease here.
+    pub(crate) fn protect_disconnect(
+        &self,
+        attempt: &crate::connections::Attempt,
+        lost_at: u64,
+    ) -> Result<()> {
+        let who = &attempt.identity;
+        self.mutate(|state| {
+            if let Some(i) = state.games.get_mut(who.runtime_id())
+                && i.phase == Phase::Ready
+                && i.attempt == who.instance_id
+                && let Some(lease) = i.leases.get_mut(&attempt.lease_id)
+                && lease.session == who.launch_id
+                && lease.expires > lost_at
+            {
+                lease.expires = lease
+                    .expires
+                    .max(lost_at.saturating_add(crate::dedicated::RECONNECT_SECONDS + 1)); // round up to whole seconds
+            }
+            Ok(())
         })
     }
 

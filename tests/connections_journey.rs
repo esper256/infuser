@@ -387,6 +387,7 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
     ))?;
     let auth_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     config.controller.auth_url = format!("http://{}/oauth2/auth", auth_listener.local_addr()?);
+    config.controller.lease_seconds = 16;
     config.controller.publish_capture_mb = std::env::var("INFUSER_REVIEW_CAPTURE_MB")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -423,7 +424,7 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
         d.apps.insert("pond".into(),App {publication: None,build:"one".into(),listed:true,updated:now()});
         d.builds.insert("pond/one".into(),Build{manifest:serde_json::from_value(json!({"schema_version":1,"app_id":"pond","title":"Pond","play_modes":["solo","multiplayer"],"solo_runtime":"client_only","server_start":"on_demand","sessions":{"policy":"shared","max_players_per_session":8},"multiplayer":{"mode":"dedicated","transport":"websocket","max_players":8,"join_policy":"anytime"},"sdk":{"major":1,"api_major":1,"required_capabilities":[CAPABILITY,"sessions.v1"]}}))?,server:Some(game),spa:false,cross_origin_isolation:false,ready:true,created:now(),files:Default::default()});
         for who in ["a","b","guest"] {
-            let lease = controller.acquire("pond",who,now())?;
+            let lease = controller.acquire("pond",who,now()-5)?;
             d.launches.insert(who.into(),Launch{deployment:None,visit:None,intent:None,app:"pond".into(),build:"one".into(),email:if who=="b"{"b@example.test"}else{"a@example.test"}.into(),guest:who=="guest",host:format!("{who}.games.example.com"),token_hash:platform::hash(who),exchanged:true,expires:now()+300,ended:false, end_reason: None, library_session: String::new(),grant_expires:now()+120,seen:now(),lease_id:lease["lease_id"].as_str().map(str::to_owned),lease_token:lease["lease_token"].as_str().map(str::to_owned),beta:false});
         }
         d.builds["pond/one"].manifest.validate()?;
@@ -472,6 +473,47 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
         response.json::<Value>().await?["error"]["code"],
         "unsupported_activity"
     );
+    // Old SDKs acquire before naming the room. Repeating that step must
+    // neither block a real resume nor move the drain deadline.
+    db.edit(|d| {
+        d.builds
+            .insert("pond/two".into(), d.builds["pond/one"].clone());
+        d.pending_promotions.insert(
+            "pond".into(),
+            platform::PendingPromotion {
+                build: "two".into(),
+                listed: true,
+                queued_at: now(),
+                allow_sdk_downgrade: false,
+                failure: None,
+            },
+        );
+        Ok(())
+    })?;
+    let lease = db.read()?.launches["a"].lease_id.clone().unwrap();
+    let deadline = state.games["pond"].leases[&lease].expires;
+    for _ in 0..2 {
+        let readiness: Value = http
+            .post(format!("{base}/_infuser/api/v1/runtime/v1"))
+            .header("host", "a.games.example.com")
+            .header("origin", "https://a.games.example.com")
+            .bearer_auth("a")
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        assert_eq!(readiness["state"], "ready");
+        assert_eq!(readiness["session_id"], lease);
+        assert_eq!(
+            controller.snapshot().games["pond"].leases[&lease].expires,
+            deadline
+        );
+    }
+    db.edit(|d| {
+        d.pending_promotions.remove("pond");
+        Ok(())
+    })?;
     let mut ids = Vec::new();
     let mut sockets = Vec::new();
     for (n, who) in ["a", "b", "guest"].into_iter().enumerate() {
@@ -672,6 +714,42 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
         seen.lock().unwrap().len(),
         3,
         "denied attempts reached the backend"
+    );
+
+    // A silently disconnected browser sends no pongs. Its short lease must
+    // survive liveness detection and then cover the full reconnect window.
+    let silent_id = format!("{epoch}{:032x}", 7);
+    request(&http, &base, "b", PUT, &format!("/{silent_id}"))
+        .json(&json!({"activity":"multiplayer"}))
+        .send()
+        .await?
+        .error_for_status()?;
+    let (_silent, _) = connect_async(handshake(&base, "b", &silent_id)).await?;
+    let lease = db.read()?.launches["b"].lease_id.clone().unwrap();
+    let before = now();
+    timeout(Duration::from_secs(42), async {
+        loop {
+            let result: Value = request(&http, &base, "b", GET, &format!("/{silent_id}"))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            if result["state"] == "failed" {
+                assert_eq!(result["error"]["code"], "connection_timeout");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    let held = controller.snapshot().games["pond"].leases[&lease].expires;
+    assert!(held >= before + 60 && held <= now() + 31);
+    controller.acquire("pond", "b", now())?;
+    assert_eq!(
+        controller.snapshot().games["pond"].leases[&lease].expires,
+        held
     );
 
     // Releasing demand closes the transport even when the game ignores it.

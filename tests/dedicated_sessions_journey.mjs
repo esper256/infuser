@@ -116,6 +116,9 @@ try{
   assert.equal((await publish('/builds/'+next+'/publish','POST',{listed:true})).state,'queued');
   const blocked=await connectRaw(separate,{action:'create',activity:'multiplayer'});assert.equal(blocked.error,'server_draining');
   assert.equal(await a.frame.evaluate(()=>fixture.socket.readyState),1);
+  await a.frame.evaluate(()=>fixture.socket.close());
+  await a.frame.locator('#resume').waitFor({state:'visible'});
+  assert.deepEqual(await play(a,'resume'),first);
   // Existing runs finish normally; their idle title screens must not block activation.
   await a.frame.evaluate(()=>fixture.socket.send(JSON.stringify({type:'finish'})));
   await own.frame.evaluate(()=>fixture.socket.send(JSON.stringify({type:'finish'})));

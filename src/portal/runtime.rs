@@ -93,26 +93,29 @@ pub(super) async fn acquire(State(p): State<Platform>, h: HeaderMap) -> Answer {
     let _guard = p.publishing.lock().unwrap();
     let (id, mut launch) = p.runtime_launch(&h)?;
     let data = p.db.read()?;
+    ensure!(
+        data.deployed(launch.runtime_id())
+            .is_some_and(|a| a.build == launch.build),
+        fault(409, "a newer build is available; reopen the game")
+    );
     if data.builds[&build_key(&launch.app, &launch.build)]
         .manifest
         .dedicated_sessions()
         && p.draining(&data, launch.runtime_id()).is_some()
     {
+        // The original SDK calls acquire before naming the resume target.
+        // Return the existing lease without moving its deadline.
+        let existing = p.runtime_view(&launch, false)?;
         ensure!(
-            p.runtime_view(&launch, false)?["state"] == "ready",
+            existing["state"] == "ready",
             crate::dedicated::fault(
                 409,
                 "server_draining",
                 "An update is waiting; existing runs are finishing."
             )
         );
+        return Ok(reply(existing));
     }
-    ensure!(
-        p.db.read()?
-            .deployed(launch.runtime_id())
-            .is_some_and(|a| a.build == launch.build),
-        fault(409, "a newer build is available; reopen the game")
-    );
     let lease = p.controller.acquire(launch.runtime_id(), &id, now())?;
     launch.lease_id = lease["lease_id"].as_str().map(str::to_owned);
     launch.lease_token = lease["lease_token"].as_str().map(str::to_owned);
