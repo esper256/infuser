@@ -237,7 +237,7 @@ fn restored_job_keeps_its_base_without_a_worker() -> Result<()> {
             .unwrap()
             .into_iter()
             .collect::<Vec<_>>(),
-        [base.clone()]
+        std::slice::from_ref(&base)
     );
     let catalog = platform::Database::open(&restored.path().join("state"))?.read()?;
     let job = &catalog.server_builds["pond/one"];
