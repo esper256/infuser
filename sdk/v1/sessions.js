@@ -51,7 +51,8 @@ export async function connect(options={}) {
   const cancel=()=>abort.abort(failure('cancelled','Connection cancelled.',499));
   options.signal?.addEventListener('abort',cancel,{once:true});
   if(options.signal?.aborted)cancel();
-  let socket,id,completed=false,buffering=true,buffer=[],bufferBytes=0,bufferError;
+  let socket,id,completed=false,bufferBytes=0,bufferError;
+  const buffer=[];
   const signal=abort.signal;
   try {
     signal.throwIfAborted();
@@ -71,12 +72,17 @@ export async function connect(options={}) {
     socket=new WebSocket(url,config.connection.protocols);
     socket.binaryType=options.binaryType || 'blob';
     const capture=event=>{
-      if(!buffering)return;
       event.stopImmediatePropagation();
+      if(bufferError)return;
       const size=typeof event.data==='string'?new TextEncoder().encode(event.data).length:(event.data?.size ?? event.data?.byteLength ?? 0);
       bufferBytes+=size;
       if(buffer.length>=128 || bufferBytes>config.connection.max_message_bytes) {
-        bufferError=failure('message_overflow','Too much game data arrived before admission.',413);socket.close(1009);return;
+        bufferError=failure('message_overflow','Too much game data arrived before replay.',413);
+        buffer.length=0;
+        // Browsers reserve 1009. Use an application close code for an interrupted session.
+        socket.close(4009,bufferError.code);
+        abort.abort(bufferError);
+        return;
       }
       buffer.push(event.data);
     };
@@ -92,8 +98,8 @@ export async function connect(options={}) {
     let result;
     for (;;) {
       signal.throwIfAborted();
-      if(bufferError)throw bufferError;
       result=await api('/'+id,{signal});
+      signal.throwIfAborted(); // Overflow can race the final successful status response.
       if(result.state==='connected' && result.admitted)break;
       if(['failed','cancelled','closed'].includes(result.state))throw attemptFailure(result.error?.code || 'connection_lost','Could not join this session.');
       await pause(50,signal);
@@ -104,9 +110,15 @@ export async function connect(options={}) {
     completed=true;
     // Resolve first so game code can attach handlers, then replay early welcome
     // frames in order. Capture stays active until this flush, including new frames.
-    setTimeout(()=>{buffering=false;socket.removeEventListener('message',capture);for(const data of buffer)socket.dispatchEvent(new MessageEvent('message',{data}));buffer=[];},0);
+    setTimeout(()=>{
+      socket.removeEventListener('message',capture);
+      if(bufferError)return;
+      for(const data of buffer)socket.dispatchEvent(new MessageEvent('message',{data}));
+      buffer.length=0;
+    },0);
     return socket;
   } catch(error) {
+    if(bufferError)throw bufferError;
     socket?.close();
     if(id && !signal.aborted) {
       // Browser handshake failures hide HTTP bodies. The owned attempt retains the

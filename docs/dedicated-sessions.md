@@ -90,10 +90,20 @@ only multiplayer enters the dedicated adapter. Do not move single-player gamepla
 onto a server just to integrate multiplayer.
 
 `server_connection` is optional: `/`, no subprotocol and 64 KiB are the defaults.
-Use a fixed backend path and up to eight WebSocket subprotocols; no query string.
-The configured maximum message size may be 1 KiB–1 MiB; smaller messages are allowed.
-These fields apply to the hosted transport, not the
-standalone server's public URL. SDK configuration supplies the hosted URL.
+Use a fixed backend path without a query string and up to eight WebSocket
+subprotocols. The SDK supplies the hosted URL. Keep the standalone URL separate.
+
+`server_connection.max_message_bytes` limits each message (1 KiB–1 MiB, default
+64 KiB). During admission and until the SDK replays early messages, the browser
+also buffers at most **128 messages and `max_message_bytes` bytes in total**.
+Text counts as UTF-8 bytes. Binary data counts at its byte length. If the
+initial state is larger, wait for a client request sent after the game attaches
+its handlers before sending the rest.
+
+Exceeding either limit discards the entire early buffer and closes the socket
+with application code `4009` and reason `message_overflow`. A pending
+`sessions.connect()` rejects with `error.code === 'message_overflow'`. If it
+already resolved, handle the socket's close event and offer to reconnect.
 
 ## Browser: enter a run
 
