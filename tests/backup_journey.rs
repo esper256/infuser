@@ -163,7 +163,8 @@ async fn encrypted_replacement_restores_saves_and_only_retires_after_verificatio
         .await?;
     assert_eq!(
         game.error_for_status()?.text().await?,
-        "<script type=\"module\" src=\"/_infuser/sdk.js\"></script>game"
+        // The plain-text fixture has no HTML element, so injection appends the module.
+        "game<script type=\"module\" src=\"/_infuser/sdk.js\"></script>"
     );
     let save: serde_json::Value = http
         .get(format!("{base}/_infuser/saves/progress"))
