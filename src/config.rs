@@ -100,6 +100,8 @@ pub enum TargetRollout {
     Accept,
     Recommend,
     Require,
+    #[serde(rename = "require_web_v1")]
+    RequireWebV1,
 }
 
 impl Settings {
@@ -110,12 +112,15 @@ impl Settings {
     pub fn recommends_target_1(&self) -> bool {
         matches!(
             self.sdk_target_1,
-            TargetRollout::Recommend | TargetRollout::Require
+            TargetRollout::Recommend | TargetRollout::Require | TargetRollout::RequireWebV1
         )
     }
 
     pub fn requires_target_1(&self) -> bool {
-        self.sdk_target_1 == TargetRollout::Require
+        matches!(
+            self.sdk_target_1,
+            TargetRollout::Require | TargetRollout::RequireWebV1
+        )
     }
 
     pub fn sdk_records_enabled(&self) -> bool {

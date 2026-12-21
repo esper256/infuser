@@ -5,7 +5,11 @@ Audience: game authors and their agents.
 Start with [Stone Run](../../examples/stone-run/README.md), a small Bevy ECS
 game using the Web SDK directly. Its browser shell handles input and saves.
 A working example does not certify every Bevy renderer, GPU or device.
-Native Bevy is outside this recipe.
+Native Bevy clients are outside this recipe. For server-authoritative play,
+keep the browser export and add a [managed WebSocket server](../dedicated-sessions.md).
+[Sun Vault](../../examples/sun-vault/README.md) shows a Rust server and Web
+client published together. Use the [target selection table](../sdk/README.md#choose-the-target)
+before editing either export.
 
 **Creating a game?** Read the constraints, then return to the
 [creation guide](../create-game.md). Skip the publish command until the game is

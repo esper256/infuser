@@ -5,7 +5,7 @@ import {assertV1} from './sdk_v1_contract.mjs';
 // Run the same game with a preview host, a dormant provider and a live one.
 export async function pilot({mode,open,transport,memberHeaders,json}) {
   const post = data => ({method:'POST',headers:memberHeaders,body:JSON.stringify(data)});
-  if(mode==='before-require'||mode==='require')return requireJourney({mode,open,transport,json,post,memberHeaders});
+  if(mode==='before-require'||mode==='require'||mode==='require_web_v1')return requireJourney({mode,open,transport,json,post,memberHeaders});
   const {app_id,setup_code,recommended_sdk_target,required_sdk_target} = await json('/api/my-games',post({title:'Pilot Race'}));
   const {token} = await json('/api/publisher/claim',post({app_id,token:setup_code.slice('infuser_setup_'.length)}));
   const headers = {Host:memberHeaders.Host, Authorization:'Bearer '+token, 'Content-Type':'application/json'};
@@ -287,6 +287,16 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
   await fresh.stage('godot',undefined,['run.wasm','run.pck']);
   await fresh.publish('godot',{},422);
   await fresh.stage('wasm',undefined,['run.wasm']);
+  if(mode==='require_web_v1'){
+    const caps=await json('/api/publisher/capabilities',{headers:fresh.headers});
+    assert.equal(caps.sdk_contract.required_target,1);
+    assert.equal(caps.sdk_contract.eligibility.required_target_scope,'web_v1');
+    assert.ok(caps.sdk_contract.eligibility.supported.includes('managed_sessions'));
+    await fresh.publish('wasm',{},422);
+    await fresh.stage('target',{target:1},['run.wasm']);
+    await fresh.publish('target');
+    return;
+  }
   await fresh.publish('wasm');
   const wasm=(await json('/api/library',{headers:memberHeaders})).apps.find(g=>g.id===setup.app_id);
   assert.equal(wasm.sdk_update.status,'available');

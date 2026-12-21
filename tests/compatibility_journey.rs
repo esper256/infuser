@@ -245,6 +245,13 @@ async fn require_is_enforced_only_for_new_publications() -> Result<()> {
     run_rollout(dir.path(), cfg.controller.sdk_target_1, false, "require").await
 }
 
+#[tokio::test]
+async fn expanded_web_requirement_is_an_explicit_choice() -> Result<()> {
+    let cfg: Config = toml::from_str("[controller]\nsdk_target_1='require_web_v1'")?;
+    assert!(cfg.controller.requires_target_1() && cfg.controller.recommends_target_1());
+    exercise_rollout(cfg.controller.sdk_target_1, false, "require_web_v1").await
+}
+
 async fn exercise_rollout(rollout: TargetRollout, records: bool, mode: &str) -> Result<()> {
     let dir = tempfile::tempdir()?;
     run_rollout(dir.path(), rollout, records, mode).await

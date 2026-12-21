@@ -36,6 +36,17 @@ Keep the existing `/_infuser/sdk/v1.js` import and required capabilities.
 Replace `"major": 1, "api_major": 1` inside `sdk` with `"target": 1`.
 Do not add achievements, new permissions or a save migration just to upgrade.
 
+## Managed WebSocket games
+
+Confirm `managed_sessions` in `sdk_contract.eligibility.supported`. Keep the
+session declaration, exact join targets, server recipe and gameplay frames.
+Changing the browser SDK target alone requires no new server protocol.
+Rebuild both parts and [run two test players](sdk/sandbox.md). Check a
+cold start, a full table, a same-launch reconnect, clean leave and another
+launch that reads the previous save. See [Sun Vault](../examples/sun-vault/README.md).
+A game using an older HTTP proxy or peer hosting needs a separate networking
+decision. Preserve it during a routine update.
+
 ## Verify either upgrade
 
 > **Help improve Infuser.** If you encounter SDK bugs, unclear instructions,

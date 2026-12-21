@@ -502,6 +502,9 @@ pub(super) async fn capabilities(State(p): State<Platform>, h: HeaderMap) -> Ans
     }
     if settings.requires_target_1() {
         result["sdk_contract"]["required_target"] = json!(1);
+        if settings.sdk_target_1 == crate::config::TargetRollout::RequireWebV1 {
+            result["sdk_contract"]["eligibility"]["required_target_scope"] = json!("web_v1");
+        }
     }
     let catalog = p.db.catalog()?;
     if let Some(target) = catalog
@@ -1112,7 +1115,7 @@ pub(super) fn supported_server(build: &Build) -> bool {
     })
 }
 
-fn needs_upgrade(build: &platform::Build, require: bool) -> bool {
+fn needs_upgrade(build: &platform::Build, policy: crate::config::TargetRollout) -> bool {
     build
         .manifest
         .sdk
@@ -1123,7 +1126,7 @@ fn needs_upgrade(build: &platform::Build, require: bool) -> bool {
             &build.manifest,
             build.files.keys().map(String::as_str),
         )
-        .required(require)
+        .required(policy)
 }
 
 impl Platform {
@@ -1180,7 +1183,7 @@ impl Platform {
             .map_err(|e| fault(422, &format!("{e:#}")))?;
         // The manifest arrives before the export. Only now can HTTP publishers
         // and old CLIs be checked against the same formats as the current CLI.
-        if needs_upgrade(b, self.config().controller.requires_target_1()) {
+        if needs_upgrade(b, self.config().controller.sdk_target_1) {
             let retained = b.ready
                 && data.held_build(app) != Some(build)
                 && data.apps.get(app).is_some_and(|a| a.build != build)
@@ -1662,7 +1665,7 @@ impl Platform {
         let settings = &self.config().controller;
         if (!settings.accepts_target_1()
             && build.manifest.sdk.as_ref().and_then(|s| s.target).is_some())
-            || (!pending.allow_sdk_downgrade && needs_upgrade(build, settings.requires_target_1()))
+            || (!pending.allow_sdk_downgrade && needs_upgrade(build, settings.sdk_target_1))
         {
             return None;
         }

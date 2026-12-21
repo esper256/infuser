@@ -18,6 +18,7 @@ INFUSER_EXECUTABLE_BASE=$(bash deploy/executable-base/build.sh)
 export INFUSER_EXECUTABLE_BASE
 bash examples/sun-vault/build.sh
 target/debug/infuser validate-game examples/sun-vault/infuser.game.json
+target/debug/infuser sdk check examples/sun-vault --offline
 target/debug/infuser sdk sandbox examples/sun-vault --executable-server
 ```
 

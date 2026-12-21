@@ -49,6 +49,13 @@ recovery build.
    of the policy. [Explicit rollback](../publishing-http.md#sdk-rollback) can
    restore a retained build recorded as live.
 
+5. Select `sdk_target_1 = "require_web_v1"` only when you also intend to
+   require browser-only Wasm and managed WebSocket games to target 1 on
+   their next publication. The [three categories](../sdk-versioning.md#support)
+   are fixed. Update publishers first so they report the requirement
+   before uploading. Older publishers may get a 422 at promotion.
+   This setting does not enable any hosting recipe.
+
 Return to `"recommend"` to make upgrades optional again. Relaxing the
 policy does not waive the live-history check for an SDK downgrade.
 To stop recommendations return to `"accept"`. To pause publication select

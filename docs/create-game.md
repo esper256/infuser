@@ -91,7 +91,8 @@ from the Library goes straight to the selected player's room.
   WebSocket backend and [dedicated sessions](dedicated-sessions.md). One managed
   backend can report several rooms. It validates inputs and owns shared state;
   Infuser supplies verified admission, room discovery, and Join Friend.
-  Start with [Node source packaging](engines/node-server.md) when suitable.
+  Choose [Node source packaging](engines/node-server.md) or a
+  [static Linux executable](../examples/sun-vault/README.md) when advertised.
 - **Persistent shared world:** plan server-owned saves and clean shutdown before
   choosing a backend. Keep durable state in the provided persistent volume.
   This needs the advanced container path and an image compatible with the host;

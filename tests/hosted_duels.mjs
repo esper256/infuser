@@ -56,6 +56,14 @@ try {
     return data;
   }
   const build=id=>api('/builds/'+id);
+  const path=join(project,'infuser.game.json');
+  const manifest=JSON.parse(await readFile(path,'utf8'));
+  const preview=structuredClone(manifest);
+  delete preview.sdk.target;
+  Object.assign(preview.sdk,{major:1,api_major:1});
+  await writeFile(path,JSON.stringify(preview));
+  await assert.rejects(publish(),err=>err.stderr?.includes('docs/sdk-upgrades.md')&&!err.stdout.includes('Server packaging queued'));
+  await writeFile(path,JSON.stringify(manifest));
   const a=await publish();
   assert.equal((await build(a)).publication_state,'published');
   browser=await chromium.launch(browserOptions);
@@ -113,8 +121,6 @@ try {
   console.log('PASS HTTPS upload, registered server, Library and exact Join Friend');
   // A valid health endpoint alone must never permit gameplay.
   await run('cc',['-static','-o',join(project,'server-dist/duel'),'tests/fixtures/executable/health_only.c']);
-  const path=join(project,'infuser.game.json');
-  const manifest=JSON.parse(await readFile(path,'utf8'));
   manifest.server.startup_seconds=12;
   await writeFile(path,JSON.stringify(manifest));
   const b=await publish();

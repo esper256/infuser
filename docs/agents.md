@@ -106,6 +106,7 @@ it is complete rather than repeating the work.
 | Browser game with a Node HTTP/WebSocket server | [Managed Node hosting](engines/node-server.md) for packaging, then [dedicated sessions](dedicated-sessions.md) for identity, rooms, reconnects and Join Friend |
 | Godot web | [Web export and saves](engines/godot-web.md), then [multiplayer](engines/godot-multiplayer.md) if needed |
 | Unity Web | [Export, saves, and multiplayer bridge](engines/unity-web.md) (experimental; Unity compilation still needs verification) |
+| Browser client and static Linux server, including Bevy | [Sun Vault](../examples/sun-vault/README.md) shows both exports. Follow [dedicated sessions](dedicated-sessions.md) for the game protocol and [executable hosting](sdk/sandbox.md#run-an-executable-server) for the bundle. |
 | Bevy web, single-player wasm | [Build and publish](engines/bevy.md), then [Rust/wasm saves](engines/rust-wasm.md). [Stone Run example](../examples/stone-run/README.md). Native Bevy remains unsupported. |
 | Godot Web and Infuser Play, or desktop only (client-only single-player) | [Publish Web and Infuser Play together](engines/godot-native.md#publish-web-and-infuser-play-together) using one game ID and one publish command |
 
@@ -156,10 +157,12 @@ the Library that a player chose single player.
   Test with relay forced; LAN-only and direct-only networking are unsupported.
 - **Dedicated / persistent world:** one managed server per game. Plain Node HTTP/WebSocket
   games can use the [Node server recipe](engines/node-server.md) when advertised by
-  the installation. Other runtimes and persistent worlds use the advanced staged-image
+  the installation. A static Linux x86-64 server in any language can use the
+  [executable recipe](sdk/sandbox.md#run-an-executable-server) when advertised.
+  Other runtimes and persistent worlds use the advanced staged-image
   [publishing API](public-api.md). Use [on-demand sessions](runtime-sessions.md)
   when the title screen or single-player mode does not need the backend.
-  For Node `ws` games, [dedicated sessions](dedicated-sessions.md) adds verified
+  For managed WebSocket games, [dedicated sessions](dedicated-sessions.md) adds verified
   identity, room discovery, reconnect and Join Friend without changing gameplay messages.
 - The separate `relayed` datagram/WebSocket mode is **not implemented**.
 
@@ -188,7 +191,7 @@ understand, it must refuse to overwrite it. Each web build has its own origin,
 so a newly published build starts with fresh `localStorage` and IndexedDB.
 Use Infuser saves for progress that should survive an update. Device
 preferences that should stay on this browser use `Infuser.device`. A Rust or wasm
-game, including Bevy, calls that same browser SDK. There is no Rust crate. The
+game, including Bevy, calls that same browser SDK. The [Rust server crate](../sdk/server-rust/README.md) handles server sessions only. The
 calls and a copy-paste glue sample are in [Rust and wasm saves](engines/rust-wasm.md).
 
 Design controls around actions, test each complete input method, and declare the tested methods through the [metadata API](game-metadata.md#input-methods). For gamepad navigation, reconnection and Xbox, PlayStation and Nintendo prompts, follow the [controls guide](game-controls.md). Web games need a pause or back action that works without Escape.

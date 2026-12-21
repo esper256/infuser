@@ -2,12 +2,12 @@
 
 Audience: game authors and their agents.
 
-Use this with the Node hosting recipe during [step 2 of the agent guide](agents.md#choose-the-integration).
+Use this with the Node or executable hosting recipe during [step 2 of the agent guide](agents.md#choose-the-integration).
 It connects the game's existing room logic to Infuser's players and Join Friend.
 After integration, return to [Explicit play modes](agents.md#explicit-play-modes)
 and continue through saves, presentation, publication, and handoff.
 
-The version 1 server protocol is independent of the browser SDK target and server language. The reference adapter uses Node `ws`. One managed process can host
+The version 1 server protocol is independent of the browser SDK target and server language. The reference adapters use [Node `ws`](../sdk/server/hosting.mjs) and [Rust](../sdk/server-rust/README.md). One managed process can host
 one shared multiplayer run or several explicitly created runs. Infuser handles
 verified player identity, discovery, cold start and connection lifetime. The game
 keeps its room rules, simulation, saves and text/binary gameplay messages.
@@ -19,7 +19,11 @@ WebRTC, raw TCP or UDP support.
 
 ## Declare the game's behavior
 
-Merge these fields into the [Node recipe](engines/node-server.md):
+Follow [target selection](sdk/README.md#choose-the-target). When the host
+offers `managed_sessions` and recommends target 1, merge the following
+into the [Node recipe](engines/node-server.md) or a [static executable
+project](../examples/sun-vault/README.md). Preserve existing paths and
+subprotocols. A preview game can retain its major pair until upgraded.
 
 ```json
 {
@@ -27,7 +31,7 @@ Merge these fields into the [Node recipe](engines/node-server.md):
   "sessions": {"policy": "multiple", "max_players_per_session": 8},
   "server_connection": {"path": "/", "protocols": [], "max_message_bytes": 65536},
   "launch_intents": ["join_friend"],
-  "sdk": {"major": 1, "api_major": 1, "required_capabilities": ["sessions.v1", "connections.websocket.v1"]}
+  "sdk": {"target": 1, "required_capabilities": ["sessions.v1", "connections.websocket.v1", "presence.v1", "launch_intents.v1"]}
 }
 ```
 

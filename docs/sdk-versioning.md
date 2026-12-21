@@ -18,8 +18,15 @@ host build version are independent.
 Check `GET /api/publisher/capabilities`. Every host accepting target 1 advertises
 `sdk_contract.status: "stable"` and the supported target/major pairs. Policy
 controls `recommended_target` and `required_target` independently of stability.
-The `sdk_contract.eligibility` object at version 1 lists `original` and
-`browser_wasm` as supported. Its `required_target_scope: "original"` limits
+Read `sdk_contract.eligibility` at version 1. Its `supported` list includes
+`original`, `browser_wasm` and `managed_sessions` on current hosts. A
+`required_target_scope` of `web_v1` with `required_target: 1` covers those
+three categories. The last requires a validated on-demand `sessions`
+declaration with `sessions.v1` and `connections.websocket.v1`. This includes
+server-backed solo, multiplayer and mixed modes. Native, peer-hosted and
+older proxy integrations remain outside the requirement.
+
+A `required_target_scope` of `original` limits
 the original requirement to solo client-only Web exports without native files,
 excluding Wasm without a Godot pack. For this historical rule Wasm means a
 file ending in `.wasm`, `.wasm.gz`, `.wasm.br` or `.wasm.unityweb` and a pack

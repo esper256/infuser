@@ -19,6 +19,16 @@ whether a game is usable or safe to save. Verify the following in the game.
 For a concrete example, compare [Moonhop's declaration](../../examples/moonhop/infuser.game.json#L1-L16)
 with [its SDK import](../../examples/moonhop/web/game.js#L1-L12).
 
+## Managed sessions
+
+Keep the title screen and local modes usable while the backend sleeps.
+[Connect](../dedicated-sessions.md) with the requested player and session IDs.
+Return to a usable choice if the friend left or the table filled. Reconnect
+to the same match after interruption. On explicit leave, disconnect the
+socket and release its lease. Test with two profiles and check that the
+server sends each player only their own private state.
+[Sun Vault](../../examples/sun-vault/README.md) implements this flow.
+
 ## During play
 
 The last column links to [Moonhop](../../examples/moonhop/README.md) in JavaScript.

@@ -189,13 +189,17 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
                         Body::from(serde_json::to_vec(&connection).unwrap()),
                     )
                 } else if path == "/api/publisher/capabilities" && response.status().is_success() {
-                    if !matches!(mode, 1..=3 | 8 | 9) {
+                    if !matches!(mode, 1..=3 | 8..=10) {
                         return response;
                     }
                     let (mut parts, body) = response.into_parts();
                     let bytes = axum::body::to_bytes(body, 65536).await.unwrap();
                     let mut caps: Value = serde_json::from_slice(&bytes).unwrap();
-                    if mode == 9 {
+                    if mode == 10 {
+                        caps["sdk_contract"]["required_target"] = json!(1);
+                        caps["sdk_contract"]["eligibility"]["required_target_scope"] =
+                            json!("web_v1");
+                    } else if mode == 9 {
                         caps["server_packaging"]["recipes"] =
                             json!([infuser::server_package::executable::capability()]);
                     } else if mode == 8 {
@@ -445,6 +449,15 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     // An older require host still accepts non-Godot browser Wasm updates.
     std::fs::write(export.join("run.wasm"), b"\0asm\x01\0\0\0")?;
     succeeded(cli(root, &publish, None).await?)?;
+    advertised_limits.store(10, std::sync::atomic::Ordering::Release);
+    let expanded = cli(root, &publish, None).await?;
+    assert!(!expanded.status.success());
+    assert!(String::from_utf8_lossy(&expanded.stderr).contains("docs/sdk-upgrades.md"));
+    assert_eq!(
+        db.read()?.builds.len(),
+        2,
+        "expanded requirement must precede upload"
+    );
     std::fs::remove_file(export.join("run.wasm"))?;
     advertised_limits.store(0, std::sync::atomic::Ordering::Release);
     let data = db.read()?;
