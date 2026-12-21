@@ -1,0 +1,26 @@
+<!doctype html><html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sun Vault</title>
+<link rel="stylesheet" href="game.css">
+<main>
+<header><div class="sun" aria-hidden="true">☀</div><h1>Sun Vault</h1><span id="name"></span></header>
+<p id="notice" role="status">Opening the vault…</p>
+<button id="retry" hidden>Retry</button>
+<div id="resolve" hidden><button id="current"></button> <button id="candidate"></button></div>
+<section id="menu" hidden>
+<p>Three rounds. Pick one card each turn. High wins, but 1 beats 5.</p>
+<div id="cards"></div>
+<div id="choices"><button id="swap">Change deck</button><button id="save">Save deck</button></div>
+<hr>
+<div class="row"><button class="gold" id="solo">Solo practice</button><button id="create">Open a table</button>
+<button id="browse">Find a friend</button><button id="resume" hidden>Reconnect</button></div>
+<div id="friends"></div>
+</section>
+<section id="table" hidden>
+<div class="row"><strong id="score"></strong><span id="clock"></span></div>
+<div id="hand"></div>
+<p id="history"></p>
+<button id="leave">Leave table</button>
+</section>
+</main><script type="module" src="game.js"></script>
+</html>
