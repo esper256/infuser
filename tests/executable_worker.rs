@@ -220,10 +220,13 @@ async fn real_publisher_queue() -> Result<()> {
     fs::write(temp.path().join("server-keys/pond"), "SECRET_OLD_KEY")?;
     controller.acquire("pond", "player", now())?;
     let mut links = portal::SessionLinks::default();
+    // Deliberately attach before the container exists, just once.
+    links.sync(&p);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     tokio::time::timeout(std::time::Duration::from_secs(20), async {
         loop {
-            controller.reconcile(now()).await?;
-            links.sync(&p);
+            controller.reconcile_step(now()).await?;
+
             let state = controller.snapshot();
             let game = &state.games["pond"];
             if game.phase == Phase::Ready {
@@ -241,6 +244,7 @@ async fn real_publisher_queue() -> Result<()> {
     .await??;
     let state = controller.snapshot();
     let game = &state.games["pond"];
+    assert!(controller.acquire("pond", "player", now())?["endpoint"].is_null());
     assert!(controller.web_address("pond", &game.attempt).is_err());
     let info = std::process::Command::new("docker")
         .args(["inspect", &game.name])

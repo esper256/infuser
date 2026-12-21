@@ -47,8 +47,14 @@ impl SessionLinks {
             self.0.entry(attempt).or_insert_with(|| {
                 let (p, id, i, owner) = (p.clone(), id.clone(), i.clone(), state.owner.clone());
                 tokio::spawn(async move {
-                    if serve(p, &id, &i, &owner).await.is_err() {
+                    // The nonblocking controller starts Docker concurrently. Do not
+                    // wait a whole controller tick (up to 30 s) if attach races start.
+                    let mut delay = Duration::from_millis(200);
+                    loop {
+                        let _ = serve(&p, &id, &i, &owner).await;
                         tracing::debug!(app_id=%id, "executable session pipe closed");
+                        tokio::time::sleep(delay).await;
+                        delay = (delay * 2).min(Duration::from_secs(2));
                     }
                 })
             });
@@ -63,7 +69,7 @@ impl Drop for SessionLinks {
     }
 }
 
-async fn serve(p: Platform, id: &str, i: &Instance, owner: &str) -> Result<()> {
+async fn serve(p: &Platform, id: &str, i: &Instance, owner: &str) -> Result<()> {
     let settings = &p.config().controller;
     let token = crate::connections::instance_token(&settings.state_dir, owner, id, &i.attempt)?;
     let mut child = Docker {
@@ -73,14 +79,14 @@ async fn serve(p: Platform, id: &str, i: &Instance, owner: &str) -> Result<()> {
     .await?;
     let input = child.stdout.as_mut().context("missing stdout")?;
     let output = child.stdin.as_mut().context("missing stdin")?;
-    let router = routes().with_state(p.clone());
+    let router = with_deployment_gates(routes(), p.clone());
     loop {
         // The container may send arbitrary bytes. Bound memory and per-instance work.
         let len = input.read_u32().await? as usize;
         anyhow::ensure!(len <= 131072 + 8192);
         let mut frame = vec![0; len];
         timeout(Duration::from_secs(3), input.read_exact(&mut frame)).await??;
-        let response = dispatch(&p, &router, &i.attempt, &token, &frame)
+        let response = dispatch(p, &router, &i.attempt, &token, &frame)
             .await
             .unwrap_or_else(|_| StatusCode::BAD_REQUEST.into_response());
         let status = response.status();
@@ -134,4 +140,59 @@ async fn dispatch(
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     Ok(router.clone().oneshot(request).await?)
+}
+
+#[tokio::test]
+async fn private_routes_obey_deployment_holds_and_bind_tokens_to_the_pipe() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let config: Config = toml::from_str(&format!("[controller]\nstate_dir={:?}", tmp.path()))?;
+    let engine = Arc::new(Docker {
+        settings: config.controller.clone(),
+    });
+    let p = Platform::open(Arc::new(Controller::open(config, engine)?))?;
+    let router = with_deployment_gates(routes(), p.clone());
+    let gate = &p.controller.maintenance;
+    let hold = gate.begin("backup", || Ok(true))?.unwrap();
+    let registration = b"POST\n/api/server/v1/register\nBearer first\n{}";
+    assert_eq!(
+        dispatch(&p, &router, "one", "first", registration)
+            .await?
+            .status(),
+        503
+    );
+    assert_eq!(
+        dispatch(&p, &router, "two", "second", registration)
+            .await?
+            .status(),
+        401
+    );
+    gate.end(&hold.id);
+    assert_eq!(
+        dispatch(&p, &router, "one", "first", registration)
+            .await?
+            .status(),
+        422
+    );
+    let token = p.connection_signer.access_token(&crate::dedicated::Scope {
+        app_id: "pond".into(),
+        deployment_id: None,
+        group_id: "home".into(),
+        instance_id: "one".into(),
+        build_id: "first".into(),
+        exp: now() + 60,
+    })?;
+    let path = format!("GET\n/api/publisher/capabilities\nBearer {token}\n");
+    assert_eq!(
+        dispatch(&p, &router, "two", "second", path.as_bytes())
+            .await?
+            .status(),
+        401
+    );
+    assert_eq!(
+        dispatch(&p, &router, "one", "first", path.as_bytes())
+            .await?
+            .status(),
+        404
+    );
+    Ok(())
 }

@@ -271,7 +271,9 @@ impl Controller {
     }
 
     fn view(&self, id: &str, i: &Instance, time: u64) -> Value {
-        let endpoint = if i.phase == Phase::Ready {
+        let endpoint = if i.phase == Phase::Ready
+            && i.spec.network != crate::config::NetworkPolicy::Isolated
+        {
             if i.spec.web {
                 json!({"url": format!("https://{id}-server.{}", self.config.controller.domain)})
             } else {

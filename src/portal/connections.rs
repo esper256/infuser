@@ -443,7 +443,7 @@ pub(super) async fn socket(
             tracing::info!(app_id = %attempt.identity.app_id, build_id = %attempt.identity.build_id,
                 instance_id = %attempt.identity.instance_id, connection_id = %id,
                 "managed connection established");
-            if let Err(code) = proxy(client, upstream, &p, &h, &attempt).await {
+            if let Err(code) = proxy(client, upstream, &p, &h, &attempt, pipe.is_some()).await {
                 guard.fail(code);
             }
             drop(pipe);
@@ -458,6 +458,7 @@ async fn proxy(
     p: &Platform,
     h: &HeaderMap,
     attempt: &Attempt,
+    piped: bool,
 ) -> std::result::Result<(), &'static str> {
     let mut check_at = Instant::now();
     let mut last_pong = Instant::now();
@@ -548,7 +549,17 @@ async fn proxy(
                     Message::Ping(_) => continue,
                     Message::Close(v) => {
                         let close = v.map(|v| tokio_tungstenite::tungstenite::protocol::CloseFrame {code:v.code.into(), reason:v.reason.to_string().into()});
-                        let _ = timeout(Duration::from_secs(3), upstream.send(Upstream::Close(close))).await;
+                        let _ = timeout(Duration::from_secs(3), async {
+                            upstream.send(Upstream::Close(close)).await?;
+                            // Flushing a pipe only writes to the Docker CLI. Give it
+                            // time to deliver a clean leave before killing the bridge.
+                            if piped {
+                                while let Some(Ok(frame))=upstream.next().await {
+                                    if frame.is_close() {break;}
+                                }
+                            }
+                            Ok::<_,tokio_tungstenite::tungstenite::Error>(())
+                        }).await;
                         return Ok(());
                     },
                 };

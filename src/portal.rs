@@ -886,7 +886,7 @@ pub fn router(platform: Platform) -> Router {
             platform.clone(),
             publication::admit,
         ));
-    Router::new()
+    let routes=Router::new()
         .merge(publishing)
         .merge(native::routes())
         .merge(groups::routes())
@@ -1069,7 +1069,11 @@ pub fn router(platform: Platform) -> Router {
         )
         .fallback(game_file)
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
-        .layer(axum::middleware::from_fn_with_state(platform.clone(),telemetry::observe)).layer(axum::middleware::from_fn_with_state(platform.clone(),session_auth))
+        .layer(axum::middleware::from_fn_with_state(platform.clone(),telemetry::observe)).layer(axum::middleware::from_fn_with_state(platform.clone(),session_auth));
+    with_deployment_gates(routes, platform)
+}
+fn with_deployment_gates(routes: Router<Platform>, platform: Platform) -> Router {
+    routes
         .layer(axum::middleware::from_fn_with_state(
             platform.controller.maintenance.clone(),
             crate::maintenance::admission,
