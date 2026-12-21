@@ -8,15 +8,12 @@
   const pending = new Map();
   let next = 0;
   window.InfuserGodot = {
-    // Godot device numbers are not browser slots. A raw ID match is
-    // authoritative. Otherwise only use a label shared by every candidate.
-    faceButton(rawName, index) {
+    // Godot Web forwards Gamepad.index as the device ID. Keep empty slots.
+    faceButton(joypad, index) {
       try {
-        const pads = Array.from(navigator.getGamepads() || []).filter(p => p?.connected);
-        const exact = pads.filter(p => rawName && p.id === rawName);
-        const candidates = exact.length ? exact : pads;
-        const labels = candidates.map(p => window.Infuser?.gamepads?.faceButton(p,index));
-        return labels[0] && labels.every(label => label === labels[0]) ? labels[0] : '';
+        const pad = navigator.getGamepads()[joypad];
+        if (!pad?.connected || pad.index !== joypad) return '';
+        return window.Infuser?.gamepads?.faceButton(pad, index) ?? '';
       } catch { return ''; }
     },
     async listen(callback) {

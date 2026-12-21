@@ -120,10 +120,10 @@ async function jumpTexture() {
 
 ## Godot Web
 
-The [Godot helper](../../examples/godot-web/addons/infuser/infuser.gd#L196-L214)
+The [Godot helper](../../examples/godot-web/addons/infuser/infuser.gd#L196-L218)
 returns **text** from Input Map. Bind `jump` in Project Settings. Pass the
 active Godot joypad device ID, or use the default for keyboard and mouse.
-Refresh this label on device changes and after rebinding.
+Refresh this label after SDK startup, on device changes and after rebinding.
 
 ```gdscript
 func update_jump_hint(joypad: int = -1) -> void:
@@ -131,10 +131,12 @@ func update_jump_hint(joypad: int = -1) -> void:
     $JumpHint.text = "Press %s to jump" % label if label != "" else "Jump"
 ```
 
-The Web helper honors the Library layout for a matching standard pad.
-It matches the raw name to the browser ID or uses a label that all connected
-pads agree on. It never treats a Godot device number as a browser slot.
-An ambiguous or non-standard device gets a position such as West or the
-engine's event text. Native games still use the engine's controller name.
+Godot Web passes the browser's current `Gamepad.index` as the joypad ID.
+Use the device ID from the input event, even when the connected IDs have gaps.
+The helper looks up that pad's Library layout for standard face buttons.
+Two pads can both be called “Standard Gamepad Mapping” and still show different
+labels. Never save the slot as a player identity. If the SDK has no label, the
+helper uses the same fallback as native games, using the engine's controller
+name, a position such as West or the engine's event text.
 Use a font with the face symbols or supply your own textures. Copy the updated
 `bridge.js` and `infuser.gd` together before exporting an existing project.

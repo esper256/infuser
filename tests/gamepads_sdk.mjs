@@ -91,25 +91,31 @@ test('launch shell stores at most 32768 decoded characters and still opens Play'
   }
 });
 
-test('Godot Web honors overrides without equating engine and browser slots',async t=>{
-  mockStorage(t,'sessionStorage',{getItem:()=>'[["Adapter","playstation"],["Other","nintendo"]]'});
+test('Godot Web resolves each standard pad by its current device index',async t=>{
+  mockStorage(t,'sessionStorage',{getItem:()=>'[["DualSense","nintendo"],["Adapter","playstation"]]'});
   const gamepads=await loadSdk();
-  const pads=[null,{id:'Adapter',connected:true,mapping:'standard'}];
+  // Both standard pads appear as "Standard Gamepad Mapping" in Godot Web.
+  const pads=[
+    {id:'Xbox Controller',index:0,connected:true,mapping:'standard'},
+    null,
+    {id:'DualSense',index:2,connected:true,mapping:'standard'},
+    {id:'Wheel',index:3,connected:true,mapping:''},
+  ];
   const window={Infuser:{gamepads}};
   const navigator={getGamepads:()=>pads};
   const source=readFileSync(new URL('../examples/godot-web/addons/infuser/bridge.js',import.meta.url),'utf8');
   vm.runInNewContext(source.replace("import('/_infuser/sdk/v1.js')","Promise.resolve(window.Infuser)"),{window,navigator,performance});
   const {faceButton}=window.InfuserGodot;
-  assert.equal(faceButton('Generic',0),'×');
-  pads.unshift({id:'Other',connected:true,mapping:'standard'});
-  assert.equal(faceButton('Other',0),'B');
-  assert.equal(faceButton('Adapter',0),'×');
-  assert.equal(faceButton('Generic',0),'');
-  pads[0].mapping='';
-  assert.equal(faceButton('Other',0),'');
-  pads[0].connected=false;
-  assert.equal(faceButton('',2),'□');
-  assert.equal(faceButton('',4),'');
+  assert.equal(faceButton(0,0),'A');
+  assert.equal(faceButton(2,0),'B');
+  assert.equal(faceButton(1,0),'');
+  assert.equal(faceButton(3,0),'');
+  assert.equal(faceButton(2,4),'');
+  pads[2].connected=false;
+  assert.equal(faceButton(2,0),'');
+  pads[2]={id:'Adapter',index:2,connected:true,mapping:'standard'};
+  assert.equal(faceButton(2,0),'×');
+  assert.equal(faceButton(2,2),'□');
   navigator.getGamepads=()=>{throw Error('unavailable')};
-  assert.equal(faceButton('Adapter',0),'');
+  assert.equal(faceButton(2,0),'');
 });
