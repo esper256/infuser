@@ -74,7 +74,7 @@ try {
     const id=await table(a);
     // The private welcome can precede the public directory snapshot.
     // Refresh through the actual UI until it lists this exact table.
-    await b.waitForFunction(async id=>{
+    await b.waitForFunction(id=>{
       const browse=document.querySelector('#browse');
       if(browse.disabled)return false;
       if(document.querySelector(`#friends button[data-room="${id}"]`))return true;
