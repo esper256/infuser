@@ -124,6 +124,7 @@ Keep the returned callable and call it when removing a temporary handler.
 | Check earned achievements | `var result := await Infuser.earned()` gives `result.ids` when `result.status == "ok"`. |
 | Report an achievement after a confirmed save | `Infuser.report_earned(["deep_diver"], "play")` |
 | Restore a saved fact quietly | `Infuser.report_earned(["deep_diver"], "restore")` |
+| Read a personal best on Web | `Infuser.read_best("lights")` returns `status: "ok"` with the value or null for no record. |
 | Report a personal best | `Infuser.report_best("lights", lights, "play")` |
 
 Declare [records](api.md#records) using the same IDs in the manifest.

@@ -6,13 +6,13 @@ use std::io::Cursor;
 pub(super) fn routes() -> Router<Platform> {
     Router::new()
         .route("/achievements/v1/earned", get(list).put(report))
-        .route("/bests/v1/{metric}", put(best))
+        .route("/bests/v1/{metric}", get(read_best).put(best))
         .route("/lifecycle/v1/{phase}", put(mark))
         .layer(DefaultBodyLimit::max(8192))
 }
 
 fn run(p: Platform, h: HeaderMap, op: Operation) -> Answer {
-    if !matches!(op, Operation::Earned) || h.contains_key("origin") {
+    if !matches!(op, Operation::Earned | Operation::ReadBest(_)) || h.contains_key("origin") {
         p.origin(&h, host(&h))?;
     }
     let token = game_token(&h)
@@ -46,6 +46,9 @@ struct Best {
     value: i64,
     rules: u32,
     source: Source,
+}
+async fn read_best(State(p): State<Platform>, h: HeaderMap, Path(metric): Path<String>) -> Answer {
+    run(p, h, Operation::ReadBest(metric))
 }
 async fn best(
     State(p): State<Platform>,
@@ -81,6 +84,7 @@ pub(super) fn context(manifest: &Manifest, guest: bool, records: bool, mut caps:
         }
         if f.bests.is_some() {
             available.push(json!("bests.v1"));
+            available.push(json!("bests.read.v1"));
         }
     }
     caps["best_rules"] = json!(

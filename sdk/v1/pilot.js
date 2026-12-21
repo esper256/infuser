@@ -38,6 +38,12 @@ export const achievements = Object.freeze({
     optionalCall('achievements.v1', 'achievements/v1/earned', {ids, source})
 });
 export const bests = Object.freeze({
+  async get(id) {
+    if (!supports('bests.read.v1')) return {status:'unavailable'};
+    if (typeof id !== 'string' || !Object.hasOwn(discovery.best_rules, id))
+      return {status:'rejected',code:'invalid_input'};
+    return optionalCall('bests.read.v1', 'bests/v1/' + encodeURIComponent(id));
+  },
   async report(id, value, {source = 'play'} = {}) {
     if (!supports('bests.v1')) return stopped ? {status:'rejected',code:'session_ended'} : {status:'unavailable'};
     const rules = discovery.best_rules?.[id];

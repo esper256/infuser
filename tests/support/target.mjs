@@ -69,6 +69,11 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   let game = await launch(false,'admin',true);
   assert.deepEqual(await starts(),[],'private beta launches are excluded');
   const active = mode==='active';
+  const readBest = () => game.bests.get('forest_ms');
+  if (active) {
+    assert.deepEqual(await game.bests.report('forest_ms',0),{status:'recorded',value:0});
+    assert.deepEqual(await readBest(),{status:'ok',value:0});
+  }
   const play = () => game.achievements.reportEarned(['forest_win']);
   assert.equal((await play()).status,active?'recorded':'unavailable');
   await game.leave();
@@ -80,6 +85,11 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   assert.deepEqual((await ok('GET','one')).sdk_contract,receipt);
   game = await launch();
   assert.deepEqual(await starts(),[{build:app_id+'/one',launches:1,interactive:1}],'duplicate marks count once');
+  assert.deepEqual(await readBest(),active?{status:'ok',value:null}:{status:'unavailable'});
+  if(active){
+    assert.equal((await game.bests.get('unknown')).status,'rejected');
+    assert.equal((await fetch('/_infuser/api/v1/bests/v1/unknown')).status,422);
+  }
   const list = () => game.achievements.list();
   assert.deepEqual(await list(),active?{status:'ok',ids:[]}:{status:'unavailable'});
   assert.deepEqual(await game.achievements.reportEarned([]),{status:'skipped'});
@@ -110,16 +120,20 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   }
   await game.leave();
   game = await launch(true);
+  assert.deepEqual(await readBest(),{status:'unavailable'});
+  assert.equal((await (await fetch('/_infuser/api/v1/bests/v1/forest_ms')).json()).status,'unavailable');
   assert.equal((await list()).status,'unavailable');
   assert.equal((await play()).status,'unavailable');
   const direct = await fetch('/_infuser/api/v1/achievements/v1/earned');
   assert.equal((await direct.json()).status,'unavailable');
   await game.leave();
   game = await launch(false,'user');
+  if (active) assert.deepEqual(await readBest(),{status:'ok',value:null});
   if (active) assert.deepEqual((await list()).ids,[]);
   await game.leave();
   game = await launch();
   assert.deepEqual((await game.saves.load('progress')).data.medals,['forest_win']);
+  if (active) assert.deepEqual(await readBest(),{status:'ok',value:40});
   if (active) assert.deepEqual((await list()).ids,['forest_win','start']);
   await game.leave();
   if (active && process.env.INFUSER_SDK_BROWSER==='1') {
