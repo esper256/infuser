@@ -65,14 +65,24 @@ impl Image {
             eprintln!("{line}");
             Ok(())
         });
-        let built = worker.build(&owner, JOB, &job, &source, progress).await?;
+        let docker = DockerWorker {
+            settings: cfg.controller.clone(),
+        };
+        let built = match worker.build(&owner, JOB, &job, &source, progress).await {
+            Ok(built) => built,
+            Err(err) => {
+                docker
+                    .cleanup(&owner, JOB, true)
+                    .await
+                    .context("Could not remove the interrupted sandbox build")?;
+                return Err(err);
+            }
+        };
         Ok(Self {
             spec: job.recipe.game(built.image),
             owner,
             signals,
-            worker: DockerWorker {
-                settings: cfg.controller.clone(),
-            },
+            worker: docker,
         })
     }
 
@@ -109,7 +119,7 @@ impl Image {
     }
 
     pub async fn cleanup(self) -> Result<()> {
-        // The runtime inherits both unguessable package labels. This also
+        // The runtime inherits the unique owner and job labels. This also
         // removes a partially started runtime after a reconcile error.
         self.worker
             .cleanup(&self.owner, JOB, true)

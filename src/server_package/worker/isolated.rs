@@ -155,6 +155,7 @@ impl ExecutableWorker {
         // Generate this tar ourselves. docker cp from a directory can retain
         // the service UID, which may match the runtime user.
         let status = Command::new("tar")
+            .process_group(0)
             .env_remove("TAR_OPTIONS")
             .kill_on_drop(true)
             .args([

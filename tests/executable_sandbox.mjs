@@ -24,7 +24,7 @@ const objects=()=>['container','image'].map(kind=>execFileSync('docker',
   [kind,'ls','-aq','--filter','label=org.infuser.package.job=sandbox/local'],{encoding:'utf8'}).trim());
 
 async function start(interrupt) {
-  const child=spawn(bin,[...cmd,flag],{env,stdio:['ignore','pipe','pipe']});
+  const child=spawn(bin,[...cmd,flag],{env,detached:true,stdio:['ignore','pipe','pipe']});
   const exit=once(child,'exit');
   let logs='';
   child.stderr.setEncoding('utf8').on('data',line=>{logs+=line;});
@@ -35,7 +35,7 @@ async function start(interrupt) {
         assert.equal(child.exitCode,null,logs);
         await delay(25,undefined,{signal});
       }
-      child.kill('SIGTERM');
+      process.kill(-child.pid,'SIGTERM');
       assert.deepEqual(await exit,[0,null],logs);
       return;
     }
@@ -49,7 +49,7 @@ async function start(interrupt) {
       const req=request(new URL('/_infuser/runtime/v1',url),{method,headers:{host:game.host},signal},res=>{
         let data='';
         res.on('data',chunk=>{data+=chunk;});
-        res.on('end',()=>res.statusCode===200 ? resolve(JSON.parse(data)) : reject(Error(data)));
+        res.on('end',()=>(res.statusCode===200 || (method==='POST' && res.statusCode===202)) ? resolve(JSON.parse(data)) : reject(Error(data)));
       });
       req.on('error',reject);
       req.end();
@@ -63,7 +63,7 @@ async function start(interrupt) {
     assert.equal(state.state,'ready',JSON.stringify(state));
     assert.equal(state.endpoint,null);
     assert.ok(objects().every(Boolean));
-    child.kill('SIGINT');
+    process.kill(-child.pid,'SIGINT');
     assert.deepEqual(await exit,[0,null],logs);
   } finally {
     if(child.exitCode===null && child.signalCode===null)child.kill('SIGTERM');
