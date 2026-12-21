@@ -289,6 +289,7 @@ impl Lab {
         self.platform.db.insert_launch(
             &id,
             &Launch {
+                guest_number: None,
                 deployment: None,
                 visit: None,
                 intent: None,

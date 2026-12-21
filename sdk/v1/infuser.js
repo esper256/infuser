@@ -256,11 +256,12 @@ export const avatars = Object.freeze({
     return '/_infuser/assets/avatars/'+id+'/'+size+'.webp';
   },
   fallback(name, playerId) {
+    const guest = playerId?.startsWith('guest-') && /^Guest ([0-9]+)$/.exec(name);
     const words = (name || '').trim().split(/\s+/).filter(Boolean);
     const letters = words.length > 1 ? Array.from(words[0])[0] + Array.from(words.at(-1))[0]
       : Array.from(words[0] || '').slice(0,2).join('');
     const tone = Array.from(playerId || name || '').reduce((n,c) => (n + c.codePointAt(0)) % tones.length, 0);
-    return {initials:letters.toLocaleUpperCase(), background:tones[tone]};
+    return {initials:guest ? 'G'+guest[1] : letters.toLocaleUpperCase(), background:tones[tone]};
   }
 });
 

@@ -316,11 +316,7 @@ pub(super) async fn prepare(
             } else {
                 data.player_id(&launch.email)
             },
-            name: if launch.guest {
-                "Guest".into()
-            } else {
-                data.members[&launch.email].name.clone()
-            },
+            name: launch.display_name(&data),
             avatar: launch_avatar(&data, &launch).map(str::to_owned),
             guest: launch.guest,
             request: body,

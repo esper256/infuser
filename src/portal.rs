@@ -1413,6 +1413,7 @@ async fn launch(
     let session = (!body.guest && visit.is_none())
         .then(|| member_link::library_session(&h, &data.player_id(&email)));
     let l = Launch {
+        guest_number: None,
         deployment,
         visit,
         intent: body.intent,
@@ -1919,7 +1920,7 @@ async fn context(State(p): State<Platform>, h: HeaderMap) -> Answer {
         sdk.remove("features");
     }
     Ok(reply(
-        json!({"chat_launch":(!l.guest && !d.members[&l.email].limited_communication).then_some(&id),"diagnostic_launch":telemetry::launch_ref(&id),"app_id":l.app,"deployment_id":l.runtime_id(),"visit":l.visit.as_ref().and_then(|id|d.visits.get(id)).map(|v|json!({"expires_at":v.expires,"authorization_seconds":30})),"build_id":l.build,"library_url":format!("https://{}/library",p.domain()),"guest":l.guest,"player_id":player,"avatar":launch_avatar(&d,&l),"name":if l.guest {"Guest"}else{&d.members[&l.email].name},"player_ticket":game_token(&h),"network_path":p.network_label(&id,&l),"manifest":manifest,"graphics_resolution":graphics_resolution,"capabilities":{"sessions":crate::dedicated::capabilities(),"sdk":sdk_progress::context(&b.manifest,l.guest,p.config().controller.sdk_records_enabled(),crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some())),"runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"device_settings":crate::sdk_contract::device_settings()},"runtime":p.refresh(&id)?}),
+        json!({"chat_launch":(!l.guest && !d.members[&l.email].limited_communication).then_some(&id),"diagnostic_launch":telemetry::launch_ref(&id),"app_id":l.app,"deployment_id":l.runtime_id(),"visit":l.visit.as_ref().and_then(|id|d.visits.get(id)).map(|v|json!({"expires_at":v.expires,"authorization_seconds":30})),"build_id":l.build,"library_url":format!("https://{}/library",p.domain()),"guest":l.guest,"player_id":player,"avatar":launch_avatar(&d,&l),"name":l.display_name(&d),"player_ticket":game_token(&h),"network_path":p.network_label(&id,&l),"manifest":manifest,"graphics_resolution":graphics_resolution,"capabilities":{"sessions":crate::dedicated::capabilities(),"sdk":sdk_progress::context(&b.manifest,l.guest,p.config().controller.sdk_records_enabled(),crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some())),"runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"device_settings":crate::sdk_contract::device_settings()},"runtime":p.refresh(&id)?}),
     ))
 }
 fn client_ip(h: &HeaderMap) -> Option<IpAddr> {
@@ -2083,11 +2084,7 @@ async fn peer_join(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Pee
         } else {
             data.player_id(&launch.email)
         },
-        name: if launch.guest {
-            "Guest".into()
-        } else {
-            data.members[&launch.email].name.clone()
-        },
+        name: launch.display_name(&data),
         avatar: launch_avatar(&data, &launch).map(str::to_owned),
         guest: launch.guest,
     };
@@ -2399,7 +2396,7 @@ async fn verify_ticket(
         now(),
     )?;
     Ok(reply(
-        json!({"app_id":app,"player_id":if l.guest{format!("guest-{id}")}else{data.player_id(&l.email)},"name":if l.guest{"Guest"}else{&data.members[&l.email].name},"guest":l.guest,"avatar":launch_avatar(&data,l),"expires_at":l.expires}),
+        json!({"app_id":app,"player_id":if l.guest{format!("guest-{id}")}else{data.player_id(&l.email)},"name":l.display_name(&data),"guest":l.guest,"avatar":launch_avatar(&data,l),"expires_at":l.expires}),
     ))
 }
 fn game_asset_headers(headers: &mut HeaderMap, isolated: bool) {

@@ -203,11 +203,7 @@ pub(super) async fn snapshot(State(p): State<Platform>, h: HeaderMap) -> Answer 
         } else {
             data.player_id(&l.email)
         };
-        let name = if l.guest {
-            "Guest"
-        } else {
-            &data.members[&l.email].name
-        };
+        let name = l.display_name(&data);
         players.insert(
             player.clone(),
             json!({"player_id":player,"name":name,"avatar":launch_avatar(&data,l),"guest":l.guest,

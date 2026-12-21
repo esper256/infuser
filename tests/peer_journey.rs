@@ -343,6 +343,7 @@ async fn authenticated_peers_pin_build_until_host_leaves() -> Result<()> {
             d.launches.insert(
                 id.into(),
                 Launch {
+                    guest_number: None,
                     deployment: None,
                     visit: None,
                     intent: None,

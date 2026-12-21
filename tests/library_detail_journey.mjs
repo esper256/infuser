@@ -338,6 +338,10 @@ try {
  await live().locator('summary').click();await popup(()=>live().getByRole('button',{name:'Join OrbitFox’s guest',exact:true}).click());
  assert.deepEqual(launches.at(-1).intent,{kind:'join_friend',session_id:'guest-session',player_id:'guest-one'},'guest join uses the guest identity, never its owner');
  await live().locator('summary').click();
+ await live().locator('summary').click();
+ game.join_targets.at(-1).name='Guest 2';await page.evaluate(()=>refreshTestLibrary());
+ await live().locator('summary').click();
+ assert.equal(await live().getByRole('button',{name:'Join OrbitFox’s guest 2',exact:true}).count(),1);
  await live().getByRole('button',{name:'Join OrbitFox',exact:true}).evaluate(e=>window.staleJoin=e);
  const beforeStaleJoin=launches.length;game.join_targets=[];await page.evaluate(()=>refreshTestLibrary());
  assert.equal(await live().getByRole('button').count(),0,'availability updates remove stale Join options');

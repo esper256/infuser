@@ -65,7 +65,7 @@ try {
   const sky2=await open('sky');
   assert.deepEqual(await cards(sky2),['2','3','4']);
   const guest=await open('guest');
-  assert.equal(await guest.locator('#name .portrait').textContent(),'GU');
+  assert.equal(await guest.locator('#name .portrait').textContent(),'G1');
   assert.equal(await guest.locator('#name img').count(),0);
   assert.deepEqual(await cards(guest),['1','3','5']);
   console.log('PASS offline practice, deck isolation, guest and load recovery');

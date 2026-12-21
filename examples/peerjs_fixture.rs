@@ -61,6 +61,7 @@ async fn main() -> Result<()> {
             d.launches.insert(
                 id.into(),
                 Launch {
+                    guest_number: None,
                     deployment: None,
                     visit: None,
                     intent: None,
