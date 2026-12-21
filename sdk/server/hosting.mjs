@@ -242,6 +242,11 @@ export function createInfuserServer({server, sockets, admit, sessions, onControl
           await Promise.race([result,expired]);
           clearTimeout(admissionTimer);
         }
+        // An abort listener can resolve the game's promise before the
+        // timeout rejects. Only a still-open transport owns a live seat.
+        if (abort.signal.aborted || raw.destroyed || socket.readyState !== 1) {
+          throw new AdmissionError('admission_rejected');
+        }
         attached=true;
       } catch(error) {
         // A failed attach must not start a new reconnect grace period.

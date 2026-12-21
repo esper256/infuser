@@ -70,7 +70,8 @@ async function fixture(t,create,options={}) {
       options.reserved?.();
       await options.wait;
       if(options.malformed)return {release:()=>calls.push('release')};
-      return {session:room,release:()=>calls.push('release'),attach(){
+      return {session:room,release:()=>calls.push('release'),attach(socket,{signal}){
+        if(options.resolveOnAbort)return new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
         if(options.failAttach)throw Error('attach failed');
         if(options.failAsyncAttach)return Promise.reject(Error('attachment failed'));
         calls.push('attach');
@@ -121,7 +122,7 @@ test('a lost admission reply repeats the exact decision without reserving anothe
   assert.equal(f.decisions.length,2);
   assert.deepEqual(f.decisions[0],f.decisions[1]);
 });
-for(const fault of ['failAttach','failAsyncAttach','rejectTransport'])test(fault+' releases the reservation exactly once',async t=>{
+for(const fault of ['failAttach','failAsyncAttach','rejectTransport','resolveOnAbort'])test(fault+' releases the reservation exactly once',async t=>{
   const f=await fixture(t,current,{[fault]:true});
   f.open('one');
   await f.hosting.report();
