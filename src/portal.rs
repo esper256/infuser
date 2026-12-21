@@ -2399,7 +2399,7 @@ async fn verify_ticket(
         now(),
     )?;
     Ok(reply(
-        json!({"app_id":app,"player_id":if l.guest{format!("guest-{id}")}else{data.player_id(&l.email)},"name":if l.guest{"Guest"}else{&data.members[&l.email].name},"guest":l.guest,"avatar":launch_avatar(&data,&l),"expires_at":l.expires}),
+        json!({"app_id":app,"player_id":if l.guest{format!("guest-{id}")}else{data.player_id(&l.email)},"name":if l.guest{"Guest"}else{&data.members[&l.email].name},"guest":l.guest,"avatar":launch_avatar(&data,l),"expires_at":l.expires}),
     ))
 }
 fn game_asset_headers(headers: &mut HeaderMap, isolated: bool) {
