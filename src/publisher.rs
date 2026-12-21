@@ -172,6 +172,16 @@ fn http_client(args: &[String], timeout: u64) -> Result<reqwest::Client> {
 
 const VITE_EXPORT: &str = "dist";
 
+fn isolated_export<'a>(
+    settings: &Value,
+    engine: &str,
+    mut paths: impl Iterator<Item = &'a str>,
+) -> bool {
+    settings["cross_origin_isolation"]
+        .as_bool()
+        .unwrap_or_else(|| engine == "godot" || paths.any(|n| n.ends_with(".pck")))
+}
+
 fn project_engine(project: &Path) -> &'static str {
     let package: Value = std::fs::read(project.join("package.json"))
         .ok()
@@ -840,13 +850,9 @@ pub async fn run(args: &[String]) -> Result<()> {
             "The active game targets SDK level {active}. Restore sdk.target in infuser.game.json before publishing. Nothing was uploaded."
         );
     }
-    if capabilities["sdk_contract"]["required_target"] == 1
-        && parsed.sdk.as_ref().and_then(|sdk| sdk.target).is_none()
-        && crate::sdk_contract::target_deferral(
-            &parsed,
-            files.iter().map(|(name, _)| name.as_str()),
-        )
-        .is_none()
+    if parsed.sdk.as_ref().and_then(|sdk| sdk.target).is_none()
+        && crate::sdk_contract::target_scope(&parsed, files.iter().map(|(name, _)| name.as_str()))
+            .required(capabilities["sdk_contract"]["required_target"] == 1)
     {
         anyhow::bail!(
             "{} Nothing was uploaded.",
@@ -858,9 +864,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         "{api}/api/publisher/apps/{}/builds/{build}",
         connection.app_id
     );
-    let isolated = settings["cross_origin_isolation"]
-        .as_bool()
-        .unwrap_or(engine == "godot" || files.iter().any(|(n, _)| n.ends_with(".pck")));
+    let isolated = isolated_export(&settings, engine, files.iter().map(|(n, _)| n.as_str()));
     let mut body = json!({"manifest":manifest,"server":server,"spa":settings["spa"].as_bool().unwrap_or(engine=="vite"),"cross_origin_isolation":isolated});
     if let Some(recipe) = &recipe {
         body["server_recipe"] = serde_json::to_value(recipe)?;

@@ -268,14 +268,13 @@ impl View<'_> {
             && data.groups.allows(self.email, id)
             && data.owners.get(id).is_some_and(|owner| owner == self.email)
         {
-            card["sdk_update"] = crate::sdk_contract::migration(
-                build.manifest.sdk.as_ref(),
-                crate::sdk_contract::target_deferral(
-                    &build.manifest,
-                    build.files.keys().map(String::as_str),
-                ),
+            let scope = crate::sdk_contract::target_scope(
+                &build.manifest,
+                build.files.keys().map(String::as_str),
             );
-            if p.config().controller.requires_target_1()
+            card["sdk_update"] =
+                crate::sdk_contract::migration(build.manifest.sdk.as_ref(), scope.deferral());
+            if scope.required(p.config().controller.requires_target_1())
                 && card["sdk_update"]["status"] == "available"
             {
                 card["sdk_update"]["required"] = json!(true);

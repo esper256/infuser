@@ -63,13 +63,33 @@ impl TryFrom<Declaration> for Requirement {
     }
 }
 
+/// Keep the original mandatory set stable as more engines qualify for upgrades.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TargetScope {
+    Original,
+    BrowserWasm,
+    Deferred(&'static str),
+}
+impl TargetScope {
+    pub(crate) fn deferral(self) -> Option<&'static str> {
+        match self {
+            Self::Deferred(reason) => Some(reason),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn required(self, require: bool) -> bool {
+        require && self == Self::Original
+    }
+}
+
 /// Classify the actual export, never the editable engine label on a card.
 /// The native manifest is validated separately before publication.
-pub(crate) fn target_deferral<'a>(
+pub(crate) fn target_scope<'a>(
     manifest: &crate::manifest::Manifest,
     files: impl Iterator<Item = &'a str>,
-) -> Option<&'static str> {
-    export_deferral(
+) -> TargetScope {
+    export_scope(
         manifest.multiplayer.is_some()
             || matches!(
                 manifest.solo_runtime,
@@ -79,14 +99,14 @@ pub(crate) fn target_deferral<'a>(
     )
 }
 
-pub(crate) fn export_deferral<'a>(
+pub(crate) fn export_scope<'a>(
     server_or_multiplayer: bool,
     files: impl Iterator<Item = &'a str>,
-) -> Option<&'static str> {
+) -> TargetScope {
     let (mut wasm, mut godot) = (false, false);
     for path in files {
         if path == infuser_native_protocol::MANIFEST {
-            return Some(NATIVE_PREVIEW);
+            return TargetScope::Deferred(NATIVE_PREVIEW);
         }
         godot |= path.ends_with(".pck");
         wasm |= path.ends_with(".wasm")
@@ -94,18 +114,16 @@ pub(crate) fn export_deferral<'a>(
             || path.ends_with(".wasm.gz")
             || path.ends_with(".wasm.br");
     }
-    if wasm && !godot {
-        return Some(WASM_PREVIEW);
-    }
     if server_or_multiplayer {
-        return Some(MULTIPLAYER_PREVIEW);
+        TargetScope::Deferred(MULTIPLAYER_PREVIEW)
+    } else if wasm && !godot {
+        TargetScope::BrowserWasm
+    } else {
+        TargetScope::Original
     }
-    None
 }
 
 pub(crate) const NATIVE_PREVIEW: &str = "Keep all exports on the existing SDK until installed Infuser Play is verified for your platforms.";
-pub(crate) const WASM_PREVIEW: &str =
-    "Keep the current SDK until the Unity or custom WebAssembly adapter is verified.";
 pub(crate) const MULTIPLAYER_PREVIEW: &str =
     "Keep the current SDK until the multiplayer or managed server integration is verified.";
 pub(crate) const TARGET_REQUIRED: &str = "SDK 1.0 is required for new games and updates on this host. Follow docs/sdk-upgrades.md, preserve existing saves and exports, set sdk.target to 1 in infuser.game.json and run infuser sdk check before publishing.";
@@ -135,7 +153,7 @@ pub fn migration(sdk: Option<&Requirement>, deferral: Option<&str>) -> Value {
 }
 
 pub fn target_contract(recommend: bool) -> Value {
-    let mut contract = json!({"status":"stable","native":{"linux-x86_64":{"pipe":1,"status":"preview"}},"targets":[{"target":1,"major":1,"api_major":1}],
+    let mut contract = json!({"status":"stable","eligibility":{"version":1,"supported":["original","browser_wasm"],"required_target_scope":"original"},"native":{"linux-x86_64":{"pipe":1,"status":"preview"}},"targets":[{"target":1,"major":1,"api_major":1}],
         "definitions":["achievements.v1","bests.v1"],"max_definition_bytes":catalog::MAX_BYTES,
         "max_awards":catalog::MAX_AWARDS,"max_bests":catalog::MAX_BESTS});
     if recommend {
@@ -300,25 +318,39 @@ mod tests {
             "schema_version":1,"app_id":"demo","title":"Demo","play_modes":["solo"],"solo_runtime":"client_only"
         })).unwrap();
         let web = ["index.html", "game.js"];
-        assert_eq!(target_deferral(&game, web.into_iter()), None);
+        assert_eq!(target_scope(&game, web.into_iter()), TargetScope::Original);
         assert_eq!(
-            target_deferral(&game, ["index.wasm", "index.pck"].into_iter()),
-            None
+            target_scope(&game, ["index.wasm", "index.pck"].into_iter()),
+            TargetScope::Original
         );
         for file in ["game.wasm", "Build/web.wasm.unityweb", "Build/web.wasm.br"] {
             assert_eq!(
-                target_deferral(&game, [file].into_iter()),
-                Some(WASM_PREVIEW)
+                target_scope(&game, [file].into_iter()),
+                TargetScope::BrowserWasm
             );
         }
         assert_eq!(
-            target_deferral(&game, [infuser_native_protocol::MANIFEST].into_iter()),
-            Some(NATIVE_PREVIEW)
+            target_scope(&game, [infuser_native_protocol::MANIFEST].into_iter()),
+            TargetScope::Deferred(NATIVE_PREVIEW)
         );
+        for require in [false, true] {
+            assert_eq!(TargetScope::Original.required(require), require);
+            for case in [
+                TargetScope::BrowserWasm,
+                TargetScope::Deferred(NATIVE_PREVIEW),
+                TargetScope::Deferred(MULTIPLAYER_PREVIEW),
+            ] {
+                assert!(!case.required(require));
+            }
+        }
         game.solo_runtime = Some(crate::manifest::SoloRuntime::SharedServer);
         assert_eq!(
-            target_deferral(&game, web.into_iter()),
-            Some(MULTIPLAYER_PREVIEW)
+            target_scope(&game, ["index.wasm"].into_iter()),
+            TargetScope::Deferred(MULTIPLAYER_PREVIEW)
+        );
+        assert_eq!(
+            target_scope(&game, web.into_iter()),
+            TargetScope::Deferred(MULTIPLAYER_PREVIEW)
         );
     }
 

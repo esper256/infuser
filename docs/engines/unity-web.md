@@ -13,7 +13,10 @@ artwork, publication, and giving the user their play link.
 and decompression-fallback files. The C# adapter targets Unity 6. C# checks with
 test doubles and JavaScript/platform tests pass; actual Unity Editor import,
 IL2CPP export, and compiled-game playtests remain unverified. Do not describe
-those automated checks as a Unity playtest.
+those automated checks as a Unity playtest. For a solo Web build targeting SDK 1.0,
+add a game callback to call the [interactive milestone](../sdk/api.md#startup-health-reporting)
+from JavaScript when the game becomes usable. The experimental bridge has no
+dedicated C# binding for it.
 
 ## Export an existing game
 

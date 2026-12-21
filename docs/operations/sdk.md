@@ -42,7 +42,7 @@ recovery build.
    an update. An unmarked launch can also mean an early exit or a game that
    never calls `mark`. These counts cannot replace private catalog replay.
 4. Set `sdk_target_1 = "require"` to advertise `sdk_contract.required_target: 1`
-   alongside the recommendation. Every supported build needs target 1 to
+   alongside the recommendation. Only the [original scope](../sdk-versioning.md#support) needs target 1 to
    publish, including updates and private betas. Owners see the requirement
    on older games. Existing launches, metadata edits and separate held betas
    continue normally. Older queued updates wait for replacement or relaxation

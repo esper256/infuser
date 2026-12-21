@@ -13,8 +13,8 @@ Only the uploader sees the
 optional `sdk_update` field on their home Library card. It describes the
 displayed build's version and any [upgrade path](sdk-upgrades.md).
 When `sdk_contract.required_target` is 1, the uploader sees
-`sdk_update.required: true` for [eligible](sdk/README.md#choose-the-target)
-older games. Publishers can stage files, but publishing an eligible
+`sdk_update.required: true` for older games in the [mandatory scope](sdk-versioning.md#support).
+Publishers can stage files, but publishing a mandatory-scope
 legacy or preview build returns 422. The existing build remains playable.
 Game routes below use major 1 under `/_infuser/api/v1`; older unversioned routes
 remain available for existing builds.

@@ -45,6 +45,14 @@ jobs:
           INFUSER_GROUP_BROWSER_NODE: node
           INFUSER_GAME_CHAT_BROWSER_NODE: node
         run: cargo test --locked
+      - name: Build Bevy WebAssembly example
+        if: matrix.check == 'fast-tests'
+        working-directory: examples/stone-run
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked --release --target wasm32-unknown-unknown
+          cp target/wasm32-unknown-unknown/release/infuser_bevy_check.wasm web/run.wasm
+          echo "INFUSER_BEVY_BROWSER=1" >> "$GITHUB_ENV"
       - name: Play through offline SDK recovery
         if: matrix.check == 'fast-tests'
         run: node tests/sdk_sandbox_journey.mjs

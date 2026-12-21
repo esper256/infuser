@@ -36,6 +36,7 @@ struct Lab {
     key: String,
     manifest: Manifest,
     web: bool,
+    isolated: bool,
     native: Option<PathBuf>,
     launches: Mutex<BTreeMap<String, Arc<Session>>>,
     device: Mutex<BTreeMap<String, String>>,
@@ -141,6 +142,11 @@ pub(super) async fn run(project: &Path, args: &[String]) -> Result<()> {
         &root.join("content/sandbox/local"),
     )?;
     let web = !files.is_empty();
+    let isolated = isolated_export(
+        &settings,
+        project_engine(&project),
+        files.keys().map(String::as_str),
+    );
     let native = if has(args, "--godot") {
         Some(native::prepare(&project, root)?)
     } else {
@@ -168,7 +174,7 @@ pub(super) async fn run(project: &Path, args: &[String]) -> Result<()> {
                     .get(APP)
                     .map(|g| g.spec.clone()),
                 spa: settings["spa"] == true,
-                cross_origin_isolation: true,
+                cross_origin_isolation: isolated,
                 ready: true,
                 created: now(),
                 files: files.into(),
@@ -195,6 +201,7 @@ pub(super) async fn run(project: &Path, args: &[String]) -> Result<()> {
         key,
         manifest,
         web,
+        isolated,
         native,
         launches: Mutex::default(),
         device: Default::default(),
@@ -387,6 +394,11 @@ impl Session {
 }
 
 async fn dispatch(State(lab): State<Arc<Lab>>, req: Request) -> Response {
+    let isolated = lab.isolated
+        || req
+            .headers()
+            .get(header::HOST)
+            .is_some_and(|v| v == lab.host.as_str());
     let mut response = serve(&lab, req).await.unwrap_or_else(|err| {
         (
             StatusCode::BAD_REQUEST,
@@ -397,11 +409,13 @@ async fn dispatch(State(lab): State<Arc<Lab>>, req: Request) -> Response {
     let h = response.headers_mut();
     h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     h.insert("referrer-policy", "no-referrer".parse().unwrap());
-    h.insert("cross-origin-opener-policy", "same-origin".parse().unwrap());
-    h.insert(
-        "cross-origin-embedder-policy",
-        "require-corp".parse().unwrap(),
-    );
+    if isolated {
+        h.insert("cross-origin-opener-policy", "same-origin".parse().unwrap());
+        h.insert(
+            "cross-origin-embedder-policy",
+            "require-corp".parse().unwrap(),
+        );
+    }
     h.insert(
         "cross-origin-resource-policy",
         "same-origin".parse().unwrap(),

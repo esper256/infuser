@@ -164,6 +164,36 @@ async function legacy(dir) {
 
 const dir = await mkdtemp(join(tmpdir(),'infuser-journey-'));
 try {
+  if (process.env.INFUSER_BEVY_BROWSER) {
+    await sandbox('examples/stone-run',async (page,url,call)=>{
+      const game = await call('launch',{fault:'load'});
+      await page.goto(game.url);
+      const frame = page.frames()[1];
+      await frame.getByText(/Progress unconfirmed/).waitFor();
+      assert.equal((await call('read',{id:game.id,slot:'run'})).version,0);
+      await call('fault',{id:game.id,fault:'none'});
+      await frame.locator('#retry').click();
+      await frame.getByText('Stone 0').waitFor();
+      await frame.locator('#walk').click();
+      await frame.getByText('Stone 1').waitFor();
+      await call('fault',{id:game.id,fault:'lost'});
+      await page.keyboard.press('z');
+      await frame.getByText(/Progress unconfirmed/).waitFor();
+      await call('fault',{id:game.id,fault:'none'});
+      await frame.locator('#retry').click();
+      await frame.getByText('Stone 3').waitFor();
+      await page.reload();
+      await page.frameLocator('#game').getByText('Stone 3').waitFor();
+      const future={schema:2,stone:3,collectibles:[1]};
+      const saved={id:game.id,slot:'run'};
+      await call('save',{...saved,data:future});
+      await page.reload();
+      await page.frameLocator('#game').getByText(/Progress unconfirmed/).waitFor();
+      assert.ok(await page.frameLocator('#game').locator('#walk').isDisabled());
+      assert.deepEqual((await call('read',saved)).data,future);
+      console.log('PASS Bevy Wasm · input, failed read, lost reply and reload');
+    });
+  }
   await sandbox('examples/moonhop',moonhop);
   await writeFile(join(dir,'index.html'),'<!doctype html><title>Checkpoint lab</title>');
   await writeFile(join(dir,'infuser.game.json'),JSON.stringify({
@@ -172,6 +202,28 @@ try {
   }));
   await sandbox(dir,checkpoints);
   await legacy(dir);
+  await writeFile(join(dir,'probe.wasm'),Buffer.from('0061736d01000000','hex'));
+  for (const [setting,pack,expected] of [[undefined,false,false],[true,false,true],[false,true,false],[undefined,true,true]]) {
+    if (pack) await writeFile(join(dir,'level.pck'),'pack');
+    await writeFile(join(dir,'infuser.game.json'),JSON.stringify({
+      title:'Isolation test',play_modes:['solo'],sdk:{target:1},cross_origin_isolation:setting
+    }));
+    await sandbox(dir,async(page,url,call)=>{
+      await page.goto(url.href);
+      assert.equal(await page.evaluate(()=>crossOriginIsolated),true);
+      await page.goto((await call('launch')).url);
+      assert.equal(await page.evaluate(()=>crossOriginIsolated),expected);
+      const state=await page.frames()[1].evaluate(async()=>{
+        const response = await fetch('/probe.wasm');
+        await WebAssembly.instantiateStreaming(response);
+        const worker=new Worker(URL.createObjectURL(new Blob(['postMessage(crossOriginIsolated)'],{type:'text/javascript'})));
+        const threaded=await new Promise((resolve,reject)=>{worker.onmessage=e=>resolve(e.data);worker.onerror=reject;});
+        worker.terminate();
+        return [response.headers.get('content-type'),crossOriginIsolated,typeof SharedArrayBuffer,threaded];
+      });
+      assert.deepEqual(state,['application/wasm',expected,expected?'function':'undefined',expected]);
+    });
+  }
   assert.deepEqual(errors,[]);
   console.log('PASS offline sandbox · Moonhop recovery, player isolation, preview checkpoints, replay, conflicts and legacy server');
 } finally {

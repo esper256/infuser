@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stone Run</title>
+<style>
+  body {margin:0;display:grid;place-content:center;text-align:center;background:#102636;color:#effffa;min-height:100dvh;font:1.2rem system-ui}
+  h1 {letter-spacing:.06em}
+  #track {white-space:pre;color:#7eead4;font:bold 6vw monospace}
+  button {background:#ffe599;color:#132e3b;padding:.8em;border:none;border-radius:.7em;font:inherit;cursor:pointer}
+</style>
+<main>
+  <h1>Stone Run</h1>
+  Reach the flag. Avoid the gaps.
+  <p id="track"></p>
+  <p id="status" role="status">Loading…</p>
+  <button id="walk" disabled>Step (X)</button>
+  <button id="leap" disabled>Leap (Z)</button>
+  <button id="pause" disabled>Pause (P)</button>
+  <button id="retry" hidden>Reload saved position</button>
+</main>
+<script type="module" src="game.js"></script>
+</html>

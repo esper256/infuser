@@ -2,12 +2,10 @@
 
 Audience: game authors and their agents.
 
-**Not a playtested integration.** Infuser has no Bevy adapter and no Rust crate.
-This page is a reading of the publisher, the browser SDK, and the player, for one
-single-player game built with `wasm32-unknown-unknown` (trunk or bevy_cli). It
-does not show that a Bevy game has been published or played on Infuser. Native
-Bevy is unsupported. Do not promise support just because the game exports a web
-page.
+Start with [Stone Run](../../examples/stone-run/README.md), a small Bevy ECS
+game using the Web SDK directly. Its browser shell handles input and saves.
+A working example does not certify every Bevy renderer, GPU or device.
+Native Bevy is outside this recipe.
 
 **Creating a game?** Read the constraints, then return to the
 [creation guide](../create-game.md). Skip the publish command until the game is
@@ -44,7 +42,7 @@ build. A debug wasm is often too large for the per-file limit below.
 
 ## Manifest
 
-Put `infuser.game.json` at the project root. For a single-player game:
+Check [host policy](../sdk/README.md#choose-the-target) first. A new target 1 solo game can use this `infuser.game.json` at the project root.
 
 ```json
 {
@@ -52,15 +50,14 @@ Put `infuser.game.json` at the project root. For a single-player game:
   "orientation": "landscape",
   "resolution": "game_managed",
   "web_dir": "dist",
-  "sdk": {"major": 1, "api_major": 1, "required_capabilities": ["identity.v1", "saves.v1"]},
+  "sdk": {"target": 1, "required_capabilities": ["identity.v1", "saves.v1"]},
   "play_modes": ["solo"],
   "solo_runtime": "client_only",
   "cross_origin_isolation": false
 }
 ```
 
-Use the game's real title, orientation, and tags. SDK major 1 is still a
-preview, not a frozen 1.0. Add `cloud_checkpoints.v1` only when the game uses
+Use the game's real title, orientation, and tags. Add `cloud_checkpoints.v1` only when the game uses
 [declared checkpoints](../cloud-save-design.md).
 
 Leave `cross_origin_isolation` false for a single-threaded build. If the

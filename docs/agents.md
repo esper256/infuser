@@ -106,7 +106,7 @@ it is complete rather than repeating the work.
 | Browser game with a Node HTTP/WebSocket server | [Managed Node hosting](engines/node-server.md) for packaging, then [dedicated sessions](dedicated-sessions.md) for identity, rooms, reconnects and Join Friend |
 | Godot web | [Web export and saves](engines/godot-web.md), then [multiplayer](engines/godot-multiplayer.md) if needed |
 | Unity Web | [Export, saves, and multiplayer bridge](engines/unity-web.md) (experimental; Unity compilation still needs verification) |
-| Bevy web, single-player wasm | [Build and publish](engines/bevy.md), then [Rust/wasm saves](engines/rust-wasm.md). Untested recipe. No Rust crate or native Bevy support. |
+| Bevy web, single-player wasm | [Build and publish](engines/bevy.md), then [Rust/wasm saves](engines/rust-wasm.md). [Stone Run example](../examples/stone-run/README.md). Native Bevy remains unsupported. |
 | Godot Web and Infuser Play, or desktop only (client-only single-player) | [Publish Web and Infuser Play together](engines/godot-native.md#publish-web-and-infuser-play-together) using one game ID and one publish command |
 
 Godot multiplayer and PeerJS adapters remain previews with the limitations in their recipes.

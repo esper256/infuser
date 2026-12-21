@@ -197,6 +197,11 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
                     let mut caps: Value = serde_json::from_slice(&bytes).unwrap();
                     if mode == 8 {
                         caps["sdk_contract"]["required_target"] = json!(1);
+                        // Older require hosts predate the versioned eligibility field.
+                        caps["sdk_contract"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("eligibility");
                     } else if mode == 1 {
                         caps["max_file_bytes"] = json!(4);
                     } else if mode == 2 {
@@ -434,8 +439,11 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     assert!(!required.status.success());
     assert!(String::from_utf8_lossy(&required.stderr).contains("docs/sdk-upgrades.md"));
     assert_eq!(db.read()?.builds.len(), 1, "SDK check must precede upload");
-    advertised_limits.store(0, std::sync::atomic::Ordering::Release);
+    // An older require host still accepts non-Godot browser Wasm updates.
+    std::fs::write(export.join("run.wasm"), b"\0asm\x01\0\0\0")?;
     succeeded(cli(root, &publish, None).await?)?;
+    std::fs::remove_file(export.join("run.wasm"))?;
+    advertised_limits.store(0, std::sync::atomic::Ordering::Release);
     let data = db.read()?;
     let second = data.apps["existing-game"].build.clone();
     assert_ne!(first, second);

@@ -99,14 +99,14 @@ fn init(project: &Path, args: &[String]) -> Result<()> {
                 println!("No built Web export found. Check SDK eligibility again after exporting.");
             }
         }
-        let deferral = crate::sdk_contract::export_deferral(
+        let scope = crate::sdk_contract::export_scope(
             !settings["multiplayer"].is_null() || settings["solo_runtime"] == "shared_server",
             files
                 .iter()
                 .map(|(path, _)| path.as_str())
                 .chain(native.then_some(infuser_native_protocol::MANIFEST)),
         );
-        let route = crate::sdk_contract::migration(declaration.as_ref(), deferral);
+        let route = crate::sdk_contract::migration(declaration.as_ref(), scope.deferral());
         println!("Existing project unchanged.");
         match route["status"].as_str() {
             Some("current") => {
@@ -324,7 +324,12 @@ pub async fn command(args: &[String]) -> Result<()> {
         bytes += check_files(&files)?;
         count += files.len();
         if has(args, "--playtest") {
-            playtest(&dir, &settings, &files).await?;
+            let isolated = isolated_export(
+                &settings,
+                project_engine(project),
+                files.iter().map(|(name, _)| name.as_str()),
+            );
+            playtest(&dir, &settings, &files, isolated).await?;
         }
     } else {
         ensure!(!has(args, "--playtest"), "Playtest requires a Web export");
@@ -351,7 +356,12 @@ pub(super) fn check_files(files: &[(String, PathBuf)]) -> Result<u64> {
     }
     Ok(total)
 }
-async fn playtest(dir: &Path, settings: &Value, files: &[(String, PathBuf)]) -> Result<()> {
+async fn playtest(
+    dir: &Path,
+    settings: &Value,
+    files: &[(String, PathBuf)],
+    isolated: bool,
+) -> Result<()> {
     use tokio::io::AsyncWriteExt;
     let mut child = tokio::process::Command::new("node")
         .args([
@@ -363,7 +373,7 @@ async fn playtest(dir: &Path, settings: &Value, files: &[(String, PathBuf)]) -> 
         .kill_on_drop(true)
         .spawn()
         .context("Playtest requires Node 24 and Playwright Chromium")?;
-    let fixture = json!({"files":files.iter().map(|(name,_)|name).collect::<Vec<_>>(),"root":dir.canonicalize()?,"manifest":{"sdk":settings["sdk"],"cloud_saves":settings["cloud_saves"]},"modules":{
+    let fixture = json!({"isolated":isolated,"files":files.iter().map(|(name,_)|name).collect::<Vec<_>>(),"root":dir.canonicalize()?,"manifest":{"sdk":settings["sdk"],"cloud_saves":settings["cloud_saves"]},"modules":{
         "v1.js":concat!(include_str!("../../sdk/v1/infuser.js"),"\n",include_str!("../../sdk/v1/pilot.js")),
         "v1/gamepads.js":include_str!("../../web/gamepad-layout.js"),
         "v1/device.js":include_str!("../../sdk/v1/device.js"),
