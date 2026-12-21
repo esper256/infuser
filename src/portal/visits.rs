@@ -222,6 +222,13 @@ impl Platform {
                     return a.publication != dep.active.publication
                         || data.pending_promotions.contains_key(id);
                 }
+                if !data
+                    .builds
+                    .get(&build_key(&dep.app, &a.build))
+                    .is_some_and(publication::supported_server)
+                {
+                    return data.pending_promotions.contains_key(id);
+                }
                 data.pending_promotions
                     .get(id)
                     .is_none_or(|q| q.build != a.build)
@@ -247,6 +254,14 @@ impl Platform {
                     if dep.active.publication != latest.publication {
                         dep.active = latest.clone();
                     }
+                    continue;
+                }
+                if !d
+                    .builds
+                    .get(&build_key(&dep.app, &latest.build))
+                    .is_some_and(publication::supported_server)
+                {
+                    d.pending_promotions.remove(id);
                     continue;
                 }
                 if state.games.get(id).is_some_and(|i| i.reserved()) || self.peers.active(id, now())

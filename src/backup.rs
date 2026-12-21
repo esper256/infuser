@@ -127,6 +127,9 @@ pub struct Manifest {
     pub created: u64,
     pub volumes: BTreeMap<String, Volume>,
     pub images: Vec<String>,
+    /// Pinned build inputs to re-stage separately. Legacy snapshots omit this.
+    #[serde(default)]
+    pub recipe_bases: Option<std::collections::BTreeSet<String>>,
     pub files: BTreeMap<String, Entry>,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -187,6 +190,31 @@ fn inventory(root: &Path, directory: &Path, result: &mut BTreeMap<String, Entry>
     }
     Ok(())
 }
+fn catalog(state: &Path) -> Result<crate::platform::Data> {
+    let c = rusqlite::Connection::open_with_flags(
+        state.join("platform.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let raw: String = c.query_row("SELECT data FROM platform_catalog WHERE id=1", [], |r| {
+        r.get(0)
+    })?;
+    crate::platform::decode_catalog(&c, &raw)
+}
+
+fn recipe_bases(state: &Path) -> Result<std::collections::BTreeSet<String>> {
+    let data = catalog(state)?;
+    let mut bases = std::collections::BTreeSet::new();
+    for job in data.server_builds.values() {
+        if let Some(seal) = &job.seal {
+            bases.insert(seal.base_image.clone());
+        }
+        if let Some(artifact) = &job.artifact {
+            bases.insert(artifact.base_image.clone());
+        }
+    }
+    Ok(bases)
+}
+
 pub fn seal(
     root: &Path,
     owner: &str,
@@ -210,6 +238,7 @@ pub fn seal(
         created: crate::controller::now(),
         volumes,
         images,
+        recipe_bases: Some(recipe_bases(&root.join("state"))?),
         files,
     };
     crate::private_file::replace(&root.join("snapshot.json"), &serde_json::to_vec(&manifest)?)
@@ -246,6 +275,12 @@ pub fn verify(root: &Path) -> Result<Manifest> {
             && controller.build_reservation.is_none(),
         "snapshot is not a settled controller state"
     );
+    if let Some(bases) = &manifest.recipe_bases {
+        ensure!(
+            *bases == recipe_bases(&state)?,
+            "restored recipe base inventory differs from snapshot"
+        );
+    }
     Ok(manifest)
 }
 fn id(value: &str) -> bool {
@@ -402,17 +437,12 @@ pub fn stage(config: &crate::config::Config, settings: &Settings, target: &Path)
             },
         );
     }
-    let c = rusqlite::Connection::open_with_flags(
-        config.controller.state_dir.join("platform.sqlite"),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )?;
-    let raw: String = c.query_row("SELECT data FROM platform WHERE id=1", [], |r| r.get(0))?;
-    let data: crate::platform::Data = serde_json::from_str(&raw)?;
-    drop(c);
+    let data = catalog(&config.controller.state_dir)?;
     let images: std::collections::BTreeSet<_> = state
         .games
         .values()
         .map(|g| g.spec.image.clone())
+        .chain(state.published_games.values().map(|g| g.image.clone()))
         .chain(
             data.builds
                 .values()

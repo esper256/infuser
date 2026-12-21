@@ -181,3 +181,71 @@ async fn encrypted_replacement_restores_saves_and_only_retires_after_verificatio
     server.abort();
     Ok(())
 }
+
+#[test]
+fn restored_job_keeps_its_base_without_a_worker() -> Result<()> {
+    use infuser::server_package::{Job, Phase, Seal};
+    let root = tempfile::tempdir()?;
+    let state = root.path().join("state");
+    fs::create_dir_all(&state)?;
+    let cfg: Config = toml::from_str(&format!(
+        "[controller]\nstate_dir={:?}",
+        state.to_str().unwrap()
+    ))?;
+    let controller = Controller::open(
+        cfg.clone(),
+        Arc::new(Docker {
+            settings: cfg.controller.clone(),
+        }),
+    )?;
+    let owner = controller.snapshot().owner;
+    drop(controller);
+    let base = format!("sha256:{}", "a".repeat(64));
+    let db = platform::Database::open(&state)?;
+    db.edit(|d| {
+        let mut job = Job::new(serde_json::from_value(
+            json!({"runtime":"executable","platform":"linux-x86_64","entry":"duel"}),
+        )?);
+        job.state = Phase::Queued;
+        job.seal = Some(Seal {
+            recipe_version: 1,
+            base_image: base.clone(),
+            sha256: BTreeMap::from([("duel".into(), platform::hash("data"))]),
+        });
+        job.files.insert("duel".into(), 4);
+        d.server_builds.insert("pond/one".into(), job);
+        Ok(())
+    })?;
+    drop(db);
+    let inputs = state.join("server-sources/pond/one");
+    fs::create_dir_all(&inputs)?;
+    fs::write(inputs.join("duel"), b"data")?;
+    backup::seal(root.path(), &owner, Default::default(), vec![])?;
+    let restored = tempfile::tempdir()?;
+    assert!(
+        Command::new("cp")
+            .arg("-a")
+            .arg(root.path().join("."))
+            .arg(restored.path())
+            .status()?
+            .success()
+    );
+    let snapshot = backup::verify(restored.path())?;
+    assert_eq!(
+        snapshot
+            .recipe_bases
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [base.clone()]
+    );
+    let catalog = platform::Database::open(&restored.path().join("state"))?.read()?;
+    let job = &catalog.server_builds["pond/one"];
+    assert!(job.active() && job.blocked(&cfg));
+    assert_eq!(job.seal.as_ref().unwrap().base_image, base);
+    assert_eq!(
+        fs::read(restored.path().join("state/server-sources/pond/one/duel"))?,
+        b"data"
+    );
+    Ok(())
+}

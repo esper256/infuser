@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub mod worker;
+pub const EXECUTABLE_LABEL: &str = "org.infuser.package.executable";
 pub const RECIPE_VERSION: u32 = 1;
 pub const BUILD_MEMORY_MB: u64 = 768;
 pub const BUILD_CPU_MILLIS: u64 = 500;
@@ -64,7 +65,10 @@ pub fn pinned_image(image: &str) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
     pub runtime: String,
-    pub node_major: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_major: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
     pub entry: String,
     #[serde(default = "health")]
     pub health_path: String,
@@ -98,15 +102,22 @@ fn stop() -> u64 {
     30
 }
 impl Recipe {
+    pub fn node_version(&self) -> Result<u16> {
+        ensure!(
+            self.runtime == "node" && self.platform.is_none(),
+            "unsupported server recipe"
+        );
+        self.node_major.context("node_major is required")
+    }
     pub fn validate(&self, config: &Config) -> Result<()> {
         let settings = config
             .controller
             .node_packaging
             .as_ref()
             .context("managed Node packaging is not enabled on this Infuser")?;
-        ensure!(self.runtime == "node", "unsupported server recipe");
+        let major = self.node_version()?;
         ensure!(
-            settings.images.contains_key(&self.node_major.to_string()),
+            settings.images.contains_key(&major.to_string()),
             "requested Node major is not available"
         );
         ensure!(
@@ -148,7 +159,11 @@ impl Recipe {
             user: "1000:1000".into(),
             persistent: false,
             web: true,
-            network: crate::config::NetworkPolicy::Internal,
+            network: if self.runtime == "node" {
+                crate::config::NetworkPolicy::Internal
+            } else {
+                crate::config::NetworkPolicy::Isolated
+            },
         }
     }
 }
@@ -177,9 +192,19 @@ pub enum Phase {
     Ready,
     Failed,
 }
+/// Sizes are stored in Job.files. The hash map must cover exactly those paths.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Seal {
+    pub recipe_version: u32,
+    pub base_image: String,
+    pub sha256: BTreeMap<String, String>,
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Job {
     pub recipe: Recipe,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seal: Option<Seal>,
     pub files: BTreeMap<String, u64>,
     pub state: Phase,
     pub attempt: u32,
@@ -194,6 +219,7 @@ impl Job {
     pub fn new(recipe: Recipe) -> Self {
         Self {
             recipe,
+            seal: None,
             files: Default::default(),
             state: Phase::Uploading,
             attempt: 0,
@@ -202,6 +228,19 @@ impl Job {
             artifact: None,
             started: 0,
         }
+    }
+    /// Unavailable queued inputs stay protected from cleanup, but cannot
+    /// reserve capacity or prevent maintenance of the host.
+    pub fn blocked(&self, config: &Config) -> bool {
+        self.state == Phase::Queued
+            && (self.seal.is_some()
+                || self.recipe.node_version().ok().is_none_or(|major| {
+                    !config
+                        .controller
+                        .node_packaging
+                        .as_ref()
+                        .is_some_and(|s| s.images.contains_key(&major.to_string()))
+                }))
     }
     pub fn active(&self) -> bool {
         matches!(
@@ -231,6 +270,7 @@ pub struct Artifact {
     pub image: String,
     pub image_bytes: u64,
     pub base_image: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lock_sha256: String,
     pub recipe_version: u32,
 }

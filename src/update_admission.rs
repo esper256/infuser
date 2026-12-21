@@ -649,7 +649,10 @@ pub fn describe_strict(p: &Platform) -> Result<Vec<Item>> {
     let state = p.controller.snapshot();
     let mut items = Vec::new();
     if state.build_reservation.is_some()
-        || data.server_builds.values().any(|job| job.active())
+        || data
+            .server_builds
+            .values()
+            .any(|job| job.active() && !job.blocked(&p.controller.config))
         || p.controller.maintenance.publishing() > 0
     {
         items.push(Item {

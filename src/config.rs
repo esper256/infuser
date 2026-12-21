@@ -194,6 +194,8 @@ pub enum NetworkPolicy {
     #[default]
     Internet,
     Internal,
+    /// Reserved for executable recipes. Requires a restricted runtime.
+    Isolated,
 }
 impl NetworkPolicy {
     fn is_default(&self) -> bool {
@@ -499,7 +501,7 @@ impl Config {
                 "{id}: user must be non-root UID:GID"
             );
             ensure!(
-                g.network != NetworkPolicy::Internal || g.web,
+                g.network == NetworkPolicy::Internet || g.web,
                 "{id}: internal networks require the authenticated HTTP/WebSocket proxy"
             );
             if g.web {

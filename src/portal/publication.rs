@@ -600,6 +600,13 @@ pub(super) async fn create_build(
         )
     );
     if let Some(server) = &body.server {
+        ensure!(
+            server.network != crate::config::NetworkPolicy::Isolated,
+            fault(
+                422,
+                "isolated networking is reserved for managed executable recipes"
+            )
+        );
         let mut cfg = p.config().clone();
         cfg.games.clear();
         cfg.games.insert(app.clone(), server.clone());
@@ -694,14 +701,14 @@ pub(super) async fn create_build(
         if let Some(server) = &body.server {
             ensure!(
                 !d.server_builds.iter().any(|(owner, job)| {
-                    !d.builds.contains_key(owner)
+                    (job.recipe.runtime != "node" || !d.builds.contains_key(owner))
                         // Failed jobs ordinarily clear their artifact; only a
                         // matching, actually recorded image can be retired.
                         && job.artifact.as_ref().is_some_and(|image| image.image == server.image)
                 }),
                 fault(
                     409,
-                    "this image still belongs to a retired managed server build"
+                    "this managed server image cannot be adopted by a manual build"
                 )
             );
         }
@@ -1077,6 +1084,13 @@ pub(super) async fn publish(
     Ok(response)
     }).await.map_err(|e| fault(500, &format!("publication worker failed: {e}")))?
 }
+pub(super) fn supported_server(build: &Build) -> bool {
+    build
+        .server
+        .as_ref()
+        .is_none_or(|g| g.network != crate::config::NetworkPolicy::Isolated)
+}
+
 fn needs_upgrade(build: &platform::Build, require: bool) -> bool {
     build
         .manifest
@@ -1106,6 +1120,10 @@ impl Platform {
             .builds
             .get(&key)
             .ok_or_else(|| fault(404, "unknown build"))?;
+        ensure!(
+            supported_server(b),
+            fault(422, "this build needs an executable-capable host")
+        );
         anyhow::ensure!(
             b.files.contains_key("index.html"),
             fault(422, "web build needs index.html")
@@ -1609,6 +1627,9 @@ impl Platform {
         }
         if let Some(dep) = data.deployments.get(id) {
             let source = data.apps.get(&dep.app)?;
+            if !supported_server(data.builds.get(&build_key(&dep.app, &source.build))?) {
+                return None;
+            }
             return (source.build == pending.build && source.build != dep.active.build)
                 .then_some(pending);
         }

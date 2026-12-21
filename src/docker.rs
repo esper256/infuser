@@ -48,7 +48,7 @@ pub trait Engine: Send + Sync {
         let _ = (id, owner);
         ensure!(instance.spec.web, "game is not an HTTP backend");
         ensure!(
-            instance.spec.network != crate::config::NetworkPolicy::Internal,
+            instance.spec.network == crate::config::NetworkPolicy::Internet,
             "engine cannot route internal game networks"
         );
         Ok((std::net::Ipv4Addr::LOCALHOST, instance.port).into())
@@ -167,6 +167,10 @@ impl Docker {
         let image = images
             .first()
             .context("missing game image; stage it before launching")?;
+        ensure!(
+            image["Config"]["Labels"][crate::server_package::EXECUTABLE_LABEL].is_null(),
+            "managed executable images require an isolated runtime"
+        );
         let architecture = match info["Architecture"].as_str().unwrap_or("") {
             "aarch64" => "arm64",
             "x86_64" => "amd64",
@@ -391,6 +395,10 @@ impl Engine for Docker {
         instance: &Instance,
         owner: &str,
     ) -> Result<std::net::SocketAddr> {
+        ensure!(
+            instance.spec.network != crate::config::NetworkPolicy::Isolated,
+            "isolated server requires an executable-capable host"
+        );
         ensure!(instance.spec.web, "game is not an HTTP backend");
         if instance.spec.network != crate::config::NetworkPolicy::Internal {
             return Ok((std::net::Ipv4Addr::LOCALHOST, instance.port).into());
@@ -459,6 +467,10 @@ impl Engine for Docker {
     }
 
     async fn ensure(&self, id: &str, i: &Instance, owner: &str) -> Result<Health> {
+        ensure!(
+            i.spec.network != crate::config::NetworkPolicy::Isolated,
+            "isolated server requires an executable-capable host"
+        );
         let mut object = self.object("container", &i.name).await?;
         if let Some(v) = &object {
             Self::owned(v, "container", owner, id, Some(&i.attempt))?;
@@ -498,6 +510,9 @@ impl Engine for Docker {
     }
 
     async fn health(&self, i: &Instance, owner: &str, id: &str) -> Result<Health> {
+        if i.spec.network == crate::config::NetworkPolicy::Isolated {
+            return Ok(Health::Failed);
+        }
         let v = self.object("container", &i.name).await?;
         if let Some(v) = &v {
             Self::owned(v, "container", owner, id, Some(&i.attempt))?;
