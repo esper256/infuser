@@ -107,6 +107,13 @@ cannot resume another launch's reservation. Signing out ends personal web
 launches started by that Library session. Disabling membership or moving private
 groups still ends access. Background tabs can stay connected without relying on JavaScript timers.
 
+## Rust executable servers
+
+The [optional Rust adapter](../sdk/server-rust/README.md) implements this
+same v1 protocol for the executable sandbox. Its [two-seat example](../sdk/server-rust/examples/echo.rs)
+shows how the game accepts a player, handles frames and frees a reservation.
+Use the browser session calls above with either adapter.
+
 ## Node: reserve, attach, release
 
 Copy [hosting.mjs](../sdk/server/hosting.mjs) and
