@@ -81,6 +81,8 @@ jobs:
           INFUSER_EXECUTABLE_BASE=$(bash deploy/executable-base/build.sh)
           export INFUSER_EXECUTABLE_BASE
           node tests/sun_vault_journey.mjs
+          cargo build --locked --example dedicated_fixture --bin infuser
+          node tests/hosted_duels.mjs
       - name: Build Bevy WebAssembly example
         if: matrix.check == 'fast-tests'
         working-directory: examples/stone-run

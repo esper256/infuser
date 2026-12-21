@@ -1,4 +1,6 @@
-# Enable managed Node hosting
+# Managed game hosting
+
+## Node
 
 Audience: server operators.
 
@@ -35,13 +37,54 @@ npm's [offline and script settings](https://docs.npmjs.com/cli/using-npm/config/
 and Docker's [runtime isolation options](https://docs.docker.com/reference/cli/docker/container/run/)
 describe these container settings.
 
+## Opt in to Linux executable hosting
+
+Leave the table below absent to keep executable publishing off. All readers
+must understand isolated images before enabling the writer. Verify a backup
+and restore including pinned bases. On a disposable development host with
+Docker, cgroup v2, GCC, Chromium and the development [test dependencies](development.md),
+run the certification journey with the same pinned base you intend to stage.
+
+```sh
+rustup target add x86_64-unknown-linux-musl wasm32-unknown-unknown
+cargo build --locked --example dedicated_fixture --bin infuser
+bash examples/sun-vault/build.sh
+INFUSER_EXECUTABLE_BASE=$(bash deploy/executable-base/build.sh)
+export INFUSER_EXECUTABLE_BASE
+node tests/hosted_duels.mjs
+```
+
+Use a separate Docker daemon for this rehearsal. It uses disposable
+credentials, a loopback HTTPS proxy and simulated members. It publishes
+Sun Vault, exercises Join Friend, queues a deliberately broken server and
+rolls back to a compatible retained build. Stage the tested image by exact
+local ID on the host. Add the table to the private config and restart.
+
+```toml
+[controller.executable_packaging]
+base_image = "sha256:REPLACE_WITH_TESTED_LOCAL_IMAGE_ID"
+```
+
+The image budget is shared with Node. If you set `image_budget_mb` on both,
+use the same value. The worker checks the base and effective resource limits
+before advertising this recipe. The single static executable can use up to
+the 128 MiB source budget. Other files retain the 16 MiB limit.
+
+HTTP 200 is sufficient for the disposable packaging probe. A new hosted
+instance also has to register and submit its first authenticated session
+snapshot before the startup deadline. Check `server-diagnostics` for failure
+and backoff. To roll back, verify the previous game can read all current save
+formats, then [republish the retained build](publishing-http.md) and verify
+a fresh launch after backoff. Removing the configuration blocks new jobs
+and leaves retained runnable images in place.
+
 ## Restoring a packaging queue
 
 The snapshot lists runnable images in `images` and the exact base digests
 referenced by sealed inputs and retained artifacts in `recipe_bases`.
 Restore the image archive and re-stage required bases separately. Keep the
 reader that understands every stored recipe when rolling back. This build can run packaged executable images with the session pipe guard.
-Production startup still leaves new executable jobs disabled. Queued work with
+Queued work with
 an unavailable recipe stays sealed and reports `blocked` in the job response.
 Other available recipes can run and host maintenance can proceed.
 

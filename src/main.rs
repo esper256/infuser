@@ -416,7 +416,12 @@ Removes that publisher pass by its exact id. The token is not printed.";
         port = config.controller.api_port,
         "Infuser API listening on loopback"
     );
-    let platform = infuser::portal::Platform::open(controller.clone())?;
+    let mut platform = infuser::portal::Platform::open(controller.clone())?;
+    if config.controller.executable_packaging.is_some()
+        && let Err(error) = platform.enable_executable_worker().await
+    {
+        tracing::warn!(%error, "executable packaging unavailable, sealed jobs remain blocked");
+    }
     platform.listen_turn_bridge()?;
     platform.spawn_activity_publisher();
     controller.timeline.record(infuser::timeline::Event::server(
