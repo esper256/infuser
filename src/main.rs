@@ -515,11 +515,14 @@ Removes that publisher pass by its exact id. The token is not printed.";
         #[allow(unreachable_code)]
         Ok::<(), anyhow::Error>(())
     });
+    let link_host = platform.clone();
     let background = tokio::spawn(async move {
+        let mut links = infuser::portal::SessionLinks::default();
         loop {
             tokio::time::sleep(Duration::from_secs(config.controller.tick_seconds)).await;
             // Persistence failure is fatal: continuing would lose resource accounting.
             runner.reconcile_step(now()).await?;
+            links.sync(&link_host);
         }
         #[allow(unreachable_code)]
         Ok::<(), anyhow::Error>(())

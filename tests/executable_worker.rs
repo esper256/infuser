@@ -211,6 +211,63 @@ async fn real_publisher_queue() -> Result<()> {
     assert_eq!(job.artifact.as_ref().unwrap().base_image, base);
     assert!(!temp.path().join("content/pond/first/bin/duel").exists());
     assert!(controller.snapshot().build_reservation.is_none());
+    use infuser::{controller::now, store::Phase};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let published = call("POST", &format!("{build}/publish")).send().await?;
+    ensure!(published.status() == 200, "{}", published.text().await?);
+    assert!(!temp.path().join("server-keys/pond").exists());
+    fs::create_dir_all(temp.path().join("server-keys"))?;
+    fs::write(temp.path().join("server-keys/pond"), "SECRET_OLD_KEY")?;
+    controller.acquire("pond", "player", now())?;
+    let mut links = portal::SessionLinks::default();
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            controller.reconcile(now()).await?;
+            links.sync(&p);
+            let state = controller.snapshot();
+            let game = &state.games["pond"];
+            if game.phase == Phase::Ready {
+                break;
+            }
+            ensure!(
+                game.phase == Phase::Starting,
+                "runtime failed: {:?}",
+                game.error
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    let state = controller.snapshot();
+    let game = &state.games["pond"];
+    assert!(controller.web_address("pond", &game.attempt).is_err());
+    let info = std::process::Command::new("docker")
+        .args(["inspect", &game.name])
+        .output()?;
+    let inspect: serde_json::Value = serde_json::from_slice(&info.stdout)?;
+    assert_eq!(inspect[0]["HostConfig"]["NetworkMode"], "none");
+    assert_eq!(inspect[0]["NetworkSettings"]["Ports"], json!({}));
+    assert!(!String::from_utf8_lossy(&info.stdout).contains("SECRET_OLD_KEY"));
+    let mut child = tokio::process::Command::new("docker")
+        .args(["exec", "-i", &game.name, "/infuser-guard", "gameplay"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    child.stdin.as_mut().unwrap().write_all(&[0, 255]).await?;
+    let mut echoed = [0; 2];
+    tokio::time::timeout(
+        std::time::Duration::from_secs(4),
+        child.stdout.as_mut().unwrap().read_exact(&mut echoed),
+    )
+    .await??;
+    assert_eq!(echoed, [0, 255]);
+    drop(child);
+    controller.stop("pond")?;
+    controller.reconcile(now()).await?;
+    links.sync(&p);
+    assert!(controller.snapshot().games["pond"].phase == Phase::Sleeping);
     DockerWorker {
         settings: cfg.controller,
     }

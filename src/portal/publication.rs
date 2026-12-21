@@ -1105,10 +1105,11 @@ pub(super) async fn publish(
     }).await.map_err(|e| fault(500, &format!("publication worker failed: {e}")))?
 }
 pub(super) fn supported_server(build: &Build) -> bool {
-    build
-        .server
-        .as_ref()
-        .is_none_or(|g| g.network != crate::config::NetworkPolicy::Isolated)
+    build.server.as_ref().is_none_or(|g| {
+        g.network != crate::config::NetworkPolicy::Isolated
+            || (build.manifest.dedicated_sessions()
+                && crate::server_package::local_image_id(&g.image))
+    })
 }
 
 fn needs_upgrade(build: &platform::Build, require: bool) -> bool {
@@ -1508,42 +1509,46 @@ impl Platform {
                 );
             }
             if let Some(server) = b.server {
-                let keys = self.config().controller.state_dir.join("server-keys");
-                std::fs::create_dir_all(&keys)?;
-                let path = keys.join(app);
-                let token = if path.exists() {
-                    std::fs::read_to_string(&path)?
+                if server.network == crate::config::NetworkPolicy::Isolated {
+                    d.credentials.remove(&format!("server-{app}"));
                 } else {
-                    use std::io::Write;
-                    use std::os::unix::fs::OpenOptionsExt;
-                    let token = secret();
-                    let mut f = std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .mode(0o600)
-                        .open(path)?;
-                    f.write_all(token.as_bytes())?;
-                    f.sync_all()?;
-                    token
-                };
-                let id = format!("server-{app}");
-                // Rewriting the same server pass keeps the original created time.
-                let created = d
-                    .credentials
-                    .get(&id)
-                    .map(|existing| existing.created)
-                    .unwrap_or_else(|| Some(now()));
-                d.credentials.insert(
-                    id,
-                    platform::Credential {
-                        app: app.into(),
-                        role: "server".into(),
-                        label: "container admission".into(),
-                        hash: hash(&token),
-                        owner: None,
-                        created,
-                    },
-                );
+                    let keys = self.config().controller.state_dir.join("server-keys");
+                    std::fs::create_dir_all(&keys)?;
+                    let path = keys.join(app);
+                    let token = if path.exists() {
+                        std::fs::read_to_string(&path)?
+                    } else {
+                        use std::io::Write;
+                        use std::os::unix::fs::OpenOptionsExt;
+                        let token = secret();
+                        let mut f = std::fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .mode(0o600)
+                            .open(path)?;
+                        f.write_all(token.as_bytes())?;
+                        f.sync_all()?;
+                        token
+                    };
+                    let id = format!("server-{app}");
+                    // Rewriting the same server pass keeps the original created time.
+                    let created = d
+                        .credentials
+                        .get(&id)
+                        .map(|existing| existing.created)
+                        .unwrap_or_else(|| Some(now()));
+                    d.credentials.insert(
+                        id,
+                        platform::Credential {
+                            app: app.into(),
+                            role: "server".into(),
+                            label: "container admission".into(),
+                            hash: hash(&token),
+                            owner: None,
+                            created,
+                        },
+                    );
+                }
                 self.controller.register(app, server)?;
             }
             d.builds.get_mut(&key).unwrap().ready = true;

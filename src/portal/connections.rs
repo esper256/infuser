@@ -5,11 +5,15 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use futures_util::{SinkExt, StreamExt};
 use tokio::time::{Duration, Instant, timeout};
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream,
+    WebSocketStream,
     tungstenite::{Message as Upstream, client::IntoClientRequest},
 };
 
-type Backend = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+trait BackendIo: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> BackendIo for T {}
+type Backend = WebSocketStream<Box<dyn BackendIo>>;
+// Bound the number of host-side Docker CLI processes, including pending upgrades.
+static GAMEPLAY_PIPES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
 
 fn prune(p: &Platform) -> Result<()> {
     let time = now();
@@ -313,9 +317,40 @@ pub(super) async fn socket(
             .games
             .get(attempt.identity.runtime_id())
             .ok_or_else(|| fault(410, "server ended"))?;
-        let address = p
-            .controller
-            .web_address(attempt.identity.runtime_id(), &instance.attempt)?;
+        ensure!(
+            instance.attempt == attempt.identity.instance_id
+                && instance.phase == crate::store::Phase::Ready,
+            fault(410, "server instance ended")
+        );
+        let mut pipe = None;
+        let stream: Box<dyn BackendIo>;
+        let address;
+        if instance.spec.network == crate::config::NetworkPolicy::Isolated {
+            let permit = GAMEPLAY_PIPES.try_acquire()?;
+            let mut child = crate::docker::Docker {
+                settings: p.config().controller.clone(),
+            }
+            .pipe(
+                attempt.identity.runtime_id(),
+                instance,
+                &state.owner,
+                "gameplay",
+            )
+            .await?;
+            stream = Box::new(tokio::io::join(
+                child.stdout.take().unwrap(),
+                child.stdin.take().unwrap(),
+            ));
+            pipe = Some((child, permit));
+            address = std::net::SocketAddr::from(([127, 0, 0, 1], 8080));
+        } else {
+            address = p
+                .controller
+                .web_address(attempt.identity.runtime_id(), &instance.attempt)?;
+            let tcp = tokio::net::TcpStream::connect(address).await?;
+            tcp.set_nodelay(true)?;
+            stream = Box::new(tcp);
+        }
         // The engine supplies this address; the browser cannot select an upstream,
         // path, forwarding headers, credentials, or a destination outside its game.
         let mut request = format!("ws://{address}{}", connection.path).into_client_request()?;
@@ -334,7 +369,7 @@ pub(super) async fn socket(
             .max_frame_size(Some(connection.max_message_bytes))
             .max_write_buffer_size((connection.max_message_bytes * 2).max(262144));
         let (socket, response) =
-            tokio_tungstenite::connect_async_with_config(request, Some(limits), true).await?;
+            tokio_tungstenite::client_async_with_config(request, stream, Some(limits)).await?;
         let protocol = response
             .headers()
             .get("sec-websocket-protocol")
@@ -346,9 +381,9 @@ pub(super) async fn socket(
                 .is_none_or(|p| connection.protocols.contains(p)),
             fault(502, "backend selected an undeclared WebSocket protocol")
         );
-        Ok::<_, anyhow::Error>((socket, protocol))
+        Ok::<_, anyhow::Error>((socket, protocol, pipe))
     };
-    let (upstream, protocol) = match timeout(Duration::from_secs(10), upstream).await {
+    let (upstream, protocol, pipe) = match timeout(Duration::from_secs(10), upstream).await {
         Ok(Ok(upstream)) => upstream,
         _ => {
             let reason = p
@@ -411,6 +446,7 @@ pub(super) async fn socket(
             if let Err(code) = proxy(client, upstream, &p, &h, &attempt).await {
                 guard.fail(code);
             }
+            drop(pipe);
             drop(guard);
         })
         .into_response())

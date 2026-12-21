@@ -30,6 +30,7 @@ impl ExecutableWorker {
                 && image["Architecture"] == "amd64"
                 && image["Os"] == "linux"
                 && config["Labels"]["org.infuser.base.executable"] == "1"
+                && config["Labels"]["org.infuser.base.session-pipes"] == "1"
                 && config["Entrypoint"] == json!(["/infuser-guard"])
                 && config["Healthcheck"]["Test"] == json!(["CMD", "/infuser-guard", "probe"])
                 && config["User"] == "1000:1000"
