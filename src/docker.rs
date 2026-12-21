@@ -1,4 +1,7 @@
-use crate::{config::Settings, store::Instance};
+use crate::{
+    config::{NetworkPolicy, Settings},
+    store::Instance,
+};
 use anyhow::{Context, Result, bail, ensure};
 use async_trait::async_trait;
 use serde_json::Value;
@@ -60,12 +63,23 @@ pub struct Docker {
 }
 
 impl Docker {
+    fn command(&self) -> Command {
+        let mut command = Command::new("docker");
+        command
+            .arg("--host")
+            .arg(format!("unix://{}", self.settings.docker_socket.display()))
+            .kill_on_drop(true);
+        command
+    }
+
     async fn run(&self, args: &[String], seconds: u64) -> Result<String> {
+        let mut command = self.command();
+        if args.windows(2).any(|pair| pair == ["--network", "none"]) {
+            command.env("DOCKER_CONFIG", "/proc/self/infuser-empty");
+        }
         let output = tokio::time::timeout(
             Duration::from_secs(seconds),
-            Command::new("docker")
-                .arg("--host")
-                .arg(format!("unix://{}", self.settings.docker_socket.display()))
+            command
                 .args(args)
                 .stdin(Stdio::null())
                 .kill_on_drop(true)
@@ -167,10 +181,29 @@ impl Docker {
         let image = images
             .first()
             .context("missing game image; stage it before launching")?;
-        ensure!(
-            image["Config"]["Labels"][crate::server_package::EXECUTABLE_LABEL].is_null(),
-            "managed executable images require an isolated runtime"
-        );
+        let isolated = instance.spec.network == NetworkPolicy::Isolated;
+        let labels = &image["Config"]["Labels"];
+        if isolated {
+            ensure!(
+                crate::server_package::local_image_id(&instance.spec.image)
+                    && image["Id"] == instance.spec.image
+                    && labels[crate::server_package::EXECUTABLE_LABEL] == "1"
+                    && labels["org.infuser.base.session-pipes"] == "1"
+                    && image["Config"]["Entrypoint"] == serde_json::json!(["/infuser-guard"])
+                    && image["Config"]["Healthcheck"]["Test"]
+                        == serde_json::json!(["CMD", "/infuser-guard", "probe"])
+                    && instance.spec.web
+                    && !instance.spec.persistent
+                    && instance.spec.container_port == 8080
+                    && instance.spec.user == "1000:1000",
+                "invalid isolated game image"
+            );
+        } else {
+            ensure!(
+                labels[crate::server_package::EXECUTABLE_LABEL].is_null(),
+                "managed executable images require an isolated runtime"
+            );
+        }
         let architecture = match info["Architecture"].as_str().unwrap_or("") {
             "aarch64" => "arm64",
             "x86_64" => "amd64",
@@ -193,6 +226,9 @@ impl Docker {
                 .is_none_or(|v| v.is_empty()),
             "image VOLUME declarations are unsupported; use persistent=true"
         );
+        if isolated {
+            return Ok(());
+        }
         if let Some(network) = self.object("network", &instance.name).await? {
             Self::owned(&network, "network", owner, id, Some(&instance.attempt))?;
             ensure!(
@@ -246,13 +282,14 @@ impl Docker {
 
     pub fn create_args(&self, id: &str, i: &Instance, owner: &str) -> Vec<String> {
         let g = &i.spec;
+        let isolated = g.network == NetworkPolicy::Isolated;
         let mut args: Vec<String> = [
             "container",
             "create",
             "--name",
             &i.name,
             "--network",
-            &i.name,
+            if isolated { "none" } else { &i.name },
             "--read-only",
             "--init",
             "--cap-drop",
@@ -310,7 +347,7 @@ impl Docker {
         } else {
             self.settings.publish_ip.to_string()
         };
-        if g.network != crate::config::NetworkPolicy::Internal {
+        if g.network == NetworkPolicy::Internet {
             for protocol in &g.protocols {
                 args.extend([
                     "--publish".into(),
@@ -324,8 +361,9 @@ impl Docker {
                 format!("type=volume,source=infuser-{owner}-{id}-data,target=/data"),
             ]);
         }
-        if let Ok(token) =
-            std::fs::read_to_string(self.settings.state_dir.join("server-keys").join(id))
+        if !isolated
+            && let Ok(token) =
+                std::fs::read_to_string(self.settings.state_dir.join("server-keys").join(id))
         {
             args.extend([
                 "--env".into(),
@@ -356,12 +394,58 @@ impl Docker {
                     "--env".into(),
                     format!("INFUSER_INSTANCE_TOKEN={token}"),
                     "--env".into(),
-                    format!("INFUSER_API_URL=https://{}", self.settings.domain),
+                    if isolated {
+                        "INFUSER_API_URL=http://127.0.0.1:7777".into()
+                    } else {
+                        format!("INFUSER_API_URL=https://{}", self.settings.domain)
+                    },
                 ]);
             }
         }
         args.push(g.image.clone());
         args
+    }
+
+    fn check_container(v: &Value, i: &Instance, owner: &str, id: &str) -> Result<()> {
+        Self::owned(v, "container", owner, id, Some(&i.attempt))?;
+        if i.spec.network == NetworkPolicy::Isolated {
+            ensure!(
+                v["Image"] == i.spec.image
+                    && v["HostConfig"]["NetworkMode"] == "none"
+                    && v["Config"]["Labels"][crate::server_package::EXECUTABLE_LABEL] == "1"
+                    && v["Config"]["Labels"]["org.infuser.base.session-pipes"] == "1",
+                "isolated instance mismatch"
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn pipe(
+        &self,
+        id: &str,
+        i: &Instance,
+        owner: &str,
+        mode: &str,
+    ) -> Result<tokio::process::Child> {
+        ensure!(
+            i.spec.network == NetworkPolicy::Isolated && matches!(mode, "api" | "gameplay"),
+            "invalid session pipe"
+        );
+        let v = self
+            .object("container", &i.name)
+            .await?
+            .context("missing server")?;
+        Self::check_container(&v, i, owner, id)?;
+        ensure!(v["State"]["Running"] == true, "server stopped");
+        let container = v["Id"].as_str().context("missing container ID")?;
+        Ok(self
+            .command()
+            .env("DOCKER_CONFIG", "/proc/self/infuser-empty")
+            .args(["exec", "-i", container, "/infuser-guard", mode])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?)
     }
 
     fn status(value: Option<Value>) -> Health {
@@ -467,13 +551,9 @@ impl Engine for Docker {
     }
 
     async fn ensure(&self, id: &str, i: &Instance, owner: &str) -> Result<Health> {
-        ensure!(
-            i.spec.network != crate::config::NetworkPolicy::Isolated,
-            "isolated server requires an executable-capable host"
-        );
         let mut object = self.object("container", &i.name).await?;
         if let Some(v) = &object {
-            Self::owned(v, "container", owner, id, Some(&i.attempt))?;
+            Self::check_container(v, i, owner, id)?;
         } else {
             self.prepare(id, i, owner).await?;
             let mut args = self.create_args(id, i, owner);
@@ -497,6 +577,13 @@ impl Engine for Docker {
                     ],
                 );
             }
+            if i.spec.network == NetworkPolicy::Isolated {
+                ensure!(
+                    args.iter()
+                        .any(|a| a.starts_with("INFUSER_INSTANCE_TOKEN=")),
+                    "missing scoped credentials"
+                );
+            }
             self.run(&args, 20).await?;
             object = self.object("container", &i.name).await?;
         }
@@ -510,12 +597,9 @@ impl Engine for Docker {
     }
 
     async fn health(&self, i: &Instance, owner: &str, id: &str) -> Result<Health> {
-        if i.spec.network == crate::config::NetworkPolicy::Isolated {
-            return Ok(Health::Failed);
-        }
         let v = self.object("container", &i.name).await?;
         if let Some(v) = &v {
-            Self::owned(v, "container", owner, id, Some(&i.attempt))?;
+            Self::check_container(v, i, owner, id)?;
         }
         Ok(Self::status(v))
     }

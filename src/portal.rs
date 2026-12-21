@@ -42,6 +42,8 @@ pub use client::version as client_version;
 mod conditional;
 mod connections;
 mod dedicated;
+mod isolated;
+pub use isolated::SessionLinks;
 mod device_settings;
 mod feedback;
 mod games;
@@ -884,7 +886,7 @@ pub fn router(platform: Platform) -> Router {
             platform.clone(),
             publication::admit,
         ));
-    Router::new()
+    let routes=Router::new()
         .merge(publishing)
         .merge(native::routes())
         .merge(groups::routes())
@@ -1029,10 +1031,7 @@ pub fn router(platform: Platform) -> Router {
         )
         .route("/api/admin/credentials/{id}", delete(revoke))
         .route("/api/server/verify", post(verify_ticket))
-        .route("/api/server/v1/register", post(dedicated::register).layer(DefaultBodyLimit::max(1024)))
-        .route("/api/server/v1/sessions", put(dedicated::report).layer(DefaultBodyLimit::max(131072)))
-        .route("/api/server/v1/connections/{connection}/admission", post(dedicated::admission).layer(DefaultBodyLimit::max(8192)))
-        .route("/api/server/v1/control", get(dedicated::control))
+        .merge(isolated::routes())
         .route("/_infuser/session", post(exchange))
         .route("/_infuser/launch", get(|| async { ([("Cache-Control","no-store"),("Referrer-Policy","no-referrer"),("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")],Html(include_str!("../web/game-launch.html"))) }))
         .route("/_infuser/context", get(context))
@@ -1070,7 +1069,11 @@ pub fn router(platform: Platform) -> Router {
         )
         .fallback(game_file)
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
-        .layer(axum::middleware::from_fn_with_state(platform.clone(),telemetry::observe)).layer(axum::middleware::from_fn_with_state(platform.clone(),session_auth))
+        .layer(axum::middleware::from_fn_with_state(platform.clone(),telemetry::observe)).layer(axum::middleware::from_fn_with_state(platform.clone(),session_auth));
+    with_deployment_gates(routes, platform)
+}
+fn with_deployment_gates(routes: Router<Platform>, platform: Platform) -> Router {
+    routes
         .layer(axum::middleware::from_fn_with_state(
             platform.controller.maintenance.clone(),
             crate::maintenance::admission,

@@ -40,7 +40,17 @@ describe these container settings.
 The snapshot lists runnable images in `images` and the exact base digests
 referenced by sealed inputs and retained artifacts in `recipe_bases`.
 Restore the image archive and re-stage required bases separately. Keep the
-reader that understands every stored recipe when rolling back. This reader
-recognizes executable jobs but cannot start or accept them. Queued work with
+reader that understands every stored recipe when rolling back. This build can run packaged executable images with the session pipe guard.
+Production startup still leaves new executable jobs disabled. Queued work with
 an unavailable recipe stays sealed and reports `blocked` in the job response.
 Other available recipes can run and host maintenance can proceed.
+
+Executable containers run with Docker networking disabled, no host port
+and no legacy server credential. Inside the container, use the supplied
+`INFUSER_API_URL` for registration, reporting, control and admission. The
+loopback gateway accepts one HTTP/1 request per connection with a bearer
+token and a known content length. Retry registration during startup while
+the controller attaches the gateway. The signed connection issuer remains
+the public HTTPS origin. A separate pipe connects the WebSocket proxy to
+port 8080 inside the same container. The host allows up to 32 simultaneous
+executable gameplay pipes, including connections awaiting admission.

@@ -52,6 +52,7 @@ impl Platform {
             Err(error) => return Err(error),
         };
         if state["state"] == "ready"
+            && !state["endpoint"].is_null()
             && self
                 .controller
                 .snapshot()

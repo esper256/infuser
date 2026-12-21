@@ -91,6 +91,8 @@ fn probe() -> Option<()> {
 fn run() -> Option<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd] if cmd == "api" => session_api(),
+        [cmd] if cmd == "gameplay" => gameplay(),
         [cmd] if cmd == "probe" => probe(),
         [cmd] if cmd == "check" => confined(64, 250),
         [entry] if entry.starts_with("/app/") => {
@@ -110,4 +112,118 @@ fn main() -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+// Both bridges run via docker exec, with pipes separate from server logs.
+// Neither accepts a destination from the caller.
+fn gameplay() -> Option<()> {
+    use std::io;
+    let mut socket = TcpStream::connect(("127.0.0.1", 8080)).ok()?;
+    socket.set_nodelay(true).ok()?;
+    let mut write = socket.try_clone().ok()?;
+    std::thread::spawn(move || {
+        let _ = io::copy(&mut io::stdin().lock(), &mut write);
+        let _ = write.shutdown(std::net::Shutdown::Both);
+    });
+    // Avoid line buffering in stdout during quiet turns.
+    let mut buf = [0u8; 16384];
+    let mut out = io::stdout().lock();
+    loop {
+        let n = socket.read(&mut buf).ok()?;
+        if n == 0 {
+            return Some(());
+        }
+        out.write_all(&buf[..n]).ok()?;
+        out.flush().ok()?;
+    }
+}
+
+// Local HTTP supports one JSON request per connection, with a known length.
+// Only method, target, authorization and body cross the process boundary.
+fn request(socket: &mut TcpStream) -> Option<Vec<u8>> {
+    use std::io::{BufRead, BufReader};
+    socket.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    socket
+        .set_write_timeout(Some(Duration::from_secs(2)))
+        .ok()?;
+    let mut reader = BufReader::new(socket);
+    let mut headers = Vec::new();
+    while !headers.ends_with(b"\r\n\r\n") {
+        let remaining = 8192usize.checked_sub(headers.len())?;
+        if reader
+            .by_ref()
+            .take(remaining as u64)
+            .read_until(b'\n', &mut headers)
+            .ok()?
+            == 0
+        {
+            return None;
+        }
+    }
+    let mut lines = std::str::from_utf8(&headers).ok()?.lines();
+    let mut parts = lines.next()?.split(' ');
+    let method = parts.next()?;
+    let path = parts.next()?;
+    let mut auth = None;
+    let mut len = None;
+    for line in lines.filter(|s| !s.is_empty()) {
+        let (k, v) = line.split_once(':')?;
+        if k.eq_ignore_ascii_case("authorization") {
+            if auth.replace(v.trim()).is_some() {
+                return None;
+            }
+        } else if k.eq_ignore_ascii_case("content-length") {
+            if len.replace(v.trim().parse::<usize>().ok()?).is_some() {
+                return None;
+            }
+        } else if k.eq_ignore_ascii_case("transfer-encoding") {
+            return None;
+        }
+    }
+    let len = len.unwrap_or(0);
+    if len > 131072 {
+        return None;
+    }
+    let mut frame = format!("{method}\n{path}\n{}\n", auth?).into_bytes();
+    let start = frame.len();
+    frame.resize(start + len, 0);
+    reader.read_exact(&mut frame[start..]).ok()?;
+    Some(frame)
+}
+
+fn session_api() -> Option<()> {
+    use std::io;
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 7777)).ok()?;
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    // A coordinator restart closes stdin even if nobody is making API calls.
+    std::thread::spawn(move || {
+        let mut input = io::stdin().lock();
+        loop {
+            let mut header = [0u8; 4];
+            if input.read_exact(&mut header).is_err() {
+                break;
+            }
+            let len = u32::from_be_bytes(header) as usize;
+            if len > 262144 {
+                break;
+            }
+            let mut response = vec![0; len];
+            if input.read_exact(&mut response).is_err() || tx.send(response).is_err() {
+                break;
+            }
+        }
+        std::process::exit(0);
+    });
+    let mut out = io::stdout().lock();
+    for socket in listener.incoming() {
+        let mut socket = socket.ok()?;
+        if let Some(frame) = request(&mut socket) {
+            out.write_all(&(frame.len() as u32).to_be_bytes()).ok()?;
+            out.write_all(&frame).ok()?;
+            out.flush().ok()?;
+            let response = rx.recv_timeout(Duration::from_secs(5)).ok()?;
+            let _ = socket.write_all(&response);
+        }
+    }
+    None
 }

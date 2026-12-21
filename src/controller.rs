@@ -271,7 +271,9 @@ impl Controller {
     }
 
     fn view(&self, id: &str, i: &Instance, time: u64) -> Value {
-        let endpoint = if i.phase == Phase::Ready {
+        let endpoint = if i.phase == Phase::Ready
+            && i.spec.network != crate::config::NetworkPolicy::Isolated
+        {
             if i.spec.web {
                 json!({"url": format!("https://{id}-server.{}", self.config.controller.domain)})
             } else {
@@ -310,9 +312,6 @@ impl Controller {
                 .games
                 .get_mut(id)
                 .ok_or_else(|| fault(404, "unknown app"))?;
-            if i.spec.network == crate::config::NetworkPolicy::Isolated {
-                return Err(fault(503, "this build needs an executable-capable host"));
-            }
             if i.phase == Phase::Stopping {
                 return Err(fault(409, "app is stopping; retry shortly"));
             }
@@ -657,7 +656,10 @@ async fn operate(
         _ => unreachable!(),
     };
     let mut address = None;
-    if matches!(result, Ok(Health::Ready)) && instance.spec.web {
+    if matches!(result, Ok(Health::Ready))
+        && instance.spec.web
+        && instance.spec.network != crate::config::NetworkPolicy::Isolated
+    {
         match engine.web_address(&id, &instance, &owner).await {
             Ok(value) => address = Some(value),
             Err(error) => result = Err(error),
