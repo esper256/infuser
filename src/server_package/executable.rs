@@ -12,38 +12,82 @@ use std::{
 };
 
 pub const VERSION: u32 = 1;
-pub const PLATFORM: &str = "linux-x86_64";
 pub const ABI: &str = "static-elf";
 
-pub fn capability() -> Value {
-    json!({"runtime":"executable","version":VERSION,"platform":PLATFORM,"abi":ABI,
+// A publisher can prepare either target. Only a native worker may advertise it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Target {
+    pub platform: &'static str,
+    pub(crate) docker_arch: &'static str,
+    machine: u16,
+}
+
+pub const ARM64: Target = Target {
+    platform: "linux-arm64",
+    docker_arch: "arm64",
+    machine: 183,
+};
+pub const X86_64: Target = Target {
+    platform: "linux-x86_64",
+    docker_arch: "amd64",
+    machine: 62,
+};
+
+impl Target {
+    pub fn host() -> Result<Self> {
+        match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("linux", "aarch64") => Ok(ARM64),
+            ("linux", "x86_64") => Ok(X86_64),
+            _ => anyhow::bail!("executable hosting requires Linux ARM64 or x86-64"),
+        }
+    }
+
+    pub fn check_recipe(self, recipe: &Recipe) -> Result<()> {
+        ensure!(
+            check_recipe(recipe)? == self,
+            "This Infuser requires server.platform {}",
+            self.platform
+        );
+        Ok(())
+    }
+
+    pub fn capability(self) -> Value {
+        json!({"runtime":"executable","version":VERSION,"platform":self.platform,"abi":ABI,
         "max_entry_bytes":SOURCE_BYTES,"max_file_bytes":SOURCE_FILE_BYTES,
         "max_source_bytes":SOURCE_BYTES,"max_files":FILE_COUNT,"port":8080})
+    }
 }
 
 pub fn require_host(recipe: &Recipe, recipes: &[Value]) -> Result<()> {
-    check_recipe(recipe)?;
-    let required = capability();
+    let target = check_recipe(recipe)?;
+    let required = target.capability();
+    let offered = recipes
+        .iter()
+        .find(|r| r["runtime"] == "executable")
+        .and_then(|r| r["platform"].as_str())
+        .unwrap_or("none");
     ensure!(
         recipes.iter().any(|r| required
             .as_object()
             .unwrap()
             .iter()
             .all(|(k, v)| r[k] == *v)),
-        "This Infuser does not offer executable recipe v{VERSION} ({PLATFORM}, {ABI}). No build was created."
+        "This Infuser does not offer executable recipe v{VERSION} ({}, {ABI}). Advertised executable platform: {offered}. No build was created.",
+        target.platform
     );
     Ok(())
 }
 
-pub fn check_recipe(recipe: &Recipe) -> Result<()> {
+fn check_recipe(recipe: &Recipe) -> Result<Target> {
     ensure!(
-        recipe.runtime == "executable"
-            && recipe.node_major.is_none()
-            && recipe.platform.as_deref() == Some(PLATFORM),
-        "Use runtime executable and platform {PLATFORM} without node_major"
+        recipe.runtime == "executable" && recipe.node_major.is_none(),
+        "Use runtime executable without node_major"
     );
     ensure!(valid_path(&recipe.entry), "invalid executable entry path");
-    Ok(())
+    [ARM64, X86_64]
+        .into_iter()
+        .find(|target| recipe.platform.as_deref() == Some(target.platform))
+        .context("Use server.platform linux-arm64 or linux-x86_64")
 }
 
 /// A canonicalized path alone would silently follow a symlink to another export.
@@ -120,7 +164,7 @@ pub struct Inventory {
 
 impl Inventory {
     pub fn scan(recipe: &Recipe, root: &Path) -> Result<Self> {
-        check_recipe(recipe)?;
+        let target = check_recipe(recipe)?;
         ensure!(
             root.symlink_metadata()?.is_dir(),
             "expected a private server folder"
@@ -179,7 +223,7 @@ impl Inventory {
             "missing server entry {}",
             recipe.entry
         );
-        check_elf(&root.join(&recipe.entry))?;
+        check_elf(&root.join(&recipe.entry), target)?;
         for path in files.sizes.keys() {
             files
                 .sha256
@@ -241,7 +285,7 @@ impl Inventory {
 
 // Read only bounded ELF64 program headers and dynamic tags. Static PIE may
 // carry relocations in PT_DYNAMIC without needing a loader or shared objects.
-pub fn check_elf(path: &Path) -> Result<()> {
+pub fn check_elf(path: &Path, target: Target) -> Result<()> {
     let mut file = fs::File::open(path)?;
     let size = file.metadata()?.len();
     let mut header = [0u8; 64];
@@ -253,11 +297,12 @@ pub fn check_elf(path: &Path) -> Result<()> {
         &header[..7] == b"\x7fELF\x02\x01\x01"
             && matches!(header[7], 0 | 3)
             && matches!(u16_at(16), 2 | 3)
-            && u16_at(18) == 62
+            && u16_at(18) == target.machine
             && header[20..24] == [1, 0, 0, 0]
             && u16_at(52) == 64
             && u16_at(54) == 56,
-        "expected a static Linux x86-64 executable"
+        "expected a static {} executable",
+        target.platform
     );
     let entry = word(&header, 24);
     let table = word(&header, 32);

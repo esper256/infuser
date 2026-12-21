@@ -83,7 +83,7 @@ try {
     server_start:'on_demand',sessions:{policy:'multiple',max_players_per_session:2},
     sdk:{major:1,api_major:1,required_capabilities:['identity.v1','runtime_sessions.v1','connections.websocket.v1','sessions.v1']},
     multiplayer:{mode:'dedicated',transport:'websocket',max_players:2,join_policy:'anytime'},
-    server:{runtime:'executable',platform:'linux-x86_64',dir:'server',entry:'bin/duel',health_path:'/ready'}
+    server:{runtime:'executable',platform:process.arch==='arm64'?'linux-arm64':'linux-x86_64',dir:'server',entry:'bin/duel',health_path:'/ready'}
   }));
   refused([],/explicit --executable-server/);
   refused([flag,'--node-server'],/alone/);

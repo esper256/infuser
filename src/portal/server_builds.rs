@@ -11,8 +11,8 @@ pub(super) fn capabilities(p: &Platform) -> Value {
     if let Some(settings) = &p.config().controller.node_packaging {
         recipes.push(json!({"runtime":"node","node_majors":settings.images.keys().filter_map(|v| v.parse::<u16>().ok()).collect::<Vec<_>>(),"lockfile_versions":[2,3],"install_scripts":false,"entry_extensions":["js","mjs","cjs"],"port":8080}));
     }
-    if p.executable.is_some() {
-        recipes.push(executable::capability());
+    if let Some(worker) = &p.executable {
+        recipes.push(worker.target.capability());
     }
     if recipes.is_empty() {
         return json!({"version":1,"enabled":false});

@@ -6,20 +6,20 @@ Higher wins, except that 1 beats 5. Most wins after three rounds takes the table
 
 ## Run from a clean checkout
 
-Use Linux x86-64, GCC, a trusted Infuser checkout, an isolated development
+Use Linux ARM64 or x86-64, GCC, a trusted Infuser checkout, an isolated development
 Docker daemon with cgroup limits and Rust 1.89 or newer. From the repo root,
 prepare the targets, publisher, trusted base and game. The first build needs
 access to the Rust dependencies. Play is local.
 
 ```sh
-rustup target add x86_64-unknown-linux-musl wasm32-unknown-unknown
+rustup target add "$(uname -m)-unknown-linux-musl" wasm32-unknown-unknown
 cargo build --locked --bin infuser
 INFUSER_EXECUTABLE_BASE=$(bash deploy/executable-base/build.sh)
 export INFUSER_EXECUTABLE_BASE
 bash examples/sun-vault/build.sh
-target/debug/infuser validate-game examples/sun-vault/infuser.game.json
-target/debug/infuser sdk check examples/sun-vault --offline
-target/debug/infuser sdk sandbox examples/sun-vault --executable-server
+target/debug/infuser validate-game examples/sun-vault/dist/infuser.game.json
+target/debug/infuser sdk check examples/sun-vault/dist --offline
+target/debug/infuser sdk sandbox examples/sun-vault/dist --executable-server
 ```
 
 Open the printed URL and launch River and Sky. Edit a deck or try **Solo
@@ -47,13 +47,28 @@ and run `node tests/sun_vault_journey.mjs` in the same shell.
 
 ## Publish your own copy
 
-Change the title and adapt the rules, then rebuild both exports. On a host
+Check [the destination platform](../../docs/dedicated-sessions.md#deploy-a-dedicated-server)
+first. Edit the title in `infuser.game.json` and adapt the rules. Rerun
+`bash examples/sun-vault/build.sh` on matching Linux hardware. The script
+stages the game in `dist/` with the correct `server.platform` for the build.
+
+To target ARM64 from x86-64 Linux with a working AArch64 C cross-compiler,
+use the following build instead. Run the executable sandbox on ARM64.
+
+```sh
+rustup target add aarch64-unknown-linux-musl wasm32-unknown-unknown
+CC_aarch64_unknown_linux_musl=aarch64-linux-gnu-gcc \
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+SERVER_ARCH=aarch64 bash examples/sun-vault/build.sh
+```
+
+On a host
 advertising both `managed_sessions` in `sdk_contract.eligibility.supported`
 and the matching executable recipe, publish the whole project in
 one operation with your own credentials.
 
 ```sh
-target/debug/infuser publish .local/GAME.credentials.json examples/sun-vault
+target/debug/infuser publish .local/GAME.credentials.json examples/sun-vault/dist
 ```
 
 The publisher checks host support before creating a draft. Keep the private

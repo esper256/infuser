@@ -201,7 +201,7 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
                             json!("web_v1");
                     } else if mode == 9 {
                         caps["server_packaging"]["recipes"] =
-                            json!([infuser::server_package::executable::capability()]);
+                            json!([infuser::server_package::executable::ARM64.capability()]);
                     } else if mode == 8 {
                         caps["sdk_contract"]["required_target"] = json!(1);
                         // Older require hosts predate the versioned eligibility field.
@@ -545,6 +545,11 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
         "an unsupported host must not get a draft"
     );
     advertised_limits.store(9, std::sync::atomic::Ordering::Release);
+    let mismatch = cli(root, &publish, None).await?;
+    assert!(!mismatch.status.success());
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("linux-arm64"));
+    assert_eq!(db.read()?.builds.len(), before);
+    settings["server"]["platform"] = json!("linux-arm64");
     settings["server"]["dir"] = json!("web export/assets");
     std::fs::write(&settings_path, serde_json::to_vec(&settings)?)?;
     let overlapping = cli(root, &publish, None).await?;

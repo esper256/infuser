@@ -15,13 +15,13 @@ concurrency:
 jobs:
   checks:
     name: ${{ matrix.check }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.check == 'arm64-hosting' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
-        check: [fast-tests, formatting, clippy, turn-crate, server-adapters]
+        check: [arm64-hosting, fast-tests, formatting, clippy, turn-crate, server-adapters]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,8 +49,8 @@ jobs:
             cargo build --locked --example echo --target x86_64-unknown-linux-musl
           )
           node tests/session_adapters.mjs
-      - name: Install Chromium for the Groups journey
-        if: matrix.check == 'fast-tests'
+      - name: Install Chromium for browser journeys
+        if: matrix.check == 'fast-tests' || matrix.check == 'arm64-hosting'
         run: |
           npm ci --prefix services/peerjs
           services/peerjs/node_modules/.bin/playwright install --with-deps chromium
@@ -60,14 +60,18 @@ jobs:
           INFUSER_GROUP_BROWSER_NODE: node
           INFUSER_GAME_CHAT_BROWSER_NODE: node
         run: cargo test --locked
+      - name: Check ARM64 publisher and executable contracts
+        if: matrix.check == 'arm64-hosting'
+        run: cargo test --locked --test executable_bundle --test publisher_journey
       - name: Check isolated executable assembly
-        if: matrix.check == 'fast-tests'
+        if: matrix.check == 'fast-tests' || matrix.check == 'arm64-hosting'
         run: |
-          rustup target add x86_64-unknown-linux-musl
+          rustup target add "$(uname -m)-unknown-linux-musl"
           bash tests/executable_worker.sh
       - name: Play two Sun Vault tables in isolated Docker
-        if: matrix.check == 'fast-tests'
+        if: matrix.check == 'fast-tests' || matrix.check == 'arm64-hosting'
         env:
+          CC_aarch64_unknown_linux_musl: gcc
           CC_x86_64_unknown_linux_musl: gcc
         run: |
           rustup target add wasm32-unknown-unknown
@@ -75,8 +79,8 @@ jobs:
           (
             cd examples/sun-vault
             cargo fmt --all -- --check
-            cargo test --locked --release --target x86_64-unknown-linux-musl
-            cargo clippy --locked --release --target x86_64-unknown-linux-musl --all-targets -- -D warnings
+            cargo test --locked --release --target "$(uname -m)-unknown-linux-musl"
+            cargo clippy --locked --release --target "$(uname -m)-unknown-linux-musl" --all-targets -- -D warnings
           )
           INFUSER_EXECUTABLE_BASE=$(bash deploy/executable-base/build.sh)
           export INFUSER_EXECUTABLE_BASE

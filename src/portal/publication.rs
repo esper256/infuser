@@ -548,15 +548,17 @@ pub(super) async fn create_build(
     );
     if let Some(recipe) = &body.server_recipe {
         if recipe.runtime == "executable" {
-            ensure!(
-                p.executable.is_some(),
-                fault(422, "executable packaging is unavailable")
-            );
+            let worker = p
+                .executable
+                .as_ref()
+                .ok_or_else(|| fault(422, "executable packaging is unavailable"))?;
             ensure!(
                 body.manifest.dedicated_sessions(),
                 fault(422, "executable servers require managed WebSocket sessions")
             );
-            crate::server_package::executable::check_recipe(recipe)
+            worker
+                .target
+                .check_recipe(recipe)
                 .and_then(|_| recipe.validate_limits(p.config()))
         } else {
             recipe.validate(p.config())

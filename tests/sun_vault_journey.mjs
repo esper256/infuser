@@ -9,7 +9,7 @@ const {chromium}=await import(process.env.INFUSER_PLAYWRIGHT || '../services/pee
 const browser=await chromium.launch({executablePath:process.env.INFUSER_CHROMIUM,
   args:['--no-proxy-server','--host-resolver-rules=MAP *.localhost 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
 const child=spawn(process.env.INFUSER_PUBLISHER_BIN || 'target/debug/infuser',
-  ['sdk','sandbox','examples/sun-vault','--executable-server'],{stdio:['ignore','pipe','inherit']});
+  ['sdk','sandbox','examples/sun-vault/dist','--executable-server'],{stdio:['ignore','pipe','inherit']});
 const exited=once(child,'exit');
 const errors=[];
 try {

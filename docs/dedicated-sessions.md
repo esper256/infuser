@@ -17,6 +17,44 @@ Check that the installation advertises both `sessions.v1` and
 keep working. Other transports need their own adapter; this is not Socket.IO,
 WebRTC, raw TCP or UDP support.
 
+## Deploy a dedicated server
+
+Choose the build for the **Infuser host**. Players can use any supported
+browser. The computer running the publisher can also have a different CPU.
+
+1. [Fetch publisher capabilities](publishing-http.md#prepare-the-existing-game)
+   with the game's credentials. Check the actual recipes before building.
+
+   ```sh
+   jq '.server_packaging.recipes[]?' .local/capabilities.json
+   ```
+
+   For a compiled server, look for `runtime: "executable"`, `version: 1`,
+   `abi: "static-elf"` and the matching platform below. An installation
+   can offer [Node](engines/node-server.md) alone. If the required recipe is
+   missing, ask the operator to [enable hosting](server-packaging-operations.md#opt-in-to-linux-executable-hosting)
+   before publishing.
+
+   | Advertised platform | Static Linux binary | Rust build target |
+   | --- | --- | --- |
+   | `linux-arm64` | ARM64 (AArch64) | `aarch64-unknown-linux-musl` |
+   | `linux-x86_64` | x86-64 (AMD64) | `x86_64-unknown-linux-musl` |
+
+2. Build one static server for that platform in any language. Put it in
+   a private directory alongside the browser export. Copy the advertised
+   platform into `server.platform` in [the game settings](../examples/sun-vault/infuser.game.json).
+   Set `server.entry` relative to `server.dir`. Keep the browser client in
+   `web_dir` and declare managed sessions as described below.
+3. Test on matching Linux hardware with the [executable sandbox](sdk/sandbox.md#run-an-executable-server).
+   The server must answer its HTTP health check without credentials and
+   register and report sessions during play. [Sun Vault](../examples/sun-vault/README.md)
+   includes both exports and the commands to build and play them.
+4. From the game project run `infuser publish .local/GAME.credentials.json .`.
+   The CLI checks the recipe and binary, uploads both exports and waits for
+   packaging. Start multiplayer and join from a second profile to verify
+   registration and play. Check [server diagnostics](server-diagnostics.md)
+   if a healthy build fails to start.
+
 ## Two pairs of players, one server
 
 Infuser runs one server per game deployment in a Library. Rooms share its CPU,

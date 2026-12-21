@@ -8,13 +8,11 @@ use std::os::unix::fs::PermissionsExt;
 pub struct ExecutableWorker {
     docker: DockerWorker,
     base: String,
+    pub(crate) target: executable::Target,
 }
 impl ExecutableWorker {
     pub async fn open(settings: ControllerSettings, base: &str) -> Result<Self> {
-        ensure!(
-            cfg!(all(target_os = "linux", target_arch = "x86_64")),
-            "executable hosting requires Linux x86-64"
-        );
+        let target = executable::Target::host()?;
         ensure!(
             local_image_id(base),
             "pin the executable base by its local sha256 image ID"
@@ -27,7 +25,7 @@ impl ExecutableWorker {
         let config = &image["Config"];
         ensure!(
             image["Id"] == base
-                && image["Architecture"] == "amd64"
+                && image["Architecture"] == target.docker_arch
                 && image["Os"] == "linux"
                 && config["Labels"]["org.infuser.base.executable"] == "1"
                 && config["Labels"]["org.infuser.base.session-pipes"] == "1"
@@ -36,7 +34,8 @@ impl ExecutableWorker {
                 && config["User"] == "1000:1000"
                 && config["Volumes"].is_null()
                 && config["Labels"][EXECUTABLE_LABEL].is_null(),
-            "incompatible executable base"
+            "incompatible executable base for {}",
+            target.platform
         );
         docker.run(&["run","--pull=never","--rm","--read-only","--network","none",
             "--cap-drop","ALL","--security-opt","no-new-privileges:true",
@@ -46,6 +45,7 @@ impl ExecutableWorker {
         Ok(Self {
             docker,
             base: base.into(),
+            target,
         })
     }
     pub fn base(&self) -> &str {
@@ -81,7 +81,7 @@ impl ExecutableWorker {
     ) -> Result<Artifact> {
         let docker = &self.docker;
         let recipe = &job.recipe;
-        executable::check_recipe(recipe)?;
+        self.target.check_recipe(recipe)?;
         let config = Config {
             controller: docker.settings.clone(),
             games: Default::default(),

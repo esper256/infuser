@@ -179,6 +179,11 @@ folder setting, not an API field. Use the game's actual play modes and
 `server_start:"on_demand"` in its manifest. Do not send both a staged image server
 and a source recipe.
 
+For a [compiled server](dedicated-sessions.md#deploy-a-dedicated-server),
+require an advertised executable recipe. Use `runtime: "executable"` with
+its exact `platform` and omit `node_major` and `dir`. Upload the static
+binary at the declared `entry` path in the private server files.
+
 ## Upload and publish
 
 Choose a fresh lowercase slug build ID beginning with a letter, at most 48
@@ -230,8 +235,8 @@ partial build.
 
 For a managed server, also upload each server source file to
 `$BUILD_URL/server/files/$UPLOAD_PATH`, using the same raw-file PUT pattern.
-Keep paths relative to the server source folder. Include package/lock files and
-shared modules; exclude credentials, hidden files and `node_modules`. These files
+Keep paths relative to the private server folder. For Node, include package/lock files and
+shared modules. Exclude credentials, hidden files and `node_modules`. These files
 are private and must not be sent to the public `/files/` endpoint.
 
 POST `$BUILD_URL/server-build` without a body to seal the client/server inputs and
