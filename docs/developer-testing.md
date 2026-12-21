@@ -144,6 +144,18 @@ single-request/background limits for admin diagnostics. Browser task time is
 reported rather than asserted because it depends on the machine. This does not
 profile game tabs, extensions, GPU load or the user's whole computer.
 
+## Portable server exports
+
+Run `cargo test --locked --test executable_bundle --test publisher_journey`
+for the parser, private file inventory and host negotiation checks. To check
+real static Linux x86-64 binaries, pass a path list to the optional test.
+It reads ELF headers without executing the files.
+
+```sh
+INFUSER_STATIC_SERVERS=/path/to/rust-musl:/path/to/static-c \
+  cargo test --locked --test executable_bundle -- --ignored --nocapture
+```
+
 ## Docker and Caddy
 
 `cargo test --locked` runs the fast API lifecycle journeys. To exercise Docker too:

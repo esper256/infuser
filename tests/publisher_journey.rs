@@ -189,13 +189,16 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
                         Body::from(serde_json::to_vec(&connection).unwrap()),
                     )
                 } else if path == "/api/publisher/capabilities" && response.status().is_success() {
-                    if !matches!(mode, 1..=3 | 8) {
+                    if !matches!(mode, 1..=3 | 8 | 9) {
                         return response;
                     }
                     let (mut parts, body) = response.into_parts();
                     let bytes = axum::body::to_bytes(body, 65536).await.unwrap();
                     let mut caps: Value = serde_json::from_slice(&bytes).unwrap();
-                    if mode == 8 {
+                    if mode == 9 {
+                        caps["server_packaging"]["recipes"] =
+                            json!([infuser::server_package::executable::capability()]);
+                    } else if mode == 8 {
                         caps["sdk_contract"]["required_target"] = json!(1);
                         // Older require hosts predate the versioned eligibility field.
                         caps["sdk_contract"]
@@ -517,6 +520,25 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
     settings["server_start"] = json!("on_demand");
     settings["multiplayer"] =
         json!({"mode":"dedicated","transport":"websocket","max_players":8,"join_policy":"anytime"});
+    let before = db.read()?.builds.len();
+    settings["server"] = json!({"runtime":"executable","platform":"linux-x86_64","dir":"game server","entry":"duel"});
+    std::fs::write(&settings_path, serde_json::to_vec(&settings)?)?;
+    let missing = cli(root, &publish, None).await?;
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("executable recipe v1"));
+    assert_eq!(
+        db.read()?.builds.len(),
+        before,
+        "an unsupported host must not get a draft"
+    );
+    advertised_limits.store(9, std::sync::atomic::Ordering::Release);
+    settings["server"]["dir"] = json!("web export/assets");
+    std::fs::write(&settings_path, serde_json::to_vec(&settings)?)?;
+    let overlapping = cli(root, &publish, None).await?;
+    assert!(!overlapping.status.success());
+    assert!(String::from_utf8_lossy(&overlapping.stderr).contains("disjoint"));
+    assert_eq!(db.read()?.builds.len(), before);
+    advertised_limits.store(0, std::sync::atomic::Ordering::Release);
     settings["server"] =
         json!({"runtime":"node","node_major":24,"dir":"game server","entry":"server.js"});
     std::fs::write(

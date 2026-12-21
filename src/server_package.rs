@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+pub mod executable;
 pub mod worker;
 pub const EXECUTABLE_LABEL: &str = "org.infuser.package.executable";
 pub const RECIPE_VERSION: u32 = 1;
