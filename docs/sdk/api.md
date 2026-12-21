@@ -176,6 +176,10 @@ only when the achievement still means the same thing. Removing an ID from a
 live release retires it. A new build cannot reuse it, even after pruning.
 Rolling back to a previously live build restores its original IDs.
 
+When a dedicated server resolves the round, it can
+[credit the player directly](../dedicated-sessions.md#credit-a-player-after-a-disconnect)
+even if their browser has disconnected.
+
 Save progress first. Check `sdk.supports('achievements.v1')` and
 `sdk.supports('bests.v1')` independently. For example, after a confirmed
 save, call `void sdk.achievements.reportEarned(['first_lantern'])` or

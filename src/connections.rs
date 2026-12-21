@@ -142,6 +142,7 @@ pub struct Attempt {
     pub updated: u64,
     pub session: Option<crate::dedicated::Session>,
     pub admission: Option<String>,
+    pub result_until: Option<u64>,
     pub claim_hash: Option<String>,
 }
 #[derive(Default)]
@@ -265,6 +266,7 @@ mod tests {
                 updated: 100,
                 session: None,
                 admission: None,
+                result_until: None,
                 claim_hash: None,
             },
         )?;
@@ -286,6 +288,7 @@ mod tests {
                 updated: 100,
                 session: None,
                 admission: None,
+                result_until: None,
                 claim_hash: None,
             },
         )?;

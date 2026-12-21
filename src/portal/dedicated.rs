@@ -96,6 +96,7 @@ pub(super) async fn register(
     let build = current(&p, &scope)?;
     Ok(reply(
         json!({"token":p.connection_signer.access_token(&scope)?,"expires_at":scope.exp,
+        "results_v1":p.config().controller.sdk_records_enabled() && build.manifest.sdk.as_ref().is_some_and(|s| s.target==Some(1) && !s.features.empty()),
         "recovery_seconds":if build.manifest.recovery(){model::RECOVERY_SECONDS}else{0},
         "scope":scope,"coordinator":p.connection_epoch,"sessions":build.manifest.sessions,
         "connection":build.manifest.server_connection.unwrap_or_default(),"limits":model::capabilities(),
@@ -409,6 +410,50 @@ pub(super) struct Admission {
     session: Option<Session>,
     error: Option<String>,
 }
+pub(super) async fn result(
+    State(p): State<Platform>,
+    Path(id): Path<String>,
+    h: HeaderMap,
+    Json(batch): Json<crate::platform::progress::MatchResult>,
+) -> Answer {
+    let _guard = p.publishing.lock().unwrap();
+    let (scope, _) = authorize(&p, &h)?;
+    let attempts = p.connections.lock().unwrap();
+    let a = attempts
+        .0
+        .get(&id)
+        .filter(|a| {
+            a.identity.runtime_id() == scope.runtime_id()
+                && a.identity.app_id == scope.app_id
+                && a.identity.group_id == scope.group_id
+                && a.identity.instance_id == scope.instance_id
+                && a.identity.build_id == scope.build_id
+        })
+        .ok_or_else(|| fault(404, "unknown connection"))?;
+    ensure!(
+        !a.identity.guest
+            && a.session.is_some()
+            && a.admission.as_deref() == Some("accepted")
+            && (a.state == ConnectionState::Connected
+                || (matches!(a.state, ConnectionState::Closed | ConnectionState::Failed)
+                    && a.result_until.is_some_and(|until| until > now()))),
+        fault(403, "Results unavailable for this seat.")
+    );
+    let connected = a.state == ConnectionState::Connected;
+    let seat = a.identity.clone();
+    drop(attempts);
+    if !connected && let Some(key) = &seat.seat_id {
+        ensure!(
+            super::recovery::holds_connection(&p, key, &id),
+            fault(403, "Seat expired.")
+        );
+    }
+    Ok(reply(p.db.progress(
+        crate::platform::progress::Request::Server { seat: &seat, batch },
+        p.config().controller.sdk_records_enabled(),
+    )?))
+}
+
 pub(super) async fn admission(
     State(p): State<Platform>,
     Path(id): Path<String>,

@@ -276,7 +276,11 @@ export function createInfuserServer({server, sockets, admit, sessions, discovery
       };
       socket.once('close',suspend);
       try {
-        const result = entry.reservation.attach(socket,{identity,resumed,signal:abort.signal});
+        const reportResult = async batch => {
+          if (identity.guest || !registration.results_v1) return {status:'unavailable'};
+          return api('/api/server/v1/connections/'+identity.connection_id+'/result',batch,'PUT');
+        };
+        const result = entry.reservation.attach(socket,{identity,resumed,signal:abort.signal,reportResult});
         if (result?.then) {
           const expired = new Promise((_,reject)=>{
             admissionTimer=setTimeout(()=>{abort.abort();reject(new AdmissionError('admission_rejected'));},4000);

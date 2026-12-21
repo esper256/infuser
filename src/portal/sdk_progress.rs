@@ -18,9 +18,11 @@ fn run(p: Platform, h: HeaderMap, op: Operation) -> Answer {
     let token = game_token(&h)
         .ok_or_else(|| platform::denied(None, 401, platform::LaunchEnd::MissingToken))?;
     Ok(reply(p.db.progress(
-        &hash(token),
-        host(&h),
-        op,
+        crate::platform::progress::Request::Game {
+            token_hash: &hash(token),
+            host: host(&h),
+            op,
+        },
         p.config().controller.sdk_records_enabled(),
     )?))
 }

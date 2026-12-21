@@ -527,6 +527,7 @@ impl Platform {
         self.connections.lock().unwrap().0.insert(
             format!("attempt-{launch_id}"),
             crate::connections::Attempt {
+                result_until: None,
                 claim_hash: None,
                 identity,
                 lease_id: "lease".into(),

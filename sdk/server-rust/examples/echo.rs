@@ -50,6 +50,18 @@ impl Game for Echo {
             return;
         }
         if let Some(output) = &self.seats[&seat.id] {
+            if frame == Frame::Text("round".into()) {
+                let player = output.clone();
+                tokio::spawn(async move {
+                    assert!(
+                        player
+                            .report_result(&["win"], &[("points", 42)])
+                            .await
+                            .unwrap()
+                    );
+                });
+                return;
+            }
             let _ = output.send(frame);
         }
     }

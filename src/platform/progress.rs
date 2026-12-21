@@ -180,6 +180,27 @@ impl Source {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MatchResult {
+    #[serde(default)]
+    achievements: Vec<String>,
+    #[serde(default)]
+    bests: std::collections::BTreeMap<String, i64>,
+}
+
+pub(crate) enum Request<'a> {
+    Game {
+        token_hash: &'a str,
+        host: &'a str,
+        op: Operation,
+    },
+    Server {
+        seat: &'a crate::connections::Identity,
+        batch: MatchResult,
+    },
+}
+
 pub(crate) enum Operation {
     Mark(String),
     Earned,
@@ -207,21 +228,44 @@ impl Database {
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    pub(crate) fn progress(
-        &self,
-        token_hash: &str,
-        host: &str,
-        op: Operation,
-        records: bool,
-    ) -> Result<Value> {
+    pub(crate) fn progress(&self, request: Request<'_>, records: bool) -> Result<Value> {
         let mut c = self.connection.lock().unwrap();
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let d = self.cached_catalog(&tx)?;
-        let (id, l) = activity::lookup(&tx, token_hash)?
-            .ok_or_else(|| denied(None, 401, LaunchEnd::Unknown))?;
-        if l.host != host {
-            return Err(denied(Some(&id), 401, LaunchEnd::WrongHost));
-        }
+        let (id, l) = match &request {
+            Request::Game {
+                token_hash, host, ..
+            } => {
+                let (id, l) = activity::lookup(&tx, token_hash)?
+                    .ok_or_else(|| denied(None, 401, LaunchEnd::Unknown))?;
+                if l.host != *host {
+                    return Err(denied(Some(&id), 401, LaunchEnd::WrongHost));
+                }
+                (id, l)
+            }
+            Request::Server { seat, .. } => {
+                let raw: String = tx
+                    .query_row(
+                        "SELECT data FROM runtime_launches WHERE id=?1",
+                        [&seat.launch_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+                    .ok_or_else(|| fault(403, "Launch unavailable."))?;
+                let l: Launch = serde_json::from_str(&raw)?;
+                ensure!(
+                    records
+                        && !l.guest
+                        && !d.launch_is_beta(&l)
+                        && l.runtime_id() == seat.runtime_id()
+                        && l.app == seat.app_id
+                        && l.build == seat.build_id
+                        && d.player_id(&l.email) == seat.player_id,
+                    fault(403, "Results unavailable for this seat.")
+                );
+                (seat.launch_id.clone(), l)
+            }
+        };
         d.authorize_launch(&id, &l, now())?;
         let sdk = d
             .launch_build(&id, &l)?
@@ -245,7 +289,11 @@ impl Database {
         // Keep the rate charge even if an invalid batch rolls back.
         tx.execute_batch("SAVEPOINT sdk_call")?;
         let result = (|| -> Result<Value> {
-            if let Operation::Mark(phase) = op {
+            if let Request::Game {
+                op: Operation::Mark(phase),
+                ..
+            } = &request
+            {
                 ensure!(
                     matches!(phase.as_str(), "interactive" | "gameplay"),
                     fault(422, "Unknown launch phase.")
@@ -271,33 +319,34 @@ impl Database {
             let player = d.player_id(&l.email);
             let scope = params![l.app, l.runtime_id(), beta, player];
             let f = &sdk.features;
-            let value = match op {
-                Operation::Mark(_) => unreachable!(),
-                Operation::Earned | Operation::Report(..) if f.awards.is_none() => {
-                    return Err(fault(422, "No achievement catalog."));
-                }
-                Operation::Earned => {
-                    let mut q=tx.prepare("SELECT id FROM sdk_progress WHERE app=?1 AND deployment=?2 AND beta=?3 AND player=?4 AND kind='award' ORDER BY id")?;
-                    let ids = q
-                        .query_map(scope, |r| r.get::<_, String>(0))?
-                        .collect::<rusqlite::Result<Vec<_>>>()?;
-                    json!({"status":"ok","ids":ids})
-                }
-                Operation::Report(ids, source) => {
-                    ensure!(
-                        ids.len() <= crate::sdk_contract::catalog::MAX_AWARDS,
-                        fault(422, "Too many achievements.")
-                    );
-                    let mut added = Vec::new();
-                    for key in ids {
-                        let current = f.awards().iter().any(|a| a.id == key);
-                        if !current {
-                            let retired=matches!(source,Source::Restore) && tx.query_row(
+            let apply = |op| -> Result<Value> {
+                let value = match op {
+                    Operation::Mark(_) => unreachable!(),
+                    Operation::Earned | Operation::Report(..) if f.awards.is_none() => {
+                        return Err(fault(422, "No achievement catalog."));
+                    }
+                    Operation::Earned => {
+                        let mut q=tx.prepare("SELECT id FROM sdk_progress WHERE app=?1 AND deployment=?2 AND beta=?3 AND player=?4 AND kind='award' ORDER BY id")?;
+                        let ids = q
+                            .query_map(scope, |r| r.get::<_, String>(0))?
+                            .collect::<rusqlite::Result<Vec<_>>>()?;
+                        json!({"status":"ok","ids":ids})
+                    }
+                    Operation::Report(ids, source) => {
+                        ensure!(
+                            ids.len() <= crate::sdk_contract::catalog::MAX_AWARDS,
+                            fault(422, "Too many achievements.")
+                        );
+                        let mut added = Vec::new();
+                        for key in ids {
+                            let current = f.awards().iter().any(|a| a.id == key);
+                            if !current {
+                                let retired=matches!(source,Source::Restore) && tx.query_row(
                             "SELECT EXISTS(SELECT 1 FROM sdk_catalog WHERE app=?1 AND kind='award' AND id=?2)",
                             params![l.app,key], |r|r.get::<_,bool>(0))?;
-                            ensure!(retired, fault(422, "Unknown achievement."));
-                        }
-                        let inserted = tx.execute(
+                                ensure!(retired, fault(422, "Unknown achievement."));
+                            }
+                            let inserted = tx.execute(
                         "INSERT OR IGNORE INTO sdk_progress VALUES(?1,?2,?3,?4,'award',?5,1,?6,?7)",
                         params![
                             l.app,
@@ -309,43 +358,70 @@ impl Database {
                             source.label()
                         ],
                     )?;
-                        if inserted == 1 && matches!(source, Source::Play) {
-                            added.push(key);
+                            if inserted == 1 && matches!(source, Source::Play) {
+                                added.push(key);
+                            }
                         }
+                        json!({"status":"recorded","added":added})
                     }
-                    json!({"status":"recorded","added":added})
-                }
-                Operation::ReadBest(key) => {
-                    ensure!(
-                        f.bests().iter().any(|b| b.id == key),
-                        fault(422, "Unknown best.")
-                    );
-                    let value: Option<i64> = tx.query_row(
+                    Operation::ReadBest(key) => {
+                        ensure!(
+                            f.bests().iter().any(|b| b.id == key),
+                            fault(422, "Unknown best.")
+                        );
+                        let value: Option<i64> = tx.query_row(
                         "SELECT max(value) FROM sdk_progress WHERE app=?1 AND deployment=?2 AND beta=?3 AND player=?4 AND kind='best' AND id=?5",
                         params![l.app, l.runtime_id(), beta, player, key], |r| r.get(0))?;
-                    json!({"status":"ok","value":value})
-                }
-                Operation::Best(key, value, rules, source) => {
-                    let best = f
-                        .bests()
-                        .iter()
-                        .find(|b| b.id == key)
-                        .ok_or_else(|| fault(422, "Unknown best."))?;
-                    ensure!(
-                        best.rules == rules
-                            && value.unsigned_abs()
-                                <= crate::sdk_contract::catalog::MAX_VALUE as u64,
-                        fault(422, "Invalid best value or rules.")
-                    );
-                    tx.execute("INSERT INTO sdk_progress VALUES(?1,?2,?3,?4,'best',?5,?6,?7,?8)
+                        json!({"status":"ok","value":value})
+                    }
+                    Operation::Best(key, value, rules, source) => {
+                        let best = f
+                            .bests()
+                            .iter()
+                            .find(|b| b.id == key)
+                            .ok_or_else(|| fault(422, "Unknown best."))?;
+                        ensure!(
+                            best.rules == rules
+                                && value.unsigned_abs()
+                                    <= crate::sdk_contract::catalog::MAX_VALUE as u64,
+                            fault(422, "Invalid best value or rules.")
+                        );
+                        tx.execute("INSERT INTO sdk_progress VALUES(?1,?2,?3,?4,'best',?5,?6,?7,?8)
                     ON CONFLICT DO UPDATE SET value=excluded.value, recorded=excluded.recorded, source=excluded.source
                     WHERE CASE WHEN ?9 THEN excluded.value < value ELSE excluded.value > value END",
                     params![l.app,l.runtime_id(),beta,player,key,value,now(),source.label(),best.order==Order::Min])?;
-                    let result:i64=tx.query_row("SELECT value FROM sdk_progress WHERE app=?1 AND deployment=?2 AND beta=?3 AND player=?4 AND kind='best' AND id=?5",params![l.app,l.runtime_id(),beta,player,key],|r|r.get(0))?;
-                    json!({"status":"recorded","value":result})
-                }
+                        let result:i64=tx.query_row("SELECT value FROM sdk_progress WHERE app=?1 AND deployment=?2 AND beta=?3 AND player=?4 AND kind='best' AND id=?5",params![l.app,l.runtime_id(),beta,player,key],|r|r.get(0))?;
+                        json!({"status":"recorded","value":result})
+                    }
+                };
+                Ok(value)
             };
-            Ok(value)
+            match request {
+                Request::Game { op, .. } => apply(op),
+                Request::Server { batch, .. } => {
+                    ensure!(
+                        !batch.achievements.is_empty() || !batch.bests.is_empty(),
+                        fault(422, "Empty result.")
+                    );
+                    ensure!(
+                        batch.bests.len() <= crate::sdk_contract::catalog::MAX_BESTS,
+                        fault(422, "Too many bests.")
+                    );
+                    for (key, value) in batch.bests {
+                        let rules = f
+                            .bests()
+                            .iter()
+                            .find(|b| b.id == key)
+                            .ok_or_else(|| fault(422, "Unknown best."))?
+                            .rules;
+                        apply(Operation::Best(key, value, rules, Source::Play))?;
+                    }
+                    if !batch.achievements.is_empty() {
+                        apply(Operation::Report(batch.achievements, Source::Play))?;
+                    }
+                    Ok(json!({"status":"recorded"}))
+                }
+            }
         })();
         if result.is_err() {
             tx.execute_batch("ROLLBACK TO sdk_call")?;
