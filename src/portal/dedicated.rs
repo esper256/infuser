@@ -386,9 +386,9 @@ pub(super) fn check_request(p: &Platform, launch: &Launch, request: &model::Requ
                 model::fault(409, "friend_left", "Your friend has left this session.")
             );
         }
+        // Admission reserves the seat before the WebSocket appears in presence.
         ensure!(
-            session["players"].as_array().unwrap().len()
-                < session["max_players"].as_u64().unwrap() as usize,
+            session["reason"] != "full",
             model::fault(409, "session_full", "This session is full.")
         );
         ensure!(
