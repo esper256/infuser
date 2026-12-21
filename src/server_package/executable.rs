@@ -305,7 +305,7 @@ pub fn check_elf(path: &Path) -> Result<()> {
                 let mut tags = vec![0; len as usize];
                 file.read_exact(&mut tags)?;
                 let mut terminated = false;
-                for pair in tags.chunks_exact(16) {
+                for pair in tags.as_chunks::<16>().0 {
                     match word(pair, 0) {
                         0 => {
                             terminated = true;
