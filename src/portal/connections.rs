@@ -321,6 +321,7 @@ pub(super) async fn prepare(
             guest: launch.guest,
             request: body,
         },
+        result_until: None,
         claim_hash,
         lease_id: lease_id.ok_or_else(|| fault(409, "acquire the game backend first"))?,
         state: ConnectionState::Pending,
@@ -357,6 +358,9 @@ pub(super) async fn cancel(
     owned(&p, &h, &id)?;
     let mut attempts = p.connections.lock().unwrap();
     attempts.finish(&id, ConnectionState::Cancelled, Some("cancelled"), now());
+    if let Some(a) = attempts.0.get_mut(&id) {
+        a.result_until = None;
+    }
     Ok(reply(view(&attempts.0[&id])))
 }
 
@@ -598,17 +602,32 @@ pub(super) async fn socket(
             ) {
                 let lost_at = now();
                 let _lock = p.publishing.lock().unwrap();
-                if validate(&p, &h, &attempt).is_ok()
-                    && p.connections
-                        .lock()
-                        .unwrap()
-                        .0
-                        .get(&id)
-                        .is_some_and(|a| a.state == ConnectionState::Connected)
+                let connected = p
+                    .connections
+                    .lock()
+                    .unwrap()
+                    .0
+                    .get(&id)
+                    .is_some_and(|a| a.state == ConnectionState::Connected);
+                if connected
+                    && validate(&p, &h, &attempt).is_ok()
                     && let Ok((_, launch)) = allowed(&p, &h)
-                    && let Err(error) = recovery::park(&p, &attempt, launch, lost_at)
                 {
-                    tracing::warn!(%error,"could not preserve the reconnect window");
+                    match recovery::park(&p, &attempt, launch, lost_at) {
+                        Ok(()) => {
+                            let grace = if attempt.identity.seat_id.is_some() {
+                                crate::dedicated::RECOVERY_SECONDS
+                            } else {
+                                crate::dedicated::RECONNECT_SECONDS
+                            };
+                            if let Some(a) = p.connections.lock().unwrap().0.get_mut(&id) {
+                                a.result_until = Some(lost_at + grace);
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error,"could not preserve the reconnect window")
+                        }
+                    }
                 }
             }
             if let Err(code) = outcome {

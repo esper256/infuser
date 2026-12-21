@@ -441,6 +441,55 @@ spoof Library presence. Omit a room from `sessions()` once it ends, or call
 Change descriptors and call `hosting.report()` for immediate joinability updates.
 Call `hosting.close()` during shutdown. Errors go to `onError` (console by default).
 
+## Credit a player after a disconnect
+
+If the server decides who won, report the outcome from the server. This works
+even if the winner closes the tab before the last turn resolves. Declare the
+[achievement and best IDs](sdk/api.md#records) on the
+target 1 build. Keep the result function from each successful attach in your
+own seat state. Replace it on resume and discard it on release.
+
+In Node, capture `reportResult` in `attach(socket, { reportResult })`. Later,
+when your rules determine the winner, use that seat's function.
+
+```js
+const outcome = await winner.reportResult({
+  achievements: ['first_lantern'],
+  bests: { lanterns: 42 }
+});
+```
+
+In Rust, keep a clone of the attached `Sender` through `suspend`. Run the request
+outside the synchronous game callback and handle the result in your game.
+
+```rust
+let player = winner.output.clone();
+tokio::spawn(async move {
+    match player.report_result(&["first_lantern"], &[("lanterns", 42)]).await {
+        Ok(true) => {}  // recorded
+        Ok(false) => {} // optional service unavailable
+        Err(_) => eprintln!("Could not confirm this round's result"),
+    }
+});
+```
+
+Report promptly, before ending the session. After an interruption the window
+is at most 30 seconds, or the remaining held-seat window with recovery
+(up to five minutes). An explicit leave, sign-out, lost access, released seat
+or retired server ends eligibility. An outage can still lose an unconfirmed
+result. There is no persistent delivery queue. Retrying the same batch is safe.
+Achievements unlock once and bests only improve. This does not save game state.
+
+The coordinator advertises `results_v1: true` on registration when records are
+enabled for a target 1 catalog. Older coordinators and guests yield
+`{status:"unavailable"}` in Node and `Ok(false)` in Rust. Other adapters can
+`PUT /api/server/v1/connections/ID/result` with the scoped server token and the
+JSON above. Include one or both fields, at least one item, up to 8 KiB total.
+Infuser takes the player and rules from the admitted connection and build.
+The batch commits atomically and replies only `{"status":"recorded"}`.
+Unknown IDs or invalid values reject the whole batch. It shares the launch
+rate limit. No player selector, save access, beta writes or record reads.
+
 ## Lifetime and updates
 
 Infuser provides process credentials and refreshes short-lived server access tokens
@@ -483,7 +532,7 @@ Browser attempts use the game launch cookie and exact game origin:
 Server routes use the provided instance credential for registration, then its
 short-lived scoped bearer token: `POST /api/server/v1/register`,
 `PUT /api/server/v1/sessions`, `POST /api/server/v1/connections/ID/admission`,
-and `GET /api/server/v1/control`. The Node and Rust adapters handle these calls, sequence
+optional `PUT /api/server/v1/connections/ID/result`, and `GET /api/server/v1/control`. The Node and Rust adapters handle these calls, sequence
 numbers, coordinator changes and credential refresh. Reports cannot authorize a
 new player; admission is tied to an existing verified connection attempt.
 

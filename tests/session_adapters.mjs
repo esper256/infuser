@@ -58,11 +58,12 @@ async function start(adapter,interrupt=false) {
       if(occupied>=2)throw new adapter.AdmissionError('session_full');
       if(!occupied)room={id:id(),activity:'multiplayer',label:'Echo',joinable:true,max_players:2};
       occupied++;
-      return {session:{...room},attach(socket,{resumed}){
+      return {session:{...room},attach(socket,{resumed,reportResult}){
         if(interrupt && resumed){interrupt=false;return once(socket,"close");}
         room.joinable=occupied<2;
         socket.on('message',(data,binary)=>{
           if(!binary && data.toString()==='retire')void hosting.endSession(room.id);
+          else if(!binary && data.toString()==='round')void reportResult({achievements:['win'],bests:{points:42}});
           else socket.send(data,{binary});
         });
       }, release(){occupied--;room.joinable=true;}};
@@ -76,7 +77,7 @@ for(const [name,adapter] of [['legacy',frozen],['Node',node],['Rust',null],['Rec
   const recovery=name.startsWith('Recover');let seats;
   let epoch='one',seq=0,token=0,rooms,expire=true,lost,repeat=false;
   let discovery=recovery,downgrade=false;
-  let lostReport;
+  let lostReport,recorded;
   const accepted=[];
   const api=createServer(async (req,res)=>{
     const path=req.url.slice('/api/server/v1/'.length);
@@ -88,9 +89,15 @@ for(const [name,adapter] of [['legacy',frozen],['Node',node],['Rust',null],['Rec
       assert.equal(req.headers.authorization,'Bearer bootstrap');
       assert.deepEqual(body,{app_id:'pond',instance_id:'runtime'});
       const exp=now()+120;
-      return respond({limits:discovery?{discovery_versions:[2,1]}:{},recovery_seconds:recovery?300:0,token:'token'+(++token),scope:{...scope,exp},expires_at:exp,coordinator:epoch,connection,draining:false});
+      return respond({results_v1:true,limits:discovery?{discovery_versions:[2,1]}:{},recovery_seconds:recovery?300:0,token:'token'+(++token),scope:{...scope,exp},expires_at:exp,coordinator:epoch,connection,draining:false});
     }
     assert.equal(req.headers.authorization,'Bearer token'+token);
+    if(path.endsWith('/result')){
+      assert.equal(req.method,'PUT');
+      assert(rooms[0].connections.some(id=>path==='connections/'+id+'/result'));
+      recorded=body;
+      return respond({status:'recorded'});
+    }
     if(path==='control')return respond({state:'running',instance_id:scope.instance_id,coordinator:epoch});
     if(path==='sessions'){
       if(downgrade && body.sessions.some(r=>r.discovery)){
@@ -200,6 +207,11 @@ for(const [name,adapter] of [['legacy',frozen],['Node',node],['Rust',null],['Rec
       }
       assert.ok(token>before);
       console.log('Original Rust sockets survived 45 minutes and credential renewal');
+    }
+    if(name!=='legacy'){
+      b.send('round');
+      await until(()=>recorded,'server result');
+      assert.deepEqual(recorded,{achievements:['win'],bests:{points:42}});
     }
     const previous=token;
     epoch='two';seq=0;
