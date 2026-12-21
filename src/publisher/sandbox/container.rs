@@ -4,6 +4,7 @@ use crate::server_package::{
     Job, Recipe, Seal,
     worker::{DockerWorker, Engine, ExecutableWorker},
 };
+use std::io::{self, Write};
 use tokio::signal::unix::{SignalKind, signal};
 const JOB: &str = "sandbox/local";
 
@@ -21,7 +22,9 @@ impl Image {
         settings: &Value,
         files: &BTreeMap<String, u64>,
     ) -> Result<Self> {
-        let base=std::env::var("INFUSER_EXECUTABLE_BASE").context("Stage the trusted base and set INFUSER_EXECUTABLE_BASE to its local sha256 image ID. See docs/sdk/sandbox.md")?;
+        let base = std::env::var("INFUSER_EXECUTABLE_BASE").context(
+            "Stage the trusted base and set INFUSER_EXECUTABLE_BASE to its local sha256 image ID. See docs/sdk/sandbox.md",
+        )?;
         let mut server = settings["server"].clone();
         let dir = server
             .as_object_mut()
@@ -62,7 +65,7 @@ impl Image {
         let worker = ExecutableWorker::open(cfg.controller.clone(), &base).await?;
         let owner = secret();
         let progress = Arc::new(|_, line: &str| {
-            eprintln!("{line}");
+            let _ = writeln!(io::stderr().lock(), "{line}");
             Ok(())
         });
         let docker = DockerWorker {
@@ -96,8 +99,11 @@ impl Image {
         if self.signals.is_finished() {
             return Ok(());
         }
-        println!("{}", json!({"url":url}));
-        eprintln!("Open the URL above. Ctrl+C removes this sandbox and its game image.");
+        writeln!(io::stdout().lock(), "{}", json!({"url":url}))?;
+        let _ = writeln!(
+            io::stderr().lock(),
+            "Open the URL above. Ctrl+C removes this sandbox and its game image."
+        );
         let mut web = tokio::spawn(async move { axum::serve(listener, router).await });
         let mut links = portal::SessionLinks::default();
         let mut tick = tokio::time::interval(std::time::Duration::from_millis(500));

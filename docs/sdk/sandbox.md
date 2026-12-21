@@ -96,6 +96,8 @@ infuser sdk sandbox .local/dedicated-sdk-project --node-server
 
 Use Linux x86-64 with a local Docker Engine at `/var/run/docker.sock`,
 cgroup v2 CPU, memory, swap and PID limits, and permission to use Docker.
+Use a development engine separate from a running Infuser installation.
+A live controller treats sandbox containers as untracked during recovery.
 Only run trusted Web exports. The server can be written in any language
 that produces a self-contained static Linux x86-64 ELF executable.
 
