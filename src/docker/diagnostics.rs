@@ -87,13 +87,12 @@ impl Docker {
         instance: &Instance,
         owner: &str,
     ) -> Result<Option<Value>> {
-        if instance.spec.network == crate::config::NetworkPolicy::Isolated {
-            return Ok(None);
-        }
         let Some(object) = self.object("container", &instance.name).await? else {
             return Ok(None);
         };
-        Self::owned(&object, "container", owner, id, Some(&instance.attempt))?;
+        Self::check_container(&object, instance, owner, id)?;
+        // Read only the inspected container, even if cleanup races a live request.
+        let container = object["Id"].as_str().context("missing container ID")?;
         let state = &object["State"];
         let build = object["Config"]["Labels"]["org.infuser.package.job"]
             .as_str()
@@ -110,7 +109,7 @@ impl Docker {
             let mut child = Command::new("docker")
                 .arg("--host")
                 .arg(format!("unix://{}", self.settings.docker_socket.display()))
-                .args(["logs", "--timestamps", "--tail", "200", &instance.name])
+                .args(["logs", "--timestamps", "--tail", "200", container])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())

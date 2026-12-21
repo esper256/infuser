@@ -279,10 +279,41 @@ async fn real_publisher_queue() -> Result<()> {
     .await??;
     assert_eq!(echoed, [0, 255]);
     drop(child);
+    let diagnostics = || call("GET", "apps/pond/server-diagnostics");
+    let check_report = |report: &serde_json::Value| {
+        assert_eq!(report["attempt"], game.attempt);
+        assert_eq!(report["build_id"], "first");
+        assert!(report["stdout"].as_str().unwrap().contains("SECRET_STDOUT"));
+        assert!(
+            report["stderr"]
+                .as_str()
+                .unwrap()
+                .contains("fixture registered")
+        );
+        assert!(!report.to_string().contains("SECRET_BODY"));
+        assert!(!report.to_string().contains("INFUSER_INSTANCE_TOKEN"));
+    };
+    let live = diagnostics()
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<serde_json::Value>()
+        .await?;
+    assert!(live["live_error"].is_null());
+    check_report(&live["live"]);
     controller.stop("pond")?;
     controller.reconcile(now()).await?;
     links.sync(&p);
     assert!(controller.snapshot().games["pond"].phase == Phase::Sleeping);
+    let stopped = diagnostics()
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<serde_json::Value>()
+        .await?;
+    assert!(stopped["live"].is_null());
+    assert_eq!(stopped["recent"].as_array().unwrap().len(), 1);
+    check_report(&stopped["recent"][0]);
     DockerWorker {
         settings: cfg.controller,
     }
