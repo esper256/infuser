@@ -1,17 +1,23 @@
 use super::*;
 use crate::publish_limits as limits;
 use crate::server_package::{
-    self as package, Phase,
+    self as package, Phase, executable,
     worker::{Engine, Progress},
 };
+use anyhow::Context;
 
 pub(super) fn capabilities(p: &Platform) -> Value {
-    match &p.config().controller.node_packaging {
-        None => json!({"version":1,"enabled":false}),
-        Some(settings) => {
-            json!({"version":1,"enabled":true,"recipes":[{"runtime":"node","node_majors":settings.images.keys().filter_map(|v| v.parse::<u16>().ok()).collect::<Vec<_>>(),"lockfile_versions":[2,3],"install_scripts":false,"entry_extensions":["js","mjs","cjs"],"port":8080}],"max_source_bytes":package::SOURCE_BYTES,"max_file_bytes":package::SOURCE_FILE_BYTES,"max_files":limits::FILE_COUNT})
-        }
+    let mut recipes = vec![];
+    if let Some(settings) = &p.config().controller.node_packaging {
+        recipes.push(json!({"runtime":"node","node_majors":settings.images.keys().filter_map(|v| v.parse::<u16>().ok()).collect::<Vec<_>>(),"lockfile_versions":[2,3],"install_scripts":false,"entry_extensions":["js","mjs","cjs"],"port":8080}));
     }
+    if p.executable.is_some() {
+        recipes.push(executable::capability());
+    }
+    if recipes.is_empty() {
+        return json!({"version":1,"enabled":false});
+    }
+    json!({"version":1,"enabled":true,"recipes":recipes,"max_source_bytes":package::SOURCE_BYTES,"max_file_bytes":package::SOURCE_FILE_BYTES,"max_files":limits::FILE_COUNT})
 }
 pub(super) fn content_bytes(data: &platform::Data) -> u64 {
     data.sdk_art_bytes
@@ -32,6 +38,39 @@ pub(super) fn content_bytes(data: &platform::Data) -> u64 {
             .sum::<u64>()
 }
 impl Platform {
+    // Invoked only after runtime integration has been verified. Config alone
+    // cannot advertise a recipe whose image or resource limits are missing.
+    pub async fn enable_executable_worker(&mut self) -> Result<()> {
+        let settings = &self.config().controller;
+        let base = &settings
+            .executable_packaging
+            .as_ref()
+            .context("executable packaging disabled")?
+            .base_image;
+        let worker = package::worker::ExecutableWorker::open(settings.clone(), base).await?;
+        self.executable = Some(Arc::new(worker));
+        Ok(())
+    }
+    pub(super) fn executable_base(&self) -> Option<&str> {
+        self.executable.as_ref().map(|w| w.base())
+    }
+    pub(crate) fn recipe_blocked(&self, job: &package::Job) -> bool {
+        job.blocked(self.config(), self.executable_base())
+    }
+    pub(super) fn server_file_limit(&self, app: &str, values: &BTreeMap<String, String>) -> u64 {
+        let limit = || {
+            let build = values.get("build")?;
+            let path = values.get("path")?;
+            if !slug(app) || !slug(build) || !executable::valid_path(path) {
+                return None;
+            }
+            let data = self.db.catalog().ok()?;
+            let job = data.server_builds.get(&build_key(app, build))?;
+            (job.state == Phase::Uploading && job.matches_base(self.executable_base()))
+                .then(|| executable::file_limit(&job.recipe, path))
+        };
+        limit().unwrap_or(package::SOURCE_FILE_BYTES as u64)
+    }
     fn server_source(&self, key: &str) -> PathBuf {
         self.config()
             .controller
@@ -46,6 +85,32 @@ impl Platform {
         self
     }
 
+    // Only during Platform::open. Runtime worker recovery can overlap PUTs.
+    pub(super) fn recover_uploads(&self) -> Result<()> {
+        let data = self.db.catalog()?;
+        // The upload rename is durable before its catalog transaction. Never
+        // adopt unaccounted bytes after a crash. An interrupted replacement
+        // must be uploaded again if its recorded hash or size differs.
+        for (key, job) in &data.server_builds {
+            if job.state == Phase::Uploading && job.recipe.runtime == "executable" {
+                anyhow::ensure!(
+                    key.split_once('/')
+                        .is_some_and(|(app, build)| slug(app) && slug(build)),
+                    "invalid server upload key"
+                );
+                let root = self.server_source(key);
+                if root.try_exists()? {
+                    anyhow::ensure!(
+                        root.symlink_metadata()?.is_dir()
+                            && root.parent().unwrap().symlink_metadata()?.is_dir(),
+                        "invalid server upload directory"
+                    );
+                    reconcile_upload(&root, &root, job)?;
+                }
+            }
+        }
+        Ok(())
+    }
     pub async fn recover_packaging(&self) -> Result<()> {
         let state = self.controller.snapshot();
         let data = self.db.read()?;
@@ -142,13 +207,11 @@ impl Platform {
                 return Ok(());
             }
         }
-        let Some(settings) = self.config().controller.node_packaging.as_ref() else {
-            return Ok(());
-        };
+
         let Some((key, job)) = data
             .server_builds
             .iter()
-            .find(|(_, j)| j.state == Phase::Queued && !j.blocked(self.config()))
+            .find(|(_, j)| j.state == Phase::Queued && !self.recipe_blocked(j))
             .map(|(k, j)| (k.clone(), j.clone()))
         else {
             return Ok(());
@@ -188,16 +251,23 @@ impl Platform {
                 Ok(())
             })
         });
-        let mut result = self
-            .packager
-            .build(
-                &owner,
-                &key,
-                &job.recipe,
-                &self.server_source(&key),
-                progress,
-            )
-            .await;
+        let mut result = if job.recipe.runtime == "executable" {
+            self.executable
+                .as_ref()
+                .context("executable worker unavailable")?
+                .build(&owner, &key, &job, &self.server_source(&key), progress)
+                .await.map_err(|_| fault(422, "Executable packaging failed. Check the sealed inputs, PORT and HTTP 200 readiness endpoint."))
+        } else {
+            self.packager
+                .build(
+                    &owner,
+                    &key,
+                    &job.recipe,
+                    &self.server_source(&key),
+                    progress,
+                )
+                .await
+        };
         if let Ok(artifact) = &result {
             let used = self
                 .db
@@ -208,7 +278,9 @@ impl Platform {
                 .filter_map(|(_, j)| j.artifact.as_ref())
                 .map(|a| a.image_bytes)
                 .sum::<u64>();
-            if used.saturating_add(artifact.image_bytes) > settings.image_budget_mb * 1024 * 1024 {
+            if used.saturating_add(artifact.image_bytes)
+                > package::budget(&self.config().controller) * limits::MIB
+            {
                 result = Err(fault(
                     507,
                     "server image budget is full; remove an unused build before retrying",
@@ -241,9 +313,9 @@ impl Platform {
     }
 }
 
-fn job_status(job: &package::Job, config: &Config) -> Response {
+fn job_status(job: &package::Job, p: &Platform) -> Response {
     let mut result = json!(job);
-    if job.blocked(config) {
+    if p.recipe_blocked(job) {
         result["blocked"] = json!("The sealed server recipe is unavailable on this host.");
     }
     reply(result)
@@ -259,7 +331,7 @@ pub(super) async fn status(
         .server_builds
         .get(&build_key(&app, &build))
         .ok_or_else(|| fault(404, "build has no managed server recipe"))?;
-    Ok(job_status(job, p.config()))
+    Ok(job_status(job, &p))
 }
 pub(super) async fn upload(
     State(p): State<Platform>,
@@ -276,22 +348,11 @@ pub(super) async fn upload(
             "invalid server source path; hidden files, node_modules and credentials are excluded"
         )
     );
-    ensure!(
-        staged.bytes <= package::SOURCE_FILE_BYTES as u64,
-        fault(
-            413,
-            &format!(
-                "server source file exceeds {} MiB",
-                package::SOURCE_FILE_BYTES as u64 / limits::MIB
-            )
-        )
-    );
     tokio::task::spawn_blocking(move || -> Answer {
         let _mutation = mutation;
         let key = build_key(&app, &build);
         let target = p.server_source(&key).join(&path);
         let _guard = p.publishing.lock().unwrap();
-        let key = build_key(&app, &build);
         let data = p.db.catalog()?;
         let job = data
             .server_builds
@@ -304,7 +365,7 @@ pub(super) async fn upload(
                 "server build inputs are sealed; upload a new build to change them"
             )
         );
-        ensure!(job.seal.is_none() && job.recipe.node_version().is_ok(),fault(422,"server upload needs a compatible worker"));
+        validate_upload(&p, job, &path,staged.bytes)?;
         let prior = job.files.get(&path).copied().unwrap_or(0);
         let size = staged.bytes;
         ensure!(
@@ -328,9 +389,25 @@ pub(super) async fn upload(
         );
         p.ensure_publish_disk(size.saturating_mul(2))?;
         std::fs::create_dir_all(target.parent().unwrap())?;
+        // Keep the original inode until the catalog transaction commits.
+        let backup = if job.recipe.runtime=="executable" && target.try_exists()? {
+            let temp=tempfile::tempdir_in(staged.file.path().parent().unwrap())?;
+            std::fs::hard_link(&target,temp.path().join("prior"))?;
+            Some(temp)
+        } else {None};
         std::fs::rename(staged.file.path(), &target)?;
-        std::fs::File::open(target.parent().unwrap())?.sync_all()?;
-        p.db.record_server_build_file(&key, path.clone(), size)?;
+        let record=|| -> Result<()> {
+            std::fs::File::open(target.parent().unwrap())?.sync_all()?;
+            p.db.record_server_build_file(&key,path.clone(),size,&staged.sha256)
+        };
+        if let Err(error)=record() {
+            if let Some(temp)=backup {
+                std::fs::rename(temp.path().join("prior"),target)?;
+            } else if job.recipe.runtime=="executable" {
+                std::fs::remove_file(target)?;
+            }
+            return Err(error.into());
+        }
         Ok(reply(json!({"path":path,"bytes":size})))
     })
     .await
@@ -356,28 +433,7 @@ pub(super) async fn start(
             fault(404, "build was removed")
         );
         if matches!(job.state, Phase::Uploading | Phase::Failed) {
-            ensure!(
-                job.seal.is_none(),
-                fault(422, "sealed recipe needs a compatible worker")
-            );
-            job.recipe
-                .validate(p.config())
-                .map_err(|e| fault(422, &e.to_string()))?;
-            let source = p.server_source(&key);
-            ensure!(
-                job.files.contains_key(&job.recipe.entry)
-                    && job.files.contains_key("package.json")
-                    && job.files.contains_key("package-lock.json"),
-                fault(
-                    422,
-                    "upload the entry file, package.json and package-lock.json before finalizing"
-                )
-            );
-            package::dependencies(
-                &std::fs::read(source.join("package.json"))?,
-                &std::fs::read(source.join("package-lock.json"))?,
-            )
-            .map_err(|e| fault(422, &e.to_string()))?;
+            validate_inputs(&p, &key, job)?;
             ensure!(
                 data.builds[&key].files.contains_key("index.html"),
                 fault(
@@ -398,7 +454,7 @@ pub(super) async fn start(
         }
         let updated = p.db.catalog()?;
         let job = &updated.server_builds[&key];
-        let mut response = job_status(job, p.config());
+        let mut response = job_status(job, &p);
         if job.state != Phase::Ready {
             *response.status_mut() = StatusCode::ACCEPTED;
         }
@@ -406,4 +462,109 @@ pub(super) async fn start(
     })
     .await
     .map_err(|e| fault(500, &format!("packaging preparation failed: {e}")))?
+}
+
+fn reconcile_upload(
+    root: &std::path::Path,
+    dir: &std::path::Path,
+    job: &package::Job,
+) -> Result<()> {
+    for file in std::fs::read_dir(dir)? {
+        let file = file?;
+        let path = file.path();
+        let kind = file.file_type()?;
+        if kind.is_dir() {
+            reconcile_upload(root, &path, job)?;
+            if std::fs::read_dir(&path)?.next().is_none() {
+                std::fs::remove_dir(&path)?;
+            }
+        } else {
+            let name = path
+                .strip_prefix(root)?
+                .to_str()
+                .context("invalid server upload name")?;
+            if !kind.is_file() || job.files.get(name).copied() != Some(file.metadata()?.len()) {
+                std::fs::remove_file(path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_inputs(p: &Platform, key: &str, job: &package::Job) -> Result<()> {
+    let source = p.server_source(key);
+    if job.recipe.runtime == "executable" {
+        ensure!(
+            job.matches_base(p.executable_base()),
+            fault(422, "restore the pinned executable base before retrying")
+        );
+        let inventory = executable::Inventory::scan(&job.recipe, &source)
+            .map_err(|e| fault(422, &e.to_string()))?;
+        ensure!(
+            inventory.sizes == job.files
+                && job
+                    .seal
+                    .as_ref()
+                    .is_some_and(|seal| inventory.sha256 == seal.sha256),
+            fault(
+                422,
+                "server files differ from uploaded inputs; upload the original files again or start a new build"
+            )
+        );
+    } else {
+        ensure!(
+            job.seal.is_none(),
+            fault(422, "sealed recipe needs a compatible worker")
+        );
+        job.recipe
+            .validate(p.config())
+            .map_err(|e| fault(422, &e.to_string()))?;
+        ensure!(
+            job.files.contains_key(&job.recipe.entry)
+                && job.files.contains_key("package.json")
+                && job.files.contains_key("package-lock.json"),
+            fault(
+                422,
+                "upload the entry file, package.json and package-lock.json before finalizing"
+            )
+        );
+        package::dependencies(
+            &std::fs::read(source.join("package.json"))?,
+            &std::fs::read(source.join("package-lock.json"))?,
+        )
+        .map_err(|e| fault(422, &e.to_string()))?;
+    }
+    Ok(())
+}
+
+fn validate_upload(p: &Platform, job: &package::Job, path: &str, size: u64) -> Result<()> {
+    if job.recipe.runtime == "executable" {
+        ensure!(
+            job.matches_base(p.executable_base()),
+            fault(422, "restore the pinned executable base")
+        );
+        ensure!(
+            executable::valid_path(path),
+            fault(400, "invalid executable bundle path")
+        );
+        ensure!(
+            !executable::conflicts(&job.recipe.entry, path)
+                && !job.files.keys().any(|old| executable::conflicts(old, path)),
+            fault(409, "ambiguous executable bundle path")
+        );
+    } else {
+        ensure!(
+            job.seal.is_none() && job.recipe.node_version().is_ok(),
+            fault(422, "server upload needs a compatible worker")
+        );
+    }
+    let limit = executable::file_limit(&job.recipe, path);
+    ensure!(
+        size <= limit,
+        fault(
+            413,
+            &format!("server source file exceeds {} MiB", limit / limits::MIB)
+        )
+    );
+    Ok(())
 }

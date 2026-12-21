@@ -199,6 +199,7 @@ pub struct Platform {
     push: Arc<crate::notifications::Push>,
     push_dispatch: Arc<tokio::sync::Mutex<()>>,
     packager: Arc<dyn crate::server_package::worker::Engine>,
+    executable: Option<Arc<crate::server_package::worker::ExecutableWorker>>,
     connection_signer: Arc<crate::connections::Signer>,
     connections: Arc<Mutex<crate::connections::Attempts>>,
     connection_epoch: String,
@@ -305,6 +306,7 @@ impl Platform {
             connections: Default::default(),
             connection_epoch: secret()[..16].into(),
             dedicated: Default::default(),
+            executable: None,
             packager: Arc::new(crate::server_package::worker::DockerWorker {
                 settings: controller.config.controller.clone(),
             }),
@@ -343,6 +345,7 @@ impl Platform {
             admission: Default::default(),
             activity: Arc::new(crate::product_metrics::Metrics::new()),
         };
+        platform.recover_uploads()?;
         platform.check_pending_on_open()?;
         platform.reconcile_publications()?;
         platform.controller.deployment.observe_boot()?;
@@ -865,7 +868,7 @@ pub fn router(platform: Platform) -> Router {
         .route(
             "/api/publisher/apps/{app}/builds/{build}/server/files/{*path}",
             put(server_builds::upload).layer(DefaultBodyLimit::max(
-                crate::server_package::SOURCE_FILE_BYTES,
+                crate::server_package::SOURCE_BYTES as usize,
             )),
         )
         .route(

@@ -326,3 +326,19 @@ pub fn check_elf(path: &Path) -> Result<()> {
     ensure!(code, "ELF entry is outside executable segments");
     Ok(())
 }
+
+/// Reject file/directory conflicts and case aliases at any component.
+pub fn conflicts(existing: &str, candidate: &str) -> bool {
+    if existing == candidate {
+        return false;
+    }
+    let mut left = existing.split('/');
+    let mut right = candidate.split('/');
+    loop {
+        match (left.next(), right.next()) {
+            (Some(a), Some(b)) if a == b => continue,
+            (Some(a), Some(b)) => return a.eq_ignore_ascii_case(b),
+            _ => return true,
+        }
+    }
+}

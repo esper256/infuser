@@ -652,7 +652,7 @@ pub fn describe_strict(p: &Platform) -> Result<Vec<Item>> {
         || data
             .server_builds
             .values()
-            .any(|job| job.active() && !job.blocked(&p.controller.config))
+            .any(|job| job.active() && !p.recipe_blocked(job))
         || p.controller.maintenance.publishing() > 0
     {
         items.push(Item {

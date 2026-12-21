@@ -179,3 +179,39 @@ fn compiled_exports() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn queue_uses_exact_base_and_shared_budget() -> Result<()> {
+    use infuser::{
+        config::Config,
+        server_package::{Job, Phase, Seal, budget},
+    };
+    let digest = format!("sha256:{}", "b".repeat(64));
+    let settings = format!(
+        "[controller.executable_packaging]\nbase_image={digest:?}\nimage_budget_mb=512\n[controller.node_packaging]\nimages={{'22'='node@{digest}'}}\nimage_budget_mb=512"
+    );
+    let cfg: Config = toml::from_str(&settings)?;
+    cfg.validate()?;
+    assert_eq!(budget(&cfg.controller), 512);
+    let malformed: Config =
+        toml::from_str(&settings.replacen(&digest, &format!("sha256:other@{digest}"), 1))?;
+    assert!(malformed.validate().is_err());
+    let bad: Config = toml::from_str(&settings.replacen("=512", "=1024", 1))?;
+    assert!(bad.validate().is_err());
+    let mut job = Job::new(recipe());
+    job.state = Phase::Queued;
+    job.seal = Some(Seal {
+        base_image: digest.clone(),
+        recipe_version: VERSION,
+        sha256: Default::default(),
+    });
+    assert!(job.blocked(&cfg, None));
+    assert!(job.blocked(&cfg, Some("different")));
+    assert!(!job.blocked(&cfg, Some(&digest)));
+    for path in ["BIN/other", "bin", "bin/duel/sub", "bin/DUEL"] {
+        assert!(conflicts("bin/duel", path));
+    }
+    assert!(!conflicts("bin/duel", "bin/other"));
+    assert!(!conflicts("bin/duel", "bin/duel"));
+    Ok(())
+}

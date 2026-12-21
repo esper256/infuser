@@ -16,7 +16,7 @@ impl ExecutableWorker {
             "executable hosting requires Linux x86-64"
         );
         ensure!(
-            base.starts_with("sha256:") && pinned_image(base),
+            local_image_id(base),
             "pin the executable base by its local sha256 image ID"
         );
         let docker = DockerWorker { settings };
@@ -179,7 +179,7 @@ impl ExecutableWorker {
             .await?;
         let committed = docker.run(&["commit", &name, &tag], 120).await?;
         let id = committed.trim();
-        ensure!(pinned_image(id), "missing packaged image ID");
+        ensure!(local_image_id(id), "missing packaged image ID");
         let built = docker.inspect("image", id).await?;
         ensure!(
             built["Id"] == id

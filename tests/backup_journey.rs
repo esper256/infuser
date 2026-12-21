@@ -242,7 +242,7 @@ fn restored_job_keeps_its_base_without_a_worker() -> Result<()> {
     );
     let catalog = platform::Database::open(&restored.path().join("state"))?.read()?;
     let job = &catalog.server_builds["pond/one"];
-    assert!(job.active() && job.blocked(&cfg));
+    assert!(job.active() && job.blocked(&cfg, None));
     assert_eq!(job.seal.as_ref().unwrap().base_image, base);
     assert_eq!(
         fs::read(restored.path().join("state/server-sources/pond/one/duel"))?,
