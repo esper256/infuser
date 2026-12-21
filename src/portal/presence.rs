@@ -187,7 +187,7 @@ pub(super) async fn snapshot(State(p): State<Platform>, h: HeaderMap) -> Answer 
             let player = data.player_id(email);
             players.insert(
                 player.clone(),
-                json!({"player_id":player,"name":member.name,"guest":false,
+                json!({"player_id":player,"name":member.name,"avatar":member.avatar,"guest":false,
                 "is_self":player==own_id,"online":true,"game_open":false,"multiplayer":false}),
             );
         }
@@ -210,7 +210,7 @@ pub(super) async fn snapshot(State(p): State<Platform>, h: HeaderMap) -> Answer 
         };
         players.insert(
             player.clone(),
-            json!({"player_id":player,"name":name,"guest":l.guest,
+            json!({"player_id":player,"name":name,"avatar":launch_avatar(&data,l),"guest":l.guest,
             "is_self":player==own_id,"online":true,"game_open":true,"multiplayer":false}),
         );
     }
@@ -224,7 +224,7 @@ pub(super) async fn snapshot(State(p): State<Platform>, h: HeaderMap) -> Answer 
             let player = member["player_id"].as_str().unwrap();
             players.insert(
                 player.to_owned(),
-                json!({"player_id":player,"name":member["name"],"guest":member["guest"],
+                json!({"player_id":player,"name":member["name"],"avatar":member["avatar"],"guest":member["guest"],
                 "is_self":player==own_id,"online":true,"game_open":true,"multiplayer":true}),
             );
         }
@@ -239,7 +239,7 @@ pub(super) async fn snapshot(State(p): State<Platform>, h: HeaderMap) -> Answer 
     for room in &sessions {
         for member in room["players"].as_array().unwrap() {
             let player = member["player_id"].as_str().unwrap();
-            players.insert(player.to_owned(),json!({"player_id":player,"name":member["name"],"guest":member["guest"],
+            players.insert(player.to_owned(),json!({"player_id":player,"name":member["name"],"avatar":member["avatar"],"guest":member["guest"],
                 "is_self":player==own_id,"online":true,"game_open":true,"multiplayer":room["activity"] == "multiplayer"}));
         }
     }

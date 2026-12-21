@@ -551,6 +551,7 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
     p.db.edit(|d| {
         d.apps.insert("pond".into(),App {publication: None,build:"one".into(),listed:true,updated:now()});
         d.builds.insert("pond/one".into(),Build{manifest:serde_json::from_value(json!({"schema_version":1,"app_id":"pond","title":"Pond","play_modes":["solo","multiplayer"],"solo_runtime":"client_only","server_start":"on_demand","sessions":{"policy":"shared","max_players_per_session":8},"multiplayer":{"mode":"dedicated","transport":"websocket","max_players":8,"join_policy":"anytime"},"sdk":{"major":1,"api_major":1,"required_capabilities":[CAPABILITY,"sessions.v1"]}}))?,server:Some(game),spa:false,cross_origin_isolation:false,ready:true,created:now(),files:Default::default()});
+        d.members.get_mut("a@example.test").unwrap().avatar = Some("loot-raccoon".into());
         for who in ["a","b","guest"] {
             let lease = controller.acquire("pond",who,now()-5)?;
             d.launches.insert(who.into(),Launch{deployment:None,visit:None,intent:None,app:"pond".into(),build:"one".into(),email:if who=="b"{"b@example.test"}else{"a@example.test"}.into(),guest:who=="guest",host:format!("{who}.games.example.com"),token_hash:platform::hash(who),exchanged:true,expires:now()+300,ended:false, end_reason: None, library_session: String::new(),grant_expires:now()+120,seen:now(),lease_id:lease["lease_id"].as_str().map(str::to_owned),lease_token:lease["lease_token"].as_str().map(str::to_owned),beta:false});
@@ -743,6 +744,9 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
     assert_eq!(identities.len(), 3);
     assert_eq!(identities[0]["name"], "River");
     assert_eq!(identities[1]["name"], "Sky");
+    assert_eq!(identities[0]["avatar"], "loot-raccoon");
+    assert_eq!(identities[1].get("avatar"), Some(&Value::Null));
+    assert_eq!(identities[2].get("avatar"), Some(&Value::Null));
     assert_eq!(identities[2]["guest"], true);
     assert_ne!(identities[0]["player_id"], identities[2]["player_id"]);
     assert_eq!(

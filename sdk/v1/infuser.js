@@ -248,7 +248,23 @@ export const sessions = {
 import {gamepads} from '/_infuser/sdk/v1/gamepads.js';
 export {gamepads};
 export {device};
-export const Infuser = { gamepads, version, get ready() { return ready; }, retryReady, saves, tabs, onBeforeLeave, leave, peers, peerjs, cloud, runtime, presence, launchIntent, sessions, device };
+// Match the Library's profileAvatar fallback, including non-BMP initials.
+const tones = ['#244d49','#44405e','#5a4933','#28465d','#573c52','#40533a'];
+export const avatars = Object.freeze({
+  url(id, size = 128) {
+    if (typeof id !== 'string' || !/^[a-z0-9-]+$/.test(id) || (size !== 128 && size !== 256)) return null;
+    return '/_infuser/assets/avatars/'+id+'/'+size+'.webp';
+  },
+  fallback(name, playerId) {
+    const words = (name || '').trim().split(/\s+/).filter(Boolean);
+    const letters = words.length > 1 ? Array.from(words[0])[0] + Array.from(words.at(-1))[0]
+      : Array.from(words[0] || '').slice(0,2).join('');
+    const tone = Array.from(playerId || name || '').reduce((n,c) => (n + c.codePointAt(0)) % tones.length, 0);
+    return {initials:letters.toLocaleUpperCase(), background:tones[tone]};
+  }
+});
+
+export const Infuser = { avatars, gamepads, version, get ready() { return ready; }, retryReady, saves, tabs, onBeforeLeave, leave, peers, peerjs, cloud, runtime, presence, launchIntent, sessions, device };
 window.Infuser = Infuser;
 // Do not release on visibilitychange/pagehide: refreshing or navigating levels is normal.
 // When a tab closes, the short session lease expires without any unload dependency.

@@ -298,7 +298,7 @@ pub(super) fn live_sessions(
         let mut players = BTreeMap::new();
         for id in &session.connections {
             if let Some(a) = attempts.0.get(id).filter(|a| a.state == ConnectionState::Connected && live.contains(&a.identity.launch_id) && a.session.as_ref().is_some_and(|s|s.id == session.id)) {
-                players.insert(a.identity.player_id.clone(),json!({"player_id":a.identity.player_id,"name":a.identity.name,"guest":a.identity.guest}));
+                players.insert(a.identity.player_id.clone(),json!({"player_id":a.identity.player_id,"name":a.identity.name,"avatar":a.identity.avatar,"guest":a.identity.guest}));
             }
         }
         let reason = if p.draining(data,app).is_some() {Some("server_draining")}

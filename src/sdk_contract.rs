@@ -284,6 +284,7 @@ impl Requirement {
 pub fn capabilities(relay: bool) -> Value {
     let mut available = vec![
         "identity.v1",
+        "avatars.v1",
         "gamepad_layouts.v1",
         "saves.v1",
         "device_settings.v1",

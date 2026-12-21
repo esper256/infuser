@@ -36,6 +36,7 @@ test(version+' server accepts only fresh instance-bound platform proofs, once; h
     assert.throws(() => verify(proof(change)), /scoped/);
   }
   assert.throws(() => verify(proof({},generateKeyPairSync('ed25519').privateKey)), /signature/);
+  assert.equal(verify(proof({connection_id:'portrait',avatar:'loot-raccoon'})).avatar,'loot-raccoon');
   assert.deepEqual(verify(proof()), identity);
   assert.throws(() => verify(proof()), /already used/);
   assert.equal(verify(proof({connection_id:'guest-connection',player_id:'guest-launch',guest:true})).guest, true);

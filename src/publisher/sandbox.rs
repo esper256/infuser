@@ -226,6 +226,12 @@ pub(super) async fn run(project: &Path, args: &[String]) -> Result<()> {
                     updated: now(),
                 },
             );
+            for (name, avatar) in [("river", "loot-raccoon"), ("sky", "ember-raven")] {
+                d.members
+                    .get_mut(&format!("{name}@example.com"))
+                    .context("Missing sandbox player")?
+                    .avatar = Some(avatar.into());
+            }
             d.owners.insert(APP.into(), "river@example.com".into());
             Ok(())
         })?;

@@ -30,7 +30,7 @@ enum Input {
 }
 struct Side {
     id: String,
-    player: String,
+    player: Player,
     output: Option<Sender>,
     cards: Vec<u32>,
     choice: Option<u32>,
@@ -41,7 +41,7 @@ impl Side {
     fn new(seat: &Seat) -> Self {
         Self {
             id: seat.id.clone(),
-            player: seat.player.player_id.clone(),
+            player: seat.player.clone(),
             output: None,
             cards: vec![],
             choice: None,
@@ -98,7 +98,7 @@ impl Table {
         if !allowed.joinable || self.sides.len() != 1 {
             return Err(Denial::SessionFull);
         }
-        if self.sides[0].player == seat.player.player_id {
+        if self.sides[0].player.player_id == seat.player.player_id {
             return Err(Denial::AlreadyConnected);
         }
         // Confirm against the public descriptor that allowed this join.
@@ -124,6 +124,8 @@ impl Table {
             .map(|pair| [pair[index], pair[1 - index]])
             .collect();
         json!({"stage":stage,"game":self.game,"decision":self.decision,"hand":me.cards,"history":history,
+            // Only the public display fields from the verified seat belong on the wire.
+            "rival":self.sides.get(1-index).map(|s|json!({"name":s.player.name,"avatar":s.player.avatar,"player_id":s.player.player_id})),
             "score":me.score,"opponent":self.sides.get(1-index).map(|s|s.score),
             "remaining_ms":self.until.saturating_duration_since(Instant::now()).as_millis(),"result":self.result})
     }
@@ -349,6 +351,7 @@ mod tests {
                 player_id: no.into(),
                 name: no.into(),
                 launch_id: format!("launch-{no}"),
+                avatar: None,
                 guest: false,
             },
         }
@@ -378,6 +381,16 @@ mod tests {
             decision: t.decision.clone(),
             card,
         }
+    }
+    #[test]
+    fn only_public_rival_fields_reach_the_table() {
+        let mut t = picking();
+        t.sides[0].player.avatar = Some("loot-raccoon".into());
+        assert_eq!(
+            t.view(1)["rival"],
+            json!({"player_id":"a","name":"a","avatar":"loot-raccoon"})
+        );
+        assert_eq!(t.view(0)["rival"]["avatar"], Value::Null);
     }
     #[test]
     fn decisions_are_private_and_single_use() {

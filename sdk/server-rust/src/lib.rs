@@ -54,6 +54,8 @@ pub struct Request {
 pub struct Player {
     pub player_id: String,
     pub name: String,
+    /// Display-only preset ID. Guests and older hosts have no portrait.
+    pub avatar: Option<String>,
     pub guest: bool,
     pub launch_id: String,
 }

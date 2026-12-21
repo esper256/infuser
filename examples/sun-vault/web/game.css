@@ -4,6 +4,9 @@ main{width:min(680px,96vw);padding:clamp(10px,3vmin,28px);border:1px solid #6f9e
 header,.row,#cards,#hand,#choices{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap}
 .sun{font-size:2.6em;color:#ffc45c;line-height:1}
 h1{margin:0;font:700 clamp(28px,6vmin,48px)/1.1 Georgia;color:#ffdb89;letter-spacing:-.045em}
+.portrait{display:inline-grid;position:relative;place-items:center;vertical-align:middle;width:2.25em;height:2.25em;margin-right:.45em;border-radius:50%;overflow:hidden;color:white;font-weight:700}
+.portrait img{position:absolute;inset:0;width:100%;height:100%}
+#name,#rival{max-width:100%;overflow-wrap:anywhere}
 #name,#clock{color:#92e5c6}
 #notice{font-weight:700;margin:14px 0 0}
 button{min-height:44px;padding:9px 16px;background:#235653;border:1px solid #82bdb1;border-radius:12px;color:inherit;font:600 1em system-ui;cursor:pointer}

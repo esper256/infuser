@@ -34,6 +34,7 @@ pub struct Identity {
     pub seat_id: Option<String>,
     pub player_id: String,
     pub name: String,
+    pub avatar: Option<String>,
     pub guest: bool,
     #[serde(default)]
     pub request: crate::dedicated::Request,
@@ -219,6 +220,7 @@ mod tests {
             connection_id: "connection".into(),
             player_id: "player".into(),
             name: "River".into(),
+            avatar: None,
             guest: false,
             request: Default::default(),
         }

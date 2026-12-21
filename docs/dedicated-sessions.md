@@ -414,7 +414,13 @@ The sketch uses game-owned functions. A complete runnable example is
 run; never reuse an ended run's ID. Use `solo` or `multiplayer` as the activity.
 Only multiplayer runs should be joinable. Use a printable, nonblank label of at most 80 characters. Keep private game data out of labels.
 
-`identity` includes opaque `player_id`, display `name`, `guest`, `launch_id`,
+For [table portraits](sdk/api.md#profile-pictures), send just the verified
+`name`, `player_id` and `avatar` to other seated players. Node exposes
+`identity.avatar` and Rust exposes `seat.player.avatar` (`Option<String>`).
+Guests and players with initials have no preset. Older hosts can omit the field.
+Keep launch IDs, connection IDs and the signed proof private.
+
+`identity` includes opaque `player_id`, display `name`, `avatar`, `guest`, `launch_id`,
 `connection_id`, `app_id`, `build_id`, `instance_id` and `group_id`. Use the verified
 identity supplied to the callback; do not accept an identity from gameplay JSON.
 Guests have separate identities. Never use a display name as an account/save key.

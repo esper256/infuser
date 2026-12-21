@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 
 const methods = {
+  avatars:['url','fallback'],
   saves:['load','save','setDirty'], gamepads:['layout','faceButton'],
   cloud:['load','read','history','commit','resolve','encodeBinary','decodeBinary'],
   device:['get','set','remove','all','persisted'], runtime:['acquire','status','release'],
@@ -27,6 +28,9 @@ export async function assertV1(sdk, context, records) {
   assert.equal(sdk.version.status,'stable');
   for (const key of ['app_id','build_id','deployment_id','player_id','diagnostic_launch'])
     assert.equal(typeof context[key],'string',key);
+  assert.equal(typeof context.name,'string');
+  assert.ok(context.avatar === null || typeof context.avatar === 'string');
+  if (context.guest) assert.equal(context.avatar,null);
   assert.equal(typeof context.guest,'boolean');
   const heartbeat = await fetch('/_infuser/api/v1/heartbeat',{method:'POST'});
   assert.equal(heartbeat.status,200);
@@ -40,7 +44,7 @@ export async function assertV1(sdk, context, records) {
   const declaration=context.manifest.sdk;
   assert.deepEqual([declaration.target,declaration.major,declaration.api_major],[1,1,1]);
   assert.equal(context.capabilities.sdk.status,'stable');
-  for (const name of ['identity.v1','saves.v1','device_settings.v1','gamepad_layouts.v1',
+  for (const name of ['identity.v1','avatars.v1','saves.v1','device_settings.v1','gamepad_layouts.v1',
     'cloud_checkpoints.v1','runtime_sessions.v1','presence.v1','launch_intents.v1',
     'sessions.v1','connections.websocket.v1','lifecycle.v1'])
     assert.equal(sdk.supports(name),true,name);

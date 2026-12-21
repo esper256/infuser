@@ -516,6 +516,7 @@ impl Platform {
             connection_id: "connection".into(),
             player_id: "player".into(),
             name: "Guest".into(),
+            avatar: None,
             guest: true,
             request: Default::default(),
         };
@@ -905,6 +906,7 @@ pub fn router(platform: Platform) -> Router {
         .merge(feedback::routes())
         .merge(pwa::routes())
         .route("/assets/groups.js",get(|h: HeaderMap| async move { conditional::static_asset(&h, "text/javascript", include_bytes!("../web/groups.js")) }))
+        .route("/_infuser/assets/avatars/{id}/{size}", get(avatars::image))
         .nest("/_infuser/api/v1", sdk_v1::routes())
         .route("/_infuser/sdk/v1.js", get(sdk_v1::core))
         .route("/_infuser/sdk/v1/session-fetch.js", get(sdk_v1::session_fetch))
@@ -1888,6 +1890,14 @@ async fn exchange(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Exch
     )
         .into_response())
 }
+// A guest launch still has a member email internally. Never expose that portrait.
+fn launch_avatar<'a>(data: &'a platform::Data, launch: &Launch) -> Option<&'a str> {
+    if launch.guest {
+        return None;
+    }
+    data.members.get(&launch.email)?.avatar.as_deref()
+}
+
 async fn context(State(p): State<Platform>, h: HeaderMap) -> Answer {
     let (id, l) = p.game(&h)?;
     let d = p.db.catalog()?;
@@ -1909,7 +1919,7 @@ async fn context(State(p): State<Platform>, h: HeaderMap) -> Answer {
         sdk.remove("features");
     }
     Ok(reply(
-        json!({"chat_launch":(!l.guest && !d.members[&l.email].limited_communication).then_some(&id),"diagnostic_launch":telemetry::launch_ref(&id),"app_id":l.app,"deployment_id":l.runtime_id(),"visit":l.visit.as_ref().and_then(|id|d.visits.get(id)).map(|v|json!({"expires_at":v.expires,"authorization_seconds":30})),"build_id":l.build,"library_url":format!("https://{}/library",p.domain()),"guest":l.guest,"player_id":player,"name":if l.guest {"Guest"}else{&d.members[&l.email].name},"player_ticket":game_token(&h),"network_path":p.network_label(&id,&l),"manifest":manifest,"graphics_resolution":graphics_resolution,"capabilities":{"sessions":crate::dedicated::capabilities(),"sdk":sdk_progress::context(&b.manifest,l.guest,p.config().controller.sdk_records_enabled(),crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some())),"runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"device_settings":crate::sdk_contract::device_settings()},"runtime":p.refresh(&id)?}),
+        json!({"chat_launch":(!l.guest && !d.members[&l.email].limited_communication).then_some(&id),"diagnostic_launch":telemetry::launch_ref(&id),"app_id":l.app,"deployment_id":l.runtime_id(),"visit":l.visit.as_ref().and_then(|id|d.visits.get(id)).map(|v|json!({"expires_at":v.expires,"authorization_seconds":30})),"build_id":l.build,"library_url":format!("https://{}/library",p.domain()),"guest":l.guest,"player_id":player,"avatar":launch_avatar(&d,&l),"name":if l.guest {"Guest"}else{&d.members[&l.email].name},"player_ticket":game_token(&h),"network_path":p.network_label(&id,&l),"manifest":manifest,"graphics_resolution":graphics_resolution,"capabilities":{"sessions":crate::dedicated::capabilities(),"sdk":sdk_progress::context(&b.manifest,l.guest,p.config().controller.sdk_records_enabled(),crate::sdk_contract::with_peerjs(p.relay.is_some(), p.config().controller.peerjs_port.is_some())),"runtime_sessions":runtime::capabilities(),"presence":presence::capabilities(),"launch_intents":crate::launch_intent::capabilities(),"cloud_checkpoints":crate::cloud::capabilities(p.config().controller.cloud_save_budget_mb),"device_settings":crate::sdk_contract::device_settings()},"runtime":p.refresh(&id)?}),
     ))
 }
 fn client_ip(h: &HeaderMap) -> Option<IpAddr> {
@@ -2078,6 +2088,7 @@ async fn peer_join(State(p): State<Platform>, h: HeaderMap, Json(body): Json<Pee
         } else {
             data.members[&launch.email].name.clone()
         },
+        avatar: launch_avatar(&data, &launch).map(str::to_owned),
         guest: launch.guest,
     };
     let (mut result, created) = p.peers.join(
@@ -2388,7 +2399,7 @@ async fn verify_ticket(
         now(),
     )?;
     Ok(reply(
-        json!({"app_id":app,"player_id":if l.guest{format!("guest-{id}")}else{data.player_id(&l.email)},"name":if l.guest{"Guest"}else{&data.members[&l.email].name},"guest":l.guest,"expires_at":l.expires}),
+        json!({"app_id":app,"player_id":if l.guest{format!("guest-{id}")}else{data.player_id(&l.email)},"name":if l.guest{"Guest"}else{&data.members[&l.email].name},"guest":l.guest,"avatar":launch_avatar(&data,&l),"expires_at":l.expires}),
     ))
 }
 fn game_asset_headers(headers: &mut HeaderMap, isolated: bool) {

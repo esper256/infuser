@@ -30,7 +30,9 @@ HTTP health check, signed upgrade, pings, token renewal and session reports.
 3. In `message`, validate gameplay against server-owned state. The player
    identity comes from `seat.player`. Treat every byte of the frame as
    untrusted. Reject stale match and decision IDs. A text or binary frame
-   goes through unchanged.
+   goes through unchanged. For [portraits](../../docs/sdk/api.md#profile-pictures),
+   `seat.player.avatar` holds an optional preset ID. When constructing a
+   `Player` in your tests, add `avatar: None` for initials.
 4. In `sessions`, include pending and suspended seats' rooms. Report
    joinability from game state. Use [discovery](../../docs/dedicated-sessions.md#show-match-rules-before-joining)
    for optional public rules. Omit a room to close it permanently.
