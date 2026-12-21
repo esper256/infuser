@@ -41,7 +41,7 @@ async function fixture(t,create,options={}) {
       assert.deepEqual(body,{app_id:'pond',instance_id:'runtime'});
       const exp=Math.floor(Date.now()/1000)+120;
       return send({scope:{...scope,...options.changedScope,exp},token:'token'+(++number),expires_at:exp,
-        connection:{path:'/socket'},coordinator:epoch,draining:false});
+        results_v1:options.results,connection:{path:'/socket'},coordinator:epoch,draining:false});
     }
     assert.equal(request.headers.Authorization,'Bearer token'+number);
     if(url.pathname==='/api/server/v1/control')return send({state:'running',coordinator:epoch});
@@ -51,6 +51,11 @@ async function fixture(t,create,options={}) {
       if(body.coordinator!==epoch)return send({error:{code:'coordinator_restarted'}},409);
       reports.push(body);
       return send({accepted:true,seq:body.seq,coordinator:epoch});
+    }
+    if(url.pathname==='/api/server/v1/connections/one/result'){
+      assert.equal(request.method,'PUT');
+      options.sent=body;
+      return send({status:'recorded'});
     }
     assert.match(url.pathname,/^\/api\/server\/v1\/connections\/[^/]+\/admission$/);
     decisions.push({path:url.pathname,body});
@@ -70,7 +75,8 @@ async function fixture(t,create,options={}) {
       options.reserved?.();
       await options.wait;
       if(options.malformed)return {release:()=>calls.push('release')};
-      return {session:room,release:()=>calls.push('release'),attach(socket,{signal}){
+      return {session:room,release:()=>calls.push('release'),attach(socket,{signal,reportResult}){
+        options.reportResult=reportResult;
         if(options.resolveOnAbort)return new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
         if(options.failAttach)throw Error('attach failed');
         if(options.failAsyncAttach)return Promise.reject(Error('attachment failed'));
@@ -106,6 +112,29 @@ for(const [version,create] of Object.entries({current,frozen})) {
     assert.deepEqual(f.calls,['reserve river','attach','release']);
   });
 }
+test('only a supported member seat can report results, with refreshed authorization',async t=>{
+  const options={results:true};
+  const f=await fixture(t,current,options);
+  f.open('one');
+  await f.hosting.report();
+  options.unauthorized=true;
+  await f.hosting.report();
+  const batch={achievements:['win'],bests:{points:42}};
+  assert.deepEqual(await options.reportResult(batch),{status:'recorded'});
+  assert.deepEqual(options.sent,batch);
+  f.open('two',{guest:true,player_id:'guest-two',launch_id:'second'});
+  await f.hosting.report();
+  assert.deepEqual(await options.reportResult(batch),{status:'unavailable'});
+});
+
+test('old coordinators need no new routes',async t=>{
+  const options={};
+  const f=await fixture(t,current,options);
+  f.open('one');
+  await f.hosting.report();
+  assert.deepEqual(await options.reportResult({achievements:['win']}),{status:'unavailable'});
+  assert.equal(options.sent,undefined);
+});
 test('wrong signed scope never reaches the game or an admission endpoint',async t=>{
   const f=await fixture(t,current);
   for(const field of Object.keys(scope))f.open(field,{[field]:'other'});

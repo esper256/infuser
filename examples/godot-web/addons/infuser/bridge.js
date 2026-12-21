@@ -44,6 +44,7 @@
         else if (operation === 'mark') value = await api.lifecycle?.mark(args.phase);
         else if (operation === 'earned') value = await api.achievements?.list();
         else if (operation === 'report_earned') value = await api.achievements?.reportEarned(args.ids, {source:args.source});
+        else if (operation === 'read_best') value = await api.bests?.get?.(args.metric) ?? {status:'unavailable'};
         else if (operation === 'report_best') value = await api.bests?.report(args.metric, args.value, {source:args.source});
         else if (operation === 'load') value = await api.cloud.load(args.group);
         else if (operation === 'commit') value = await api.cloud.commit(args.group, args.checkpoint);

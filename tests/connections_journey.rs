@@ -97,7 +97,7 @@ async fn borrowed_servers_isolate_admission_and_cut_off_expired_visits() -> Resu
         }}))).await.unwrap();
     }));
     let config: Config = toml::from_str(&format!(
-        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\nprivate_groups=true\nvisits=true",
+        "[controller]\nstate_dir={:?}\ndisk_reserve_mb=64\nprivate_groups=true\nvisits=true\nsdk_target_1='accept'\nsdk_records=true",
         dir.path()
     ))?;
     platform::member(&config, "a@example.test", "Visitor", false, true)?;
@@ -109,7 +109,7 @@ async fn borrowed_servers_isolate_admission_and_cut_off_expired_visits() -> Resu
     let deployment = p.db.edit(|d| {
         d.groups.names.insert("host".into(),"Host".into());
         d.apps.insert("pond".into(),App {publication: None,build:"one".into(),listed:true,updated:now()});
-        d.builds.insert("pond/one".into(),Build{manifest:serde_json::from_value(json!({"schema_version":1,"app_id":"pond","title":"Pond","play_modes":["multiplayer"],"server_start":"on_demand","sessions":{"policy":"shared","max_players_per_session":8},"multiplayer":{"mode":"dedicated","transport":"websocket","max_players":8,"join_policy":"anytime"},"sdk":{"major":1,"api_major":1,"required_capabilities":[CAPABILITY,"sessions.v1","sessions.recovery.v1"]}}))?,server:Some(spec),spa:false,cross_origin_isolation:false,ready:true,created:now(),files:Default::default()});
+        d.builds.insert("pond/one".into(),Build{manifest:serde_json::from_value(json!({"schema_version":1,"app_id":"pond","title":"Pond","play_modes":["multiplayer"],"server_start":"on_demand","sessions":{"policy":"shared","max_players_per_session":8},"multiplayer":{"mode":"dedicated","transport":"websocket","max_players":8,"join_policy":"anytime"},"sdk":{"major":1,"api_major":1,"target":1,"required_capabilities":[CAPABILITY,"sessions.v1","sessions.recovery.v1"],"features":{"achievements.v1":{"items":[{"id":"win","name":"Winner"}]},"bests.v1":{"items":[{"id":"points","label":"Points","unit":"points","order":"max","rules":1}]}}}}))?,server:Some(spec),spa:false,cross_origin_isolation:false,ready:true,created:now(),files:Default::default()});
         d.visits.insert("visit".into(),Visit{name:"Saturday".into(),host:"host".into(),participants:BTreeMap::from([("a@example.test".into(),Participant{after_message:0,ended:false})]),games:["pond".into()].into(),expires:now()+3600,ended:false});
         d.ensure_deployment("pond","host")
     })?;
@@ -126,6 +126,7 @@ async fn borrowed_servers_isolate_admission_and_cut_off_expired_visits() -> Resu
             d.launches.insert(
                 who.into(),
                 Launch {
+                    guest_number: None,
                     deployment: (runtime != "pond").then(|| runtime.into()),
                     visit: (runtime != "pond").then(|| "visit".into()),
                     intent: None,
@@ -183,6 +184,7 @@ async fn borrowed_servers_isolate_admission_and_cut_off_expired_visits() -> Resu
             .error_for_status()?
             .json()
             .await?;
+        assert_eq!(registration["results_v1"], true);
         assert_eq!(registration["scope"]["app_id"], "pond");
         assert_eq!(
             registration["scope"]["group_id"],
@@ -275,6 +277,68 @@ async fn borrowed_servers_isolate_admission_and_cut_off_expired_visits() -> Resu
         .await?;
         parked.push(seat);
     }
+    let result = |server: usize, n: usize| {
+        http.put(format!(
+            "{base}/api/server/v1/connections/{epoch}{n:032x}/result"
+        ))
+        .header("host", "games.example.com")
+        .bearer_auth(&tokens[server])
+    };
+    let score = json!({"achievements":["win"],"bests":{"points":42}});
+    // No player selector, even for the correct instance. A bad item rolls back the entire batch.
+    assert_eq!(result(0, 3).json(&score).send().await?.status(), 404);
+    assert_eq!(
+        result(1, 3)
+            .json(&json!({"player_id":"someone","achievements":["win"]}))
+            .send()
+            .await?
+            .status(),
+        422
+    );
+    assert_eq!(
+        result(1, 3)
+            .json(&json!({"bests":{"points":999},"achievements":["unknown"]}))
+            .send()
+            .await?
+            .status(),
+        422
+    );
+    for _ in 0..2 {
+        let saved: Value = result(1, 3)
+            .json(&score)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        assert_eq!(saved, json!({"status":"recorded"}));
+    }
+    // A connected sender may also report. A lower result cannot replace the best.
+    result(1, 2)
+        .json(&json!({"bests":{"points":5}}))
+        .send()
+        .await?
+        .error_for_status()?;
+    let read = |who: &str, path: &str| {
+        http.get(format!("{base}/_infuser/api/v1/{path}"))
+            .header("host", format!("{who}.games.example.com"))
+            .bearer_auth(who)
+            .send()
+    };
+    for (who, expected) in [("away", json!(42)), ("home", Value::Null)] {
+        let best: Value = read(who, "bests/v1/points")
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        assert_eq!(best, json!({"status":"ok","value":expected}));
+    }
+    let earned: Value = read("away", "achievements/v1/earned")
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(earned["ids"], json!(["win"]));
     let report = |seq, deadline, both| {
         let mut seats = json!({(parked[0].clone()):deadline});
         if both {
@@ -319,6 +383,14 @@ async fn borrowed_servers_isolate_admission_and_cut_off_expired_visits() -> Resu
         source.end_reason = Some(platform::LaunchEnd::SignedOut);
         Ok(())
     })?;
+    assert!(
+        !result(1, 4)
+            .json(&score)
+            .send()
+            .await?
+            .status()
+            .is_success()
+    );
     let signed_out: Value = report(4, until, true)
         .send()
         .await?
@@ -326,6 +398,7 @@ async fn borrowed_servers_isolate_admission_and_cut_off_expired_visits() -> Resu
         .json()
         .await?;
     assert_eq!(signed_out["release_seats"], json!([parked[1]]));
+    assert_eq!(result(1, 4).json(&score).send().await?.status(), 403);
     assert_eq!(
         held("offline")
             .await?
@@ -343,6 +416,7 @@ async fn borrowed_servers_isolate_admission_and_cut_off_expired_visits() -> Resu
         Ok(())
     })?;
     assert_eq!(held("offline").await?.status(), 403);
+    assert_eq!(result(1, 3).json(&score).send().await?.status(), 403);
     let revoked: Value = report(5, until, false)
         .send()
         .await?
@@ -551,9 +625,10 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
     p.db.edit(|d| {
         d.apps.insert("pond".into(),App {publication: None,build:"one".into(),listed:true,updated:now()});
         d.builds.insert("pond/one".into(),Build{manifest:serde_json::from_value(json!({"schema_version":1,"app_id":"pond","title":"Pond","play_modes":["solo","multiplayer"],"solo_runtime":"client_only","server_start":"on_demand","sessions":{"policy":"shared","max_players_per_session":8},"multiplayer":{"mode":"dedicated","transport":"websocket","max_players":8,"join_policy":"anytime"},"sdk":{"major":1,"api_major":1,"required_capabilities":[CAPABILITY,"sessions.v1"]}}))?,server:Some(game),spa:false,cross_origin_isolation:false,ready:true,created:now(),files:Default::default()});
+        d.members.get_mut("a@example.test").unwrap().avatar = Some("loot-raccoon".into());
         for who in ["a","b","guest"] {
             let lease = controller.acquire("pond",who,now()-5)?;
-            d.launches.insert(who.into(),Launch{deployment:None,visit:None,intent:None,app:"pond".into(),build:"one".into(),email:if who=="b"{"b@example.test"}else{"a@example.test"}.into(),guest:who=="guest",host:format!("{who}.games.example.com"),token_hash:platform::hash(who),exchanged:true,expires:now()+300,ended:false, end_reason: None, library_session: String::new(),grant_expires:now()+120,seen:now(),lease_id:lease["lease_id"].as_str().map(str::to_owned),lease_token:lease["lease_token"].as_str().map(str::to_owned),beta:false});
+            d.launches.insert(who.into(),Launch{guest_number: None, deployment:None,visit:None,intent:None,app:"pond".into(),build:"one".into(),email:if who=="b"{"b@example.test"}else{"a@example.test"}.into(),guest:who=="guest",host:format!("{who}.games.example.com"),token_hash:platform::hash(who),exchanged:true,expires:now()+300,ended:false, end_reason: None, library_session: String::new(),grant_expires:now()+120,seen:now(),lease_id:lease["lease_id"].as_str().map(str::to_owned),lease_token:lease["lease_token"].as_str().map(str::to_owned),beta:false});
         }
         d.builds["pond/one"].manifest.validate()?;
         // Managed sessions are now an additive advertised capability.
@@ -743,6 +818,9 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
     assert_eq!(identities.len(), 3);
     assert_eq!(identities[0]["name"], "River");
     assert_eq!(identities[1]["name"], "Sky");
+    assert_eq!(identities[0]["avatar"], "loot-raccoon");
+    assert_eq!(identities[1].get("avatar"), Some(&Value::Null));
+    assert_eq!(identities[2].get("avatar"), Some(&Value::Null));
     assert_eq!(identities[2]["guest"], true);
     assert_ne!(identities[0]["player_id"], identities[2]["player_id"]);
     assert_eq!(
@@ -763,6 +841,19 @@ async fn verified_gateway_keeps_frames_and_enforces_access_without_game_cooperat
         .json()
         .await?;
     let token = registration["token"].as_str().unwrap();
+    assert_eq!(registration["results_v1"], false);
+    for id in [&ids[0], &ids[2]] {
+        assert_eq!(
+            http.put(format!("{base}/api/server/v1/connections/{id}/result"))
+                .header("host", "games.example.com")
+                .bearer_auth(token)
+                .json(&json!({"achievements":["win"]}))
+                .send()
+                .await?
+                .status(),
+            403
+        );
+    }
     let snapshot = json!({"coordinator":epoch,"seq":5,"sessions":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","label":"Shared","activity":"multiplayer","joinable":true,"max_players":8,"connections":ids}]});
     let report = |value: Value| {
         http.put(format!("{base}/api/server/v1/sessions"))

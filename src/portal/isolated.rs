@@ -22,6 +22,10 @@ pub(super) fn routes() -> Router<Platform> {
             "/api/server/v1/connections/{connection}/admission",
             post(dedicated::admission).layer(DefaultBodyLimit::max(8192)),
         )
+        .route(
+            "/api/server/v1/connections/{connection}/result",
+            put(dedicated::result).layer(DefaultBodyLimit::max(8192)),
+        )
         .route("/api/server/v1/control", get(dedicated::control))
 }
 

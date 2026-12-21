@@ -53,6 +53,7 @@ Start with the player problem. Add the features your game needs. The
 
 | Player need | What the SDK provides | What the game does |
 | --- | --- | --- |
+| Recognize a player at the table | [Profile pictures and initials](api.md#profile-pictures) | Show the Library portrait for yourself, peers and verified opponents. |
 | Play without a second login | [Launch identity and guest isolation](api.md#launch) | Use the supplied identity. Keep guests out of the owner's local data. |
 | Resume on another device or after an update | [JSON slots or file checkpoints](api.md#progress) | Load, validate and commit progress at real gameplay boundaries. |
 | Recover after a failed save or two devices editing | [Versions, history and conflict choices](../cloud-save-design.md#revisions-conflicts-and-retries) | Keep unsaved work visible and let the player resolve conflicts. |

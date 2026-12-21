@@ -28,6 +28,12 @@ func start_game() -> void:
     await load_progress(launch.value.guest, prefs)
 ```
 
+For a [Web portrait](api.md#profile-pictures), check for `avatars.v1` in
+`launch.value.capabilities.sdk.capabilities`. Read `launch.value.get("avatar")`.
+For a preset, fetch `/_infuser/assets/avatars/{id}/128.webp` from the game
+origin and decode the response with `Image.load_webp_from_buffer` before
+calling `ImageTexture.create_from_image`. Keep initials on null or failure.
+
 Supply the three screen functions in your game. Retry calls `ready` again
 after a transient error. Keep an expired or denied launch on the hosted
 path and point the player to the Library button in the player header.
@@ -118,6 +124,7 @@ Keep the returned callable and call it when removing a temporary handler.
 | Check earned achievements | `var result := await Infuser.earned()` gives `result.ids` when `result.status == "ok"`. |
 | Report an achievement after a confirmed save | `Infuser.report_earned(["deep_diver"], "play")` |
 | Restore a saved fact quietly | `Infuser.report_earned(["deep_diver"], "restore")` |
+| Read a personal best on Web | `Infuser.read_best("lights")` returns `status: "ok"` with the value or null for no record. |
 | Report a personal best | `Infuser.report_best("lights", lights, "play")` |
 
 Declare [records](api.md#records) using the same IDs in the manifest.

@@ -68,6 +68,22 @@ test('the cap rejects the overflowing write and keeps the previous values', () =
   assert.equal(store.get('k1'), null);
 });
 
+test('platform preferences survive resolution and game writes without consuming game quota', () => {
+  const storage = memoryStorage();
+  const a = createDeviceStore(storage, open);
+  const b = createDeviceStore(storage, open);
+  const prefs = {muted:true,gain:0.25,textScale:1.35};
+  assert.deepEqual(a.setEnvironment({...prefs, extra:'ignored'}), {persisted:true});
+  b.setResolution('hd');
+  for (let i = 0; i < 32; i++) b.set('k' + i, i);
+  assert.throws(() => a.setEnvironment({...prefs, gain:2}), e => e.code === 'device_value');
+  assert.throws(() => a.set('infuser.environment.v1',prefs), e => e.code === 'device_key');
+  assert.deepEqual(a.environment(), prefs);
+  assert.equal(a.resolution(), 'hd');
+  assert.equal(Object.keys(a.all()).length, 32);
+  assert.equal(createDeviceStore(storage,{...open,profile}).environment(),null);
+});
+
 test('platform resolution stays out of the game map and out of its quota', () => {
   const store = createDeviceStore(memoryStorage(), open);
   assert.equal(store.resolution(), null);

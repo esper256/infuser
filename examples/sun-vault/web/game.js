@@ -5,6 +5,23 @@ const tell=text=>{ui('notice').textContent=text;};
 const decks=[[1,3,5],[2,3,4]];
 let rules,context,deck,revision,pending,conflict,friend,marked=false;
 let socket,view,solo,timer,resume;
+function portrait({name,avatar,player_id}) {
+  const badge=document.createElement('span');
+  badge.className='portrait';
+  badge.setAttribute('aria-hidden','true');
+  const fallback=sdk.avatars?.fallback(name,player_id);
+  badge.textContent=fallback?.initials??Array.from(name)[0];
+  if(fallback)badge.style.backgroundColor=fallback.background;
+  const url=sdk.supports('avatars.v1') && sdk.avatars.url(avatar);
+  if(url){
+    const image=new Image();
+    image.alt='';
+    image.onerror=()=>image.remove();
+    image.src=url;
+    badge.append(image);
+  }
+  return badge;
+}
 function showCards(container,cards,choose) {
   ui(container).replaceChildren(...cards.map(card=>{
     const item=document.createElement(choose?'button':'span');
@@ -117,7 +134,13 @@ function display(data) {
   view=data;
   ui('menu').hidden=true;
   ui('table').hidden=false;
-  const {score,opponent,stage,history}=data;
+  const {score,opponent,stage,history,rival}=data;
+  const label=ui('rival');
+  if(rival && label.dataset.id!==rival.player_id){
+    label.dataset.id=rival.player_id;
+    label.replaceChildren(portrait(rival),rival.name);
+  }
+  label.hidden=!rival;
   ui('score').textContent='You '+score+'   /   Rival '+(opponent??'–');
   ui('history').textContent=history.map(([a,b])=>a+' vs '+b).join('   ·   ');
   const result=data.result==='complete' ? (score===opponent?'Draw':score>opponent?'You won!':'Rival won') :
@@ -250,6 +273,7 @@ ui('browse').onclick=async()=>{
         const details=info?.version===1 ?
           ' · '+info.match_type+' · '+info.format+' v'+info.revision+' · '+(info.clock_seconds?info.clock_seconds+'s':'untimed'):'';
         join.textContent='Join '+player.name+' · '+room.label+details;
+        join.prepend(portrait(player));
         join.onclick=()=>online({action:'join',target:{session_id:room.id,player_id:player.player_id}});
         list.append(join);
       }
@@ -260,7 +284,7 @@ ui('browse').onclick=async()=>{
 };
 try {
   context=await sdk.ready;
-  ui('name').textContent=context.name;
+  ui('name').replaceChildren(portrait(context),context.name);
   rules=(await WebAssembly.instantiateStreaming(fetch('rules.wasm'))).instance.exports;
   if(sdk.supports('launch_intents.v1')){
     try {friend=(await sdk.launchIntent.consume()).intent;}

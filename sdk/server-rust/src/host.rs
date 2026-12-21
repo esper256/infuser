@@ -387,7 +387,15 @@ impl<G: Game> Host<G> {
                 let (out, rx) = mpsc::channel((2_097_152 / limit).clamp(2, 64));
                 if self
                     .game
-                    .attach(&e.seat, Sender { tx: out, limit }, resumed)
+                    .attach(
+                        &e.seat,
+                        Sender {
+                            tx: out,
+                            limit,
+                            results: (!e.seat.player.guest).then(|| self.api.reporter(&connection)),
+                        },
+                        resumed,
+                    )
                     .is_err()
                 {
                     self.release(&id, Release::Cancelled);
@@ -472,6 +480,7 @@ mod tests {
                 player: Player {
                     player_id: "player".into(),
                     launch_id: "launch".into(),
+                    avatar: None,
                     guest: false,
                     name: "Sky".into(),
                 },

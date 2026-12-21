@@ -120,7 +120,7 @@ async function jumpTexture() {
 
 ## Godot Web
 
-The [Godot helper](../../examples/godot-web/addons/infuser/infuser.gd#L196-L218)
+The [Godot helper](../../examples/godot-web/addons/infuser/infuser.gd#L201-L223)
 returns **text** from Input Map. Bind `jump` in Project Settings. Pass the
 active Godot joypad device ID, or use the default for keyboard and mouse.
 Refresh this label after SDK startup, on device changes and after rebinding.

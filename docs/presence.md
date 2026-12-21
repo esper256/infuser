@@ -10,7 +10,9 @@ Managed server occupancy alone does not mean that a game is joinable: opt into
 
 Dedicated games receive an additive `sessions` array containing
 `{id,label,activity,joinable,max_players,players}`; each player has
-`{player_id,name,guest}`. Use `peer_sessions` for peer-hosted rooms.
+`{player_id,name,avatar,guest}`. The same [portrait](sdk/api.md#profile-pictures)
+is available in `players` and `peer_sessions` with `avatars.v1`. Handle null
+and missing IDs with initials. Use `peer_sessions` for peer-hosted rooms.
 Use `sessions.connect({action:'join',target:{session_id,player_id}})` for a dedicated
 target. Reports expire after 45 seconds; new joins are unavailable while an update
 drains existing runs. This adds `server_draining` to `unavailable_reason`.
@@ -36,9 +38,9 @@ if (me.capabilities.presence?.version === 1) {
   "build_id": "one",
   "self_id": "opaque-player-id",
   "players": [
-    {"player_id":"opaque-player-id","name":"River","guest":false,"is_self":true,
+    {"player_id":"opaque-player-id","name":"River","avatar":"loot-raccoon","guest":false,"is_self":true,
      "online":true,"game_open":true,"multiplayer":false},
-    {"player_id":"guest-opaque-launch-id","name":"Guest","guest":true,"is_self":false,
+    {"player_id":"guest-opaque-launch-id","name":"Guest","avatar":null,"guest":true,"is_self":false,
      "online":true,"game_open":true,"multiplayer":true}
   ],
   "peer_sessions": [{
@@ -50,7 +52,7 @@ if (me.capabilities.presence?.version === 1) {
     "max_players": 4,
     "joinable": true,
     "reason": null,
-    "players": [{"player_id":"guest-opaque-launch-id","name":"Guest","guest":true}]
+    "players": [{"player_id":"guest-opaque-launch-id","name":"Guest","avatar":null,"guest":true}]
   }],
   "can_create": true,
   "unavailable_reason": null
@@ -61,10 +63,11 @@ if (me.capabilities.presence?.version === 1) {
   current guest in this game. It does not mean playing multiplayer.
 - `game_open` means a recently heartbeating launch of this game, including title
   screens and single player. No claim about gameplay mode is inferred.
-- `multiplayer` means actual membership in this game's live peer session.
+- `multiplayer` means membership in a live peer room or dedicated multiplayer session.
 - Accounts are deduplicated by opaque player ID. Guests have their own identity
-  and the name Guest; they do not pretend to be the signed-in owner. Multiple
-  independent guest launches can appear with the same display name.
+  and a numbered name such as Guest 2. The number stays with that launch
+  across reconnects and is local to the game deployment. Older launches
+  can still say Guest. Always use player IDs to identify seats.
 
 Online/game-open activity ages out after 90 seconds without heartbeat activity.
 Peer membership uses its existing 30-second coordinator lease. Disabled members

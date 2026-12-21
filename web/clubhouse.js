@@ -251,7 +251,7 @@ function playerRows(game,players,card,closeMenu){
     info.append(el('span',playerName(player),'game-player-name'));
     info.append(el('small',playerStatus(game,player),'quiet'));
     joinable.forEach((target,index)=>{
-      const join=el('button','Join '+(player.guest?player.name+'’s guest':player.name)+(joinable.length>1?' · session '+(index+1):''),'game-player-join');join.type='button';
+      const join=el('button','Join '+(player.guest?player.name+'’s guest'+(/^Guest [0-9]+$/.test(target.name)?target.name.slice(5):''):player.name)+(joinable.length>1?' · session '+(index+1):''),'game-player-join');join.type='button';
       join.dataset.joinTarget=JSON.stringify([target.session_id,target.player_id]);
       join.onclick=()=>{
         const latest=library.apps.find(app=>app.id===game.id);

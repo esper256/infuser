@@ -12,6 +12,7 @@ use crate::{
 pub(super) struct Registry(BTreeMap<String, Hold>);
 
 struct Hold {
+    connection_id: String,
     original: Launch,
     launch_id: String,
     instance: String,
@@ -76,6 +77,7 @@ pub(super) fn park(p: &Platform, a: &Attempt, launch: Launch, time: u64) -> Resu
     registry.0.insert(
         seat.clone(),
         Hold {
+            connection_id: identity.connection_id.clone(),
             original: launch,
             launch_id: identity.launch_id.clone(),
             player: identity.player_id.clone(),
@@ -91,6 +93,16 @@ pub(super) fn park(p: &Platform, a: &Attempt, launch: Launch, time: u64) -> Resu
         },
     );
     Ok(())
+}
+
+// An old sender loses access when the seat expires, is released or changes hands.
+pub(super) fn holds_connection(p: &Platform, seat: &str, id: &str) -> bool {
+    p.recovery
+        .lock()
+        .unwrap()
+        .0
+        .get(seat)
+        .is_some_and(|hold| hold.connection_id == id && hold.until > now())
 }
 
 pub(super) fn expire(p: &Platform) -> Result<()> {

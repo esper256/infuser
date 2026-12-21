@@ -34,6 +34,7 @@ pub struct Identity {
     pub seat_id: Option<String>,
     pub player_id: String,
     pub name: String,
+    pub avatar: Option<String>,
     pub guest: bool,
     #[serde(default)]
     pub request: crate::dedicated::Request,
@@ -142,6 +143,7 @@ pub struct Attempt {
     pub updated: u64,
     pub session: Option<crate::dedicated::Session>,
     pub admission: Option<String>,
+    pub result_until: Option<u64>,
     pub claim_hash: Option<String>,
 }
 #[derive(Default)]
@@ -219,6 +221,7 @@ mod tests {
             connection_id: "connection".into(),
             player_id: "player".into(),
             name: "River".into(),
+            avatar: None,
             guest: false,
             request: Default::default(),
         }
@@ -265,6 +268,7 @@ mod tests {
                 updated: 100,
                 session: None,
                 admission: None,
+                result_until: None,
                 claim_hash: None,
             },
         )?;
@@ -286,6 +290,7 @@ mod tests {
                 updated: 100,
                 session: None,
                 admission: None,
+                result_until: None,
                 claim_hash: None,
             },
         )?;

@@ -22,10 +22,12 @@ window.addEventListener('message', event => {
       let raw = await (await fetch('/__device',{headers})).json();
       const store = createDeviceStore({getItem:()=>raw,setItem:(_,next)=>{raw=next;}},
         {app:'sandbox',profile:'guest',persisted:true});
-      if (op === 'get') reply.value = store.get(key);
+      if (op === 'environment-get') reply.value = store.environment();
+      else if (op === 'get') reply.value = store.get(key);
       else if (op === 'all') reply.value = store.all();
-      else if (op === 'set' || op === 'remove') {
-        store[op](key,value);
+      else if (op === 'set' || op === 'remove' || op === 'environment-set') {
+        if (op === 'environment-set') store.setEnvironment(value);
+        else store[op](key,value);
         if (!(await fetch('/__device',{method:'PUT',headers,body:raw})).ok) throw Error('Device setting failed');
       } else if (op !== 'persisted') throw Error('Unknown setting operation');
       reply.ok = reply.persisted = true;

@@ -78,14 +78,34 @@ async function moonhop(page,url,call) {
   await page.fill('#data','{"schema":1,"cleared":3}');
   await page.click('#save');
   await page.getByText('Wrote version 2').waitFor();
+  const prefs = {muted:true,gain:0.25,textScale:1.35};
+  assert.deepEqual(await win.frames()[1].evaluate(async value=>
+    (await import('/_infuser/sdk/v1.js')).environment.configure(value),prefs), {persisted:true});
   const other = await call('launch',{player:'river'});
+  async function settings(launch) {
+    await page.goto(launch.url);
+    return page.frames()[1].evaluate(async()=>{
+      const {muted,gain,textScale}=await (await import('/_infuser/sdk/v1.js')).environment.prepare();
+      return {muted,gain,textScale};
+    });
+  }
+  assert.deepEqual(await settings(other),prefs);
   assert.equal((await read(other.id)).data.cleared,3);
   const guest = await call('launch',{player:'guest'});
+  for (const launch of [guest,await call('launch',{player:'sky'})]) {
+    assert.deepEqual(await settings(launch),{muted:false,gain:1,textScale:1});
+  }
   await call('save',{id:guest.id,slot:'journey',data:first});
   for (const player of ['guest','sky']) {
     assert.equal((await read((await call('launch',{player})).id)).version,0);
   }
   assert.equal((await read(id)).version,2);
+  await page.goto(guest.url);
+  assert.deepEqual(await page.frames()[1].evaluate(async()=>{
+    const {ready,avatars}=await import('/_infuser/sdk/v1.js');
+    const {guest,avatar}=await ready;
+    return [guest,avatar,avatars.url(avatar)];
+  }),[true,null,null]);
 }
 
 async function checkpoints(page,url,call) {
@@ -97,6 +117,34 @@ async function checkpoints(page,url,call) {
   const fault = fault=>call('fault',{id,fault});
   await fault('none');
   assert.equal(await frame.evaluate(async ()=>(await (await import('/_infuser/sdk/v1.js')).retryReady()).name),'River');
+  const portraits = await frame.evaluate(async () => {
+    const {ready, supports, avatars} = await import('/_infuser/sdk/v1.js');
+    const {avatar} = await ready;
+    const sizes = [];
+    for (const size of [128,256]) {
+      const image = new Image();
+      image.src = avatars.url(avatar,size);
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image,0,0);
+      ctx.getImageData(0,0,1,1); // A cross-origin image would taint the canvas.
+      sizes.push([image.naturalWidth,image.naturalHeight]);
+    }
+    return {
+      avatar, supported:supports('avatars.v1'), sizes, url:avatars.url(avatar),
+      invalid:[null,'','../river','foo/bar'].map(id=>avatars.url(id)).concat(avatars.url(avatar,64)),
+      unknown:(await fetch(avatars.url('missing-preset'))).status,
+      wrongSize:(await fetch(avatars.url(avatar).replace('128.webp','64.webp'))).status,
+      fallback:avatars.fallback('  River Lake Sky ', 'a'), emoji:avatars.fallback('🎮x!').initials
+    };
+  });
+  assert.deepEqual(portraits,{
+    avatar:'loot-raccoon', supported:true, sizes:[[128,128],[256,256]],
+    url:'/_infuser/assets/avatars/loot-raccoon/128.webp',
+    invalid:[null,null,null,null,null], unknown:404, wrongSize:404,
+    fallback:{initials:'RS',background:'#44405e'}, emoji:'🎮X'
+  });
   const data = {'save.json':{level:1},'map.bin':{base64:'AAEC'}};
   const read = ()=>call('read',{id,group:'level'});
   const commit = () => frame.evaluate(async files=>{

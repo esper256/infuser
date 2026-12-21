@@ -34,6 +34,9 @@ Read `GET /api/publisher/apps/APP/server-diagnostics`. The response contains:
 | `live_error` | Capture failed; null does not imply the game itself is healthy |
 | `recent` | Up to three completed runtime attempts, newest first |
 
+Isolated executable servers use the same reports as Node servers. Gameplay and
+session pipes are separate from the server’s stdout and stderr.
+
 Each container report includes its build ID when packaged by Infuser, attempt,
 capture/start/finish times, health checks, exit code, OOM flag, and stdout/stderr.
 The last 200 Docker log entries are requested, capped to the last 16 KiB per stream;

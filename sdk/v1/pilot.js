@@ -38,6 +38,12 @@ export const achievements = Object.freeze({
     optionalCall('achievements.v1', 'achievements/v1/earned', {ids, source})
 });
 export const bests = Object.freeze({
+  async get(id) {
+    if (!supports('bests.read.v1')) return {status:'unavailable'};
+    if (typeof id !== 'string' || !Object.hasOwn(discovery.best_rules, id))
+      return {status:'rejected',code:'invalid_input'};
+    return optionalCall('bests.read.v1', 'bests/v1/' + encodeURIComponent(id));
+  },
   async report(id, value, {source = 'play'} = {}) {
     if (!supports('bests.v1')) return stopped ? {status:'rejected',code:'session_ended'} : {status:'unavailable'};
     const rules = discovery.best_rules?.[id];
@@ -187,7 +193,6 @@ export const input = Object.freeze({
 
 // Read preferences explicitly before starting audio. These are device settings,
 // independent of voice and chat. Never use them for durable player progress.
-const preferenceKey = 'infuser.environment.v1';
 let preferences = {muted:null,gain:1,textScale:1};
 function applyPreferences(value) {
   const {muted,gain,textScale} = value;
@@ -200,8 +205,8 @@ let initialPreferences;
 function prepare() {
   if (!initialPreferences) initialPreferences = (async () => {
     try {
-      const saved = await device.get(preferenceKey);
-      applyPreferences(saved ?? {...preferences,muted:false});
+      const {value, persisted} = await environmentStore.read();
+      if (value || persisted) applyPreferences(value ?? {...preferences,muted:false});
     } catch { /* Unknown remains explicit when local storage cannot be read. */ }
   })();
   return initialPreferences.then(snapshot);
@@ -209,7 +214,7 @@ function prepare() {
 async function configure(patch) {
   await prepare();
   applyPreferences({...preferences,muted:preferences.muted ?? false,...patch});
-  try { return await device.set(preferenceKey,preferences); }
+  try { return {persisted:(await environmentStore.write(preferences)).persisted === true}; }
   catch { return {persisted:false}; }
 }
 const motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');

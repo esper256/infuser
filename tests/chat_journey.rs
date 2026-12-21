@@ -338,6 +338,7 @@ async fn shared_chat_permissions_retries_retention_and_update_detection() -> Res
         d.launches.insert(
             "test".into(),
             platform::Launch {
+                guest_number: None,
                 deployment: None,
                 visit: None,
                 intent: None,

@@ -96,6 +96,11 @@ func earned() -> Dictionary:
 func report_earned(ids: Array, source: String = "play") -> Dictionary:
 	return await _optional("report_earned", {"ids": ids, "source": source})
 
+func read_best(metric: String) -> Dictionary:
+	if _bridge == null:
+		return {"status": "unavailable"}
+	return await _optional("read_best", {"metric": metric})
+
 func report_best(metric: String, value: int, source: String = "play") -> Dictionary:
 	return await _optional("report_best", {"metric": metric, "value": value, "source": source})
 

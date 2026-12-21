@@ -54,6 +54,8 @@ pub struct Request {
 pub struct Player {
     pub player_id: String,
     pub name: String,
+    /// Display-only preset ID. Guests and older hosts have no portrait.
+    pub avatar: Option<String>,
     pub guest: bool,
     pub launch_id: String,
 }
@@ -125,10 +127,30 @@ pub enum Frame {
 /// Bounded per-connection queue. Replace the old sender on every attach.
 #[derive(Clone)]
 pub struct Sender {
+    results: Option<api::Reporter>,
     tx: mpsc::Sender<Frame>,
     limit: usize,
 }
 impl Sender {
+    /// Commit declared achievements and personal bests for this admitted player.
+    /// Returns false for guests and hosts without records. Safe to repeat.
+    pub async fn report_result(
+        &self,
+        achievements: &[&str],
+        bests: &[(&str, i64)],
+    ) -> anyhow::Result<bool> {
+        let Some(reporter) = &self.results else {
+            return Ok(false);
+        };
+        let bests = bests
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        reporter
+            .put(serde_json::json!({"achievements":achievements,"bests":bests}))
+            .await
+    }
+
     /// Returns the unsent frame if oversized, disconnected or backpressured.
     pub fn send(&self, frame: Frame) -> Result<(), Frame> {
         if frame.len() > self.limit {

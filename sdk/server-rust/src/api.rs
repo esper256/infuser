@@ -37,6 +37,8 @@ pub(crate) struct Registration {
     pub limits: Limits,
     #[serde(default)]
     pub recovery_seconds: u64,
+    #[serde(default)]
+    results_v1: bool,
     pub scope: Scope,
     pub connection: Socket,
     token: String,
@@ -53,13 +55,52 @@ pub(crate) struct Api {
     deployment: String,
     pub verifier: Verifier,
     registered: Option<Registration>,
+    results: tokio::sync::watch::Sender<Option<String>>,
     pub state: Control,
     pub retired: bool,
     seq: u64,
 }
 
 const URL: &str = "http://127.0.0.1:7777";
+// Retained seats follow token renewals without borrowing the game loop.
+#[derive(Clone)]
+pub(crate) struct Reporter {
+    client: Client,
+    token: tokio::sync::watch::Receiver<Option<String>>,
+    connection: String,
+}
+impl Reporter {
+    pub async fn put(&self, batch: Value) -> Result<bool> {
+        let Some(token) = self.token.borrow().clone() else {
+            return Ok(false);
+        };
+        let response = self
+            .client
+            .put(format!(
+                "{URL}/api/server/v1/connections/{}/result",
+                self.connection
+            ))
+            .bearer_auth(token)
+            .json(&batch)
+            .send()
+            .await?;
+        ensure!(
+            response.status() == reqwest::StatusCode::OK,
+            "result rejected ({})",
+            response.status()
+        );
+        Ok(true)
+    }
+}
 impl Api {
+    pub fn reporter(&self, connection: &str) -> Reporter {
+        Reporter {
+            client: self.client.clone(),
+            token: self.results.subscribe(),
+            connection: connection.into(),
+        }
+    }
+
     pub fn from_env() -> Result<Option<Self>> {
         let fields = [
             "GAME_ID",
@@ -98,6 +139,7 @@ impl Api {
             bootstrap: get("INSTANCE_TOKEN")?,
             verifier: Verifier::new(&get("CONNECTION_PUBLIC_KEY")?, get("CONNECTION_ISSUER")?)?,
             registered: None,
+            results: tokio::sync::watch::channel(None).0,
             retired: false,
             state: Control::Stopping,
             seq: 0,
@@ -187,6 +229,8 @@ impl Api {
         if reg.draining {
             self.state = Control::Draining;
         }
+        self.results
+            .send_replace(reg.results_v1.then(|| reg.token.clone()));
         self.registered = Some(reg);
         Ok(())
     }
@@ -313,6 +357,7 @@ pub(crate) fn fixture() -> (Api, Value) {
         bootstrap: "bootstrap".into(),
         verifier: Verifier::new(&"A".repeat(43), "https://games.example.test".into()).unwrap(),
         registered: None,
+        results: tokio::sync::watch::channel(None).0,
         retired: false,
         state: Control::Running,
         seq: 0,

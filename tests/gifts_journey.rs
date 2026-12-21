@@ -980,6 +980,7 @@ async fn gift_sessions_survive_visits_and_regifts() -> Result<()> {
             launch: session.launch_id.clone(),
             player: "player".into(),
             name: "Visitor".into(),
+            avatar: None,
             guest: false,
         },
         Join {

@@ -82,9 +82,9 @@ addEventListener('resize',onViewportResize);
 let sessionEnded=false;
 let deviceFrame=null,deviceOrigin=null,relayLive=false,deviceMemory=null,deviceProfile=null;
 const deviceQueue=[],deviceLocal=new Set(),deviceForwarded=new Map(),deviceWrites=new Map();
-let deviceResolutionWrite=null;
+let deviceResolutionWrite=null,deviceEnvironmentWrite=null;
 let deviceSeq=0,onDeviceReady=null;
-const DEVICE_OPS=new Set(['get','set','remove','all','persisted']);
+const DEVICE_OPS=new Set(['get','set','remove','all','persisted','environment-get','environment-set']);
 function postToRelay(message){
   if(!deviceFrame?.contentWindow||!deviceOrigin)return false;
   deviceFrame.contentWindow.postMessage(message,deviceOrigin);
@@ -103,7 +103,12 @@ function answerFromMemory(item){
       replyToGame(item.gameId,{ok:true,persisted:false});
     }else if(item.op==='all')replyToGame(item.gameId,{ok:true,value:deviceMemory.all(),persisted:false});
     else if(item.op==='persisted')replyToGame(item.gameId,{ok:true,persisted:false});
-    else if(item.op==='resolution-set'){
+    else if(item.op==='environment-get')replyToGame(item.gameId,{ok:true,value:deviceMemory.environment(),persisted:false});
+    else if(item.op==='environment-set'){
+      deviceMemory.setEnvironment(item.value);
+      deviceEnvironmentWrite=deviceMemory.environment();
+      replyToGame(item.gameId,{ok:true,persisted:false});
+    }else if(item.op==='resolution-set'){
       deviceMemory.setResolution(item.value);
       deviceResolutionWrite=item.value;
     }
@@ -121,9 +126,11 @@ function postRelayItem(item){
 }
 function replayMemory(){
   // Straight to the relay. The pending queue stops at 32, and a full bag plus
-  // the HD/MAX write is 33 items.
+  // platform writes can exceed that limit.
   for(const [key,write] of deviceWrites)postRelayItem({local:true,op:write.op,key,value:write.value});
   if(deviceResolutionWrite)postRelayItem({local:true,op:'resolution-set',value:deviceResolutionWrite});
+  if(deviceEnvironmentWrite)postRelayItem({local:true,op:'environment-set',value:deviceEnvironmentWrite});
+  deviceEnvironmentWrite=null;
   deviceWrites.clear();
   deviceResolutionWrite=null;
 }

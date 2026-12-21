@@ -69,6 +69,7 @@ async fn main() -> Result<()> {
             data.launches.insert(
                 id.into(),
                 Launch {
+                    guest_number: None,
                     deployment: None,
                     visit: None,
                     intent: None,
@@ -240,6 +241,7 @@ fn join(
             },
             launch: launch.into(),
             player: format!("player-{launch}"),
+            avatar: None,
             name: "Guest".into(),
             guest: true,
         },
