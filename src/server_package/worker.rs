@@ -8,6 +8,9 @@ use tokio::{
     process::Command,
 };
 
+mod isolated;
+pub use isolated::ExecutableWorker;
+
 pub type Progress = Arc<dyn Fn(Phase, &str) -> Result<()> + Send + Sync>;
 const OWNER: &str = "org.infuser.package.owner";
 const JOB: &str = "org.infuser.package.job";
@@ -89,6 +92,10 @@ fn check_packaging_space(
 impl DockerWorker {
     fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new("docker");
+        // Docker otherwise injects the client's configured proxy credentials
+        // into create/run, including images committed from those containers.
+        #[cfg(target_os = "linux")]
+        c.env("DOCKER_CONFIG", "/proc/self/infuser-empty");
         c.args([
             "--host",
             &format!("unix://{}", self.settings.docker_socket.display()),
@@ -181,6 +188,35 @@ impl DockerWorker {
         );
         Ok(())
     }
+    async fn check_space(&self) -> Result<()> {
+        let info: Value =
+            serde_json::from_str(&self.run(&["info", "--format", "{{json .}}"], 15).await?)?;
+        let docker_root = Path::new(
+            info["DockerRootDir"]
+                .as_str()
+                .context("Docker filesystem missing")?,
+        );
+        let docker_disk = rustix::fs::statvfs(docker_root)?;
+        let docker_free = docker_disk.f_bavail.saturating_mul(docker_disk.f_frsize);
+        let enabled = crate::platform::storage_lifecycle::enabled(&self.settings.state_dir);
+        let (state_free, same_disk) = if enabled {
+            let state_disk = rustix::fs::statvfs(&self.settings.state_dir)?;
+            (
+                state_disk.f_bavail.saturating_mul(state_disk.f_frsize),
+                fs::metadata(docker_root)?.dev() == fs::metadata(&self.settings.state_dir)?.dev(),
+            )
+        } else {
+            (0, false)
+        };
+        check_packaging_space(
+            self.settings.disk_reserve_mb,
+            state_free,
+            docker_free,
+            same_disk,
+            enabled,
+        )?;
+        Ok(())
+    }
     async fn build_inner(
         &self,
         owner: &str,
@@ -212,32 +248,7 @@ impl DockerWorker {
             image["Os"] == "linux" && image["Architecture"] == architecture,
             "Node image does not match this host architecture"
         );
-        let info: Value =
-            serde_json::from_str(&self.run(&["info", "--format", "{{json .}}"], 15).await?)?;
-        let docker_root = Path::new(
-            info["DockerRootDir"]
-                .as_str()
-                .context("Docker filesystem missing")?,
-        );
-        let docker_disk = rustix::fs::statvfs(docker_root)?;
-        let docker_free = docker_disk.f_bavail.saturating_mul(docker_disk.f_frsize);
-        let enabled = crate::platform::storage_lifecycle::enabled(&self.settings.state_dir);
-        let (state_free, same_disk) = if enabled {
-            let state_disk = rustix::fs::statvfs(&self.settings.state_dir)?;
-            (
-                state_disk.f_bavail.saturating_mul(state_disk.f_frsize),
-                fs::metadata(docker_root)?.dev() == fs::metadata(&self.settings.state_dir)?.dev(),
-            )
-        } else {
-            (0, false)
-        };
-        check_packaging_space(
-            self.settings.disk_reserve_mb,
-            state_free,
-            docker_free,
-            same_disk,
-            enabled,
-        )?;
+        self.check_space().await?;
         let lock = fs::read(source.join("package-lock.json"))
             .context("server source needs package-lock.json")?;
         let packages = dependencies(&fs::read(source.join("package.json"))?, &lock)?;
@@ -426,53 +437,83 @@ impl DockerWorker {
             .context("packaged image missing ID")?
             .to_owned();
         ensure!(pinned_image(&id), "invalid packaged image ID");
+        self.readiness(&name, (&owner_label, &job_label), recipe, &id, progress)
+            .await?;
+        Ok(Artifact {
+            image: id,
+            image_bytes: built["Size"].as_u64().context("image size missing")?,
+            base_image: base,
+            lock_sha256: digest(&lock),
+            recipe_version: RECIPE_VERSION,
+        })
+    }
+    async fn readiness(
+        &self,
+        name: &str,
+        (owner_label, job_label): (&str, &str),
+        recipe: &Recipe,
+        id: &str,
+        progress: &Progress,
+    ) -> Result<()> {
         progress(
             Phase::Checking,
             "Checking readiness in an isolated disposable server.",
         )?;
         let smoke = format!("{name}-check");
         let memory = format!("{}m", recipe.memory_mb.min(BUILD_MEMORY_MB));
-        self.run(
-            &[
-                "run",
-                "--detach",
-                "--name",
-                &smoke,
-                "--network",
-                "none",
-                "--read-only",
-                "--init",
-                "--user",
-                "1000:1000",
-                "--cap-drop",
-                "ALL",
-                "--security-opt",
-                "no-new-privileges:true",
-                "--pids-limit",
-                "128",
-                "--memory",
-                &memory,
-                "--memory-swap",
-                &memory,
-                "--cpus",
-                "0.5",
-                "--tmpfs",
-                "/tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777",
-                "--label",
-                &owner_label,
-                "--label",
-                &job_label,
-                "--log-driver",
-                "local",
-                "--log-opt",
-                "max-size=1m",
-                "--log-opt",
-                "max-file=2",
-                &id,
-            ],
-            30,
-        )
-        .await?;
+        let cpu = if recipe.runtime == "node" {
+            BUILD_CPU_MILLIS
+        } else {
+            recipe.cpu_millis.min(BUILD_CPU_MILLIS)
+        };
+        let cpus = format!("{:.3}", cpu as f64 / 1000.0);
+        let mut args = vec![
+            "run",
+            "--pull=never",
+            "--detach",
+            "--name",
+            &smoke,
+            "--network",
+            "none",
+            "--read-only",
+            "--init",
+            "--user",
+            "1000:1000",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges:true",
+            "--pids-limit",
+            "128",
+            "--memory",
+            &memory,
+            "--memory-swap",
+            &memory,
+            "--cpus",
+            &cpus,
+            "--tmpfs",
+            "/tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777",
+            "--label",
+            owner_label,
+            "--label",
+            job_label,
+            "--log-driver",
+            "local",
+            "--log-opt",
+            "max-size=1m",
+            "--log-opt",
+            "max-file=2",
+        ];
+        let memory_limit = format!(
+            "INFUSER_MEMORY_MB={}",
+            recipe.memory_mb.min(BUILD_MEMORY_MB)
+        );
+        let cpu_limit = format!("INFUSER_CPU_MILLIS={cpu}");
+        if recipe.runtime == "executable" {
+            args.extend(["--env", &memory_limit, "--env", &cpu_limit]);
+        }
+        args.push(id);
+        self.run(&args, 30).await?;
         let deadline =
             tokio::time::Instant::now() + Duration::from_secs(recipe.startup_seconds.min(90));
         loop {
@@ -481,21 +522,17 @@ impl DockerWorker {
                 break;
             }
             if state["State"]["Running"] != true || tokio::time::Instant::now() >= deadline {
-                let log = self.run(&["logs", "--tail", "150", &smoke], 10).await?;
-                progress(Phase::Checking, &log)?;
+                if recipe.runtime == "node" {
+                    let log = self.run(&["logs", "--tail", "150", &smoke], 10).await?;
+                    progress(Phase::Checking, &log)?;
+                }
                 anyhow::bail!(
                     "server did not become ready; listen on PORT and provide the declared health endpoint"
                 );
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        Ok(Artifact {
-            image: id,
-            image_bytes: built["Size"].as_u64().context("image size missing")?,
-            base_image: base,
-            lock_sha256: digest(&lock),
-            recipe_version: RECIPE_VERSION,
-        })
+        Ok(())
     }
 }
 fn copy_source(from: &Path, to: &Path) -> Result<()> {
@@ -585,7 +622,12 @@ impl Engine for DockerWorker {
                         && object["Config"]["Labels"][JOB] == key,
                     "packaging object ownership mismatch"
                 );
-                self.run(&[object_kind, "rm", "--force", id], 30).await?;
+                if *kind == 'i' {
+                    self.run(&[object_kind, "rm", "--no-prune", "--force", id], 30)
+                        .await?;
+                } else {
+                    self.run(&[object_kind, "rm", "--force", id], 30).await?;
+                }
             }
         }
         Ok(())

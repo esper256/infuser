@@ -45,6 +45,11 @@ jobs:
           INFUSER_GROUP_BROWSER_NODE: node
           INFUSER_GAME_CHAT_BROWSER_NODE: node
         run: cargo test --locked
+      - name: Check isolated executable assembly
+        if: matrix.check == 'fast-tests'
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          bash tests/executable_worker.sh
       - name: Build Bevy WebAssembly example
         if: matrix.check == 'fast-tests'
         working-directory: examples/stone-run
