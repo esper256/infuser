@@ -65,6 +65,9 @@ pub struct Docker {
 impl Docker {
     fn command(&self) -> Command {
         let mut command = Command::new("docker");
+        // Terminal Ctrl+C must reach the sandbox first. Let any in-flight
+        // create or commit finish before deleting objects by label.
+        command.process_group(0);
         command
             .arg("--host")
             .arg(format!("unix://{}", self.settings.docker_socket.display()))

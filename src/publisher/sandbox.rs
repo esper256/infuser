@@ -23,6 +23,7 @@ use std::{
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
+mod container;
 mod multiplayer;
 mod native;
 const APP: &str = "sandbox";
@@ -86,7 +87,8 @@ fn stage(
             && let Ok(path) = project.join(value).canonicalize()
         {
             ensure!(
-                !dir.starts_with(&path),
+                !(dir.starts_with(&path)
+                    || has(args, "--executable-server") && path.starts_with(&dir)),
                 "Keep the Web export separate from server and native files"
             );
             files.retain(|(_, file)| !file.starts_with(&path));
@@ -124,7 +126,12 @@ pub(super) async fn run(project: &Path, args: &[String]) -> Result<()> {
                 options.next().is_some_and(|v| !v.starts_with('-')),
                 "Missing value for {flag}"
             ),
-            "--node-server" | "--godot" | "--no-records" | "--solo" | "--offline" => {}
+            "--executable-server"
+            | "--node-server"
+            | "--godot"
+            | "--no-records"
+            | "--solo"
+            | "--offline" => {}
             _ => anyhow::bail!("Unknown sandbox option {flag}. See infuser sdk sandbox --help"),
         }
     }
@@ -133,6 +140,22 @@ pub(super) async fn run(project: &Path, args: &[String]) -> Result<()> {
         &fs::read(project.join(AUTHORING_MANIFEST)).context("Missing infuser.game.json")?,
     )?;
     let (_, manifest) = authoring_manifest(&settings, APP, args)?;
+    let executable = has(args, "--executable-server");
+    if executable {
+        ensure!(
+            !has(args, "--node-server")
+                && !has(args, "--server-port")
+                && !has(args, "--godot")
+                && settings["server"]["runtime"] == "executable"
+                && manifest.dedicated_sessions(),
+            "Use --executable-server alone with an executable managed WebSocket game"
+        );
+    } else {
+        ensure!(
+            settings["server"]["runtime"] != "executable",
+            "The declared server requires explicit --executable-server and INFUSER_EXECUTABLE_BASE"
+        );
+    }
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let files = stage(
@@ -160,62 +183,85 @@ pub(super) async fn run(project: &Path, args: &[String]) -> Result<()> {
     cfg.controller.disk_reserve_mb = 64;
     cfg.controller.sdk_target_1 = TargetRollout::Accept;
     cfg.controller.sdk_records = !has(args, "--no-records");
-    let (p, _relay) =
-        multiplayer::platform(cfg, &project, &settings, &manifest, args, &host).await?;
-    p.db.edit(|d| {
-        d.builds.insert(
-            "sandbox/local".into(),
-            Build {
-                manifest: manifest.clone(),
-                server: p
-                    .controller
-                    .snapshot()
-                    .games
-                    .get(APP)
-                    .map(|g| g.spec.clone()),
-                spa: settings["spa"] == true,
-                cross_origin_isolation: isolated,
-                ready: true,
-                created: now(),
-                files: files.into(),
-            },
-        );
-        d.apps.insert(
-            APP.into(),
-            App {
-                publication: None,
-                build: "local".into(),
-                listed: true,
-                updated: now(),
-            },
-        );
-        d.owners.insert(APP.into(), "river@example.com".into());
-        Ok(())
-    })?;
-    let key = secret();
-    let url = format!("http://{host}/#{key}");
-    let lab = Arc::new(Lab {
-        routes: portal::router(p.clone()),
-        platform: p,
-        host,
-        key,
-        manifest,
-        web,
-        isolated,
-        native,
-        launches: Mutex::default(),
-        device: Default::default(),
-        log: Mutex::default(),
-    });
-    let router = Router::new().fallback(dispatch).with_state(lab);
-    println!("{}", json!({"url":url}));
-    eprintln!("Open the URL above. Ctrl+C stops the sandbox and discards test data.");
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+    let image = if executable {
+        Some(container::Image::prepare(&cfg, &project, &settings, &files).await?)
+    } else {
+        None
+    };
+    let result = async {
+        let (p, _relay) = multiplayer::platform(
+            cfg,
+            &project,
+            &settings,
+            &manifest,
+            args,
+            &host,
+            image.as_ref().map(|i| i.spec.clone()),
+        )
         .await?;
-    Ok(())
+        p.db.edit(|d| {
+            d.builds.insert(
+                "sandbox/local".into(),
+                Build {
+                    manifest: manifest.clone(),
+                    server: p
+                        .controller
+                        .snapshot()
+                        .games
+                        .get(APP)
+                        .map(|g| g.spec.clone()),
+                    spa: settings["spa"] == true,
+                    cross_origin_isolation: isolated,
+                    ready: true,
+                    created: now(),
+                    files: files.into(),
+                },
+            );
+            d.apps.insert(
+                APP.into(),
+                App {
+                    publication: None,
+                    build: "local".into(),
+                    listed: true,
+                    updated: now(),
+                },
+            );
+            d.owners.insert(APP.into(), "river@example.com".into());
+            Ok(())
+        })?;
+        let key = secret();
+        let url = format!("http://{host}/#{key}");
+        let lab = Arc::new(Lab {
+            routes: portal::router(p.clone()),
+            platform: p.clone(),
+            host,
+            key,
+            manifest,
+            web,
+            isolated,
+            native,
+            launches: Mutex::default(),
+            device: Default::default(),
+            log: Mutex::default(),
+        });
+        let router = Router::new().fallback(dispatch).with_state(lab);
+        if let Some(image) = image.as_ref() {
+            return image.serve(p, listener, router, &url).await;
+        }
+        println!("{}", json!({"url":url}));
+        eprintln!("Open the URL above. Ctrl+C stops the sandbox and discards test data.");
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async {
+                let _ = tokio::signal::ctrl_c().await;
+            })
+            .await?;
+        Ok(())
+    }
+    .await;
+    if let Some(image) = image {
+        image.cleanup().await?;
+    }
+    result
 }
 
 impl Lab {

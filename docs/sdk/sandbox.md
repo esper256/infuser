@@ -77,6 +77,7 @@ optional achievement and best storage.
 | Native Godot or dual format | Use `infuser sdk sandbox . --godot` with the complete project, the standard Infuser autoload and Godot on PATH. Choose **Godot command** and run the printed command in a second terminal. If assets require importing, first append `--headless --import` to that command, then run it unchanged. A temporary project copy uses a loopback bootstrap for the add-on's native HTTP calls. If a Web export is present, use **Play Web** as the same player to check shared saves. |
 | Peer-hosted WebRTC | Open River and Sky and create or join the same room in game. Local Infuser handles signaling and supplies a loopback TURN relay. For PeerJS also start a local PeerServer and pass `--peerjs-port 7780` (or its actual port). |
 | Dedicated, persistent world or shared solo Node backend | Install the declared server's locked dependencies first. Pass `--node-server` to allow executing `server.entry` under local Node. The sandbox supplies the port, health checks, instance identity, connection API and WebSocket proxy. Open two players for a shared run. |
+| Linux x86-64 executable with managed WebSocket sessions | Stage the [trusted base](#run-an-executable-server) and pass `--executable-server`. The sandbox assembles an isolated image and issues disposable credentials. |
 | Existing backend using `/_infuser/server/` | Run the game server yourself on loopback. Use `--server-port PORT` for its HTTP and WebSocket traffic. Provide a successful GET at `server.health_path` (default `/healthz`). This path does not register managed sessions. |
 
 For [PeerJS](../../examples/peerjs-fixture/README.md), stage the browser
@@ -90,6 +91,54 @@ node examples/dedicated-node/prepare.mjs
 npm ci --ignore-scripts --prefix .local/dedicated-sdk-project/server
 infuser sdk sandbox .local/dedicated-sdk-project --node-server
 ```
+
+## Run an executable server
+
+Use Linux x86-64 with a local Docker Engine at `/var/run/docker.sock`,
+cgroup v2 CPU, memory, swap and PID limits, and permission to use Docker.
+Use a development engine separate from a running Infuser installation.
+A live controller treats sandbox containers as untracked during recovery.
+Only run trusted Web exports. The server can be written in any language
+that produces a self-contained static Linux x86-64 ELF executable.
+
+From a trusted Infuser checkout with Rust's `x86_64-unknown-linux-musl`
+target already installed, build the guard once and keep its immutable
+image ID in the same shell. Use a game with [managed sessions](../dedicated-sessions.md),
+a built Web export and a separate private server directory.
+
+```sh
+INFUSER_EXECUTABLE_BASE=$(bash deploy/executable-base/build.sh)
+export INFUSER_EXECUTABLE_BASE
+infuser sdk sandbox /path/to/game --executable-server
+```
+
+For example, add these fields to the game's `infuser.game.json`.
+
+```json
+{
+  "web_dir": "web",
+  "server": {
+    "runtime": "executable",
+    "platform": "linux-x86_64",
+    "dir": "server-dist",
+    "entry": "duel",
+    "health_path": "/healthz"
+  }
+}
+```
+
+Provide HTTP 200 at the health path on `PORT` during the credential-free
+readiness check. During live play, register when `INFUSER_INSTANCE_TOKEN`
+is present. Use the provided `INFUSER_API_URL` and retry registration while
+the local gateway starts. The container sees only its own loopback network.
+Infuser copies the private bundle into a disposable image, checks the same
+limits as hosted assembly and never executes the binary on the host.
+If isolation checks fail, use a Docker engine that enforces those limits.
+
+Ctrl+C or SIGTERM requests cleanup. Allow any in-flight assembly and
+readiness check to finish. The sandbox removes the game container and
+image while retaining the trusted base. Publishing still requires a host
+that advertises the matching recipe.
 
 ## Drive it from an agent
 
@@ -132,7 +181,7 @@ with SIGINT after closing your test windows.
 ## What still needs a hosted test
 
 Verify the [player checklist](testing.md#play-through-the-requirements)
-on the actual platform. The sandbox skips sign-in, upload, packaging,
+on the actual platform. The sandbox skips sign-in, upload, the hosted packaging queue,
 Library UI and cross-device networking. Local servers use loopback HTTP
 and WebSockets. Games hard-coding secure URLs or requiring custom server
 images need their own test environment. Native source play exercises

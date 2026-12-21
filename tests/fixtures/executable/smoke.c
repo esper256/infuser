@@ -33,7 +33,9 @@ static int registration(void) {
     if (!getenv("INFUSER_INSTANCE_ID") || !getenv("INFUSER_INSTANCE_TOKEN")
         || !getenv("INFUSER_API_URL") || strcmp(getenv("INFUSER_API_URL"), "http://127.0.0.1:7777"))
         return 0;
-    snprintf(body, sizeof(body), "{\"app_id\":\"pond\",\"instance_id\":\"%s\"}", getenv("INFUSER_INSTANCE_ID"));
+    const char *app = getenv("INFUSER_GAME_ID");
+    if (!app || (strcmp(app, "pond") && strcmp(app, "sandbox"))) return 0;
+    snprintf(body, sizeof(body), "{\"app_id\":\"%s\",\"instance_id\":\"%s\"}", app, getenv("INFUSER_INSTANCE_ID"));
     int status = -1;
     for (int i=0; i<100 && status == -1; ++i) {
         status = call("POST", "/api/server/v1/register", getenv("INFUSER_INSTANCE_TOKEN"), body, reply);

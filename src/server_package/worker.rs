@@ -92,6 +92,9 @@ fn check_packaging_space(
 impl DockerWorker {
     fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new("docker");
+        // Terminal Ctrl+C must reach the sandbox first. Let any in-flight
+        // create or commit finish before deleting objects by label.
+        c.process_group(0);
         // Docker otherwise injects the client's configured proxy credentials
         // into create/run, including images committed from those containers.
         #[cfg(target_os = "linux")]
