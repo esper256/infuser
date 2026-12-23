@@ -600,6 +600,57 @@ async fn connect_publish_update_existing_web_project() -> Result<()> {
         active,
         "failed server check must preserve the old client/server pair"
     );
+    let live_caps: Value = reqwest::Client::builder()
+        .add_root_certificate(reqwest::Certificate::from_pem(&std::fs::read(
+            root.join("test-ca.pem"),
+        )?)?)
+        .build()?
+        .get(format!("{url}/api/publisher/capabilities"))
+        .header("host", "games.example.com")
+        .bearer_auth(
+            serde_json::from_slice::<Value>(&std::fs::read(root.join(connection))?)?["token"]
+                .as_str()
+                .unwrap(),
+        )
+        .send()
+        .await?
+        .json()
+        .await?;
+    assert_eq!(
+        live_caps["active_build"]["play_modes"],
+        json!(["solo", "multiplayer"])
+    );
+    assert_eq!(live_caps["active_build"]["server"], json!(true));
+    // An intentional solo update still publishes, and must say that it drops
+    // the live multiplayer build and its server.
+    let mut solo_settings: Value =
+        serde_json::from_slice(&std::fs::read(project.join("infuser.game.json"))?)?;
+    solo_settings["play_modes"] = json!(["solo"]);
+    solo_settings["solo_runtime"] = json!("client_only");
+    if let Some(object) = solo_settings.as_object_mut() {
+        object.remove("multiplayer");
+        object.remove("server");
+        object.remove("server_start");
+    }
+    std::fs::write(
+        project.join("infuser.game.json"),
+        serde_json::to_vec(&solo_settings)?,
+    )?;
+    let dropped = succeeded(cli(root, &publish, None).await?)?;
+    assert!(dropped.contains("Play modes: solo."), "{dropped}");
+    assert!(
+        dropped.contains("Warning:") && dropped.contains("drops multiplayer and the game server"),
+        "{dropped}"
+    );
+    assert!(dropped.contains("Ready in the Library."), "{dropped}");
+    let solo_live = db.read()?;
+    let solo_build =
+        &solo_live.builds[&format!("existing-game/{}", solo_live.apps["existing-game"].build)];
+    assert_eq!(
+        solo_build.manifest.play_modes,
+        vec![infuser::manifest::PlayMode::Solo]
+    );
+    assert!(solo_build.server.is_none());
     // One publish includes a playable web entry and both indexed native archives.
     let godot = root.join("Godot game");
     for dir in ["web", "linux", "windows"] {

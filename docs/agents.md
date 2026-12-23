@@ -298,8 +298,13 @@ this does not check the export files, server limits, or credentials.
 
 This reads `infuser.game.json` and project artwork. `--web-dir` skips building;
 it must point to an existing export. Follow the engine recipe for other formats.
-Upload only public runtime assets. Infuser adds the SDK when it serves the
-hosted page. Uploading does not implement saves or networking for you.
+`--solo` publishes an exclusively single-player build. Omit it when the game has
+multiplayer; the CLI refuses `--solo` if `infuser.game.json` already declares
+multiplayer. Upload only public runtime assets. Infuser adds the SDK when it
+serves the hosted page. Uploading does not implement saves or networking for you.
+The publisher prints the play modes in this build. If the current live build has
+multiplayer or a game server and this publish drops either one, it warns and
+still publishes, so an intentional solo update can proceed.
 
 If using HTTP, follow [Prepare the existing game](publishing-http.md#prepare-the-existing-game)
 and [Upload and publish](publishing-http.md#upload-and-publish), then return here.
@@ -411,6 +416,9 @@ create returns 413. Delete one with
 
 “Update it on Infuser” means build and publish with the same connection and app ID.
 [Check the host's SDK requirement](#choose-the-sdk-before-editing) first.
+Keep the live game's play modes and server unless this update is meant to change
+them. A solo-only manifest replaces a live multiplayer build. The publisher warns
+when that happens and still publishes.
 Keep the export complete and unchanged during publication. The CLI automatically
 [reuses matching files](public-api.md#reuse-unchanged-files) on supporting hosts,
 including on repeated beta uploads. Omitted files disappear from the new build.

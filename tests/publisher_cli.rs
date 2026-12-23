@@ -29,6 +29,13 @@ fn publishing_help_needs_no_credentials_or_project() {
             assert!(help.status.success(), "{help:?}");
             let usage = String::from_utf8_lossy(&help.stdout);
             assert!(usage.contains(command) && usage.contains(flag), "{usage}");
+            if command == "publish" {
+                assert!(
+                    usage.contains("exclusively single-player")
+                        && usage.contains("omit it when the game has multiplayer"),
+                    "{usage}"
+                );
+            }
         }
         if binary == env!("CARGO_BIN_EXE_infuser-publisher") {
             assert!(!top.contains("render-caddy"), "{top}");
@@ -76,6 +83,21 @@ fn validate_game_handles_authoring_and_stored_manifests() {
             dir.path(),
         );
         assert!(result.status.success(), "{result:?}");
+        std::fs::write(
+            &authoring,
+            r#"{"title":"Test","play_modes":["solo","multiplayer"],"solo_runtime":"client_only","multiplayer":{"mode":"peer_hosted","transport":"webrtc","max_players":2,"join_policy":"anytime","direct_connect":"optional","relay_fallback":"required"}}"#,
+        )
+        .unwrap();
+        let mixed = run(
+            binary,
+            &["validate-game", "infuser.game.json", "--solo"],
+            dir.path(),
+        );
+        assert!(!mixed.status.success(), "{mixed:?}");
+        assert!(
+            String::from_utf8_lossy(&mixed.stderr).contains("declares multiplayer"),
+            "{mixed:?}"
+        );
         std::fs::write(
             &authoring,
             r#"{"play_modes":["solo"],"resolution":"invalid"}"#,
