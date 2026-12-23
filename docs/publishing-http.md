@@ -286,6 +286,11 @@ to discard it. See [Unpublished beta](agents.md#optional-unpublished-beta).
 
 Inspect the response: `state:"queued"` means a managed server or peer session is
 still active. The update waits for shutdown/session end; do not call it live yet.
+If this build drops multiplayer or a game server that the current live build has,
+the response includes a `warnings` entry with `code: "drops_live_hosting"`. The
+publish still succeeds so an intentional solo update can proceed. Check that
+warning, and `capabilities.active_build` before uploading, against the modes this
+game is supposed to keep.
 GET `$BUILD_URL` for `publication_state` and check metadata with the publisher
 credential. A queued build can become `paused` when the host changes SDK
 policy. It resumes when allowed. A `failed` queued update needs an explicit

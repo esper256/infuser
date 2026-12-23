@@ -507,15 +507,53 @@ pub(super) async fn capabilities(State(p): State<Platform>, h: HeaderMap) -> Ans
         }
     }
     let catalog = p.db.catalog()?;
-    if let Some(target) = catalog
+    if let Some(build) = catalog
         .apps
         .get(&app)
         .and_then(|active| catalog.builds.get(&build_key(&app, &active.build)))
-        .and_then(|build| build.manifest.sdk.as_ref()?.target)
     {
-        result["sdk_contract"]["active_target"] = json!(target);
+        if let Some(target) = build.manifest.sdk.as_ref().and_then(|sdk| sdk.target) {
+            result["sdk_contract"]["active_target"] = json!(target);
+        }
+        result["active_build"] = json!({
+            "play_modes": build.manifest.play_modes,
+            "server": build.server.is_some(),
+        });
     }
     Ok(reply(result))
+}
+fn dropped_live_hosting(live: &platform::Build, next: &platform::Build) -> Option<Value> {
+    let live_multiplayer = live
+        .manifest
+        .play_modes
+        .contains(&crate::manifest::PlayMode::Multiplayer);
+    let next_multiplayer = next
+        .manifest
+        .play_modes
+        .contains(&crate::manifest::PlayMode::Multiplayer);
+    let live_server = live.server.is_some();
+    let next_server = next.server.is_some();
+    let drops_multiplayer = live_multiplayer && !next_multiplayer;
+    let drops_server = live_server && !next_server;
+    if !drops_multiplayer && !drops_server {
+        return None;
+    }
+    let dropped = match (drops_multiplayer, drops_server) {
+        (true, true) => "multiplayer and the game server",
+        (true, false) => "multiplayer",
+        (false, true) => "the game server",
+        (false, false) => unreachable!(),
+    };
+    Some(json!({
+        "code": "drops_live_hosting",
+        "message": format!(
+            "This build drops {dropped} that the current live build has. Online matches will stop working unless that change is intentional."
+        ),
+        "live_play_modes": live.manifest.play_modes,
+        "play_modes": next.manifest.play_modes,
+        "live_server": live_server,
+        "server": next_server,
+    }))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1091,6 +1129,18 @@ pub(super) async fn publish(
         publish.disarm();
         return Ok(games::duplicate_conflict(&duplicates));
     }
+    let hosting_warning = {
+        let data = p.db.catalog()?;
+        match (
+            data.apps
+                .get(&app)
+                .and_then(|active| data.builds.get(&build_key(&app, &active.build))),
+            data.builds.get(&build_key(&app, &build)),
+        ) {
+            (Some(live), Some(next)) => dropped_live_hosting(live, next),
+            _ => None,
+        }
+    };
     let state = if let Some(owner) = beta_owner {
         p.hold_beta(&app, &build, &owner)?
     } else {
@@ -1099,8 +1149,15 @@ pub(super) async fn publish(
     publish.succeed();
     let slug = p.db.catalog()?.game_urls[&app].slug.clone();
     let mut published = json!({"app_id":app,"build_id":build,"branch":"default","state":state,"slug":slug,"url":format!("https://{}/games/{slug}",p.domain())});
+    let mut warnings = Vec::new();
     if !duplicates.is_empty() {
-        published["warnings"] = json!([{"code":"duplicate_title","matches":duplicates}]);
+        warnings.push(json!({"code":"duplicate_title","matches":duplicates}));
+    }
+    if let Some(warning) = hosting_warning {
+        warnings.push(warning);
+    }
+    if !warnings.is_empty() {
+        published["warnings"] = json!(warnings);
     }
     let mut response = reply(published);
     if state == "queued" {

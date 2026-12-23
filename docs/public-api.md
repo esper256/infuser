@@ -43,7 +43,7 @@ inspect build status before deciding whether to repeat an operation.
 
 | Method | Route | Action |
 |---|---|---|
-| GET | `/api/publisher/capabilities` | Supported runtimes, architecture, limits |
+| GET | `/api/publisher/capabilities` | Supported runtimes, architecture, limits. When this app already has a build, `active_build` reports its `play_modes` and whether it has a `server`. |
 | POST | `/api/publisher/claim` | Exchange a setup code for permanent app-scoped credentials |
 | GET | `/api/publisher/tags` | Current tag catalog |
 | PUT | `/api/publisher/apps/APP/slug` | Rename the durable URL; preserve old aliases |
@@ -58,7 +58,7 @@ inspect build status before deciding whether to repeat an operation.
 | POST / GET | `/api/publisher/apps/APP/builds/BUILD/server-build` | Seal/queue server packaging, or inspect its state/logs |
 | GET | `/api/publisher/apps/APP/server-diagnostics` | Private live/recent runtime logs, health, exit status and build correlation |
 | GET | `/api/publisher/apps/APP/diagnostic-events` | Read this game’s recent [browser and server events](server-diagnostics.md#browser-and-game-timeline) |
-| POST | `/api/publisher/apps/APP/builds/BUILD/publish` | Validate and promote; optional `{"listed":false}` for admin-only preview. The first publish of a new game can return 409 `duplicate_title`. A missing required SDK target returns 422. Otherwise dropping or lowering an active target returns 409 unless [explicitly confirmed](publishing-http.md#sdk-rollback). |
+| POST | `/api/publisher/apps/APP/builds/BUILD/publish` | Validate and promote; optional `{"listed":false}` for admin-only preview. The first publish of a new game can return 409 `duplicate_title`. A missing required SDK target returns 422. Otherwise dropping or lowering an active target returns 409 unless [explicitly confirmed](publishing-http.md#sdk-rollback). Dropping multiplayer or a game server that the current live build has still publishes, and the response `warnings` include `drops_live_hosting`. |
 | DELETE | `/api/publisher/apps/APP/builds/BUILD` | Remove an unused build |
 | DELETE | `/api/publisher/apps/APP` | Unpublish and expire sessions; retain builds/saves |
 

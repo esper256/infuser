@@ -158,6 +158,83 @@ fn option(args: &[String], flag: &str) -> Option<String> {
 fn has(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag)
 }
+fn play_modes_label(modes: &[crate::manifest::PlayMode]) -> String {
+    modes
+        .iter()
+        .map(|mode| match mode {
+            crate::manifest::PlayMode::Solo => "solo",
+            crate::manifest::PlayMode::Multiplayer => "multiplayer",
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+fn live_hosting_drop_warning(
+    capabilities: &Value,
+    parsed: &crate::manifest::Manifest,
+    has_server: bool,
+) -> Option<String> {
+    let live = capabilities.get("active_build")?;
+    let live_modes = live.get("play_modes")?.as_array()?;
+    let live_multiplayer = live_modes
+        .iter()
+        .any(|mode| mode.as_str() == Some("multiplayer"));
+    let live_server = live.get("server").and_then(Value::as_bool).unwrap_or(false);
+    let next_multiplayer = parsed
+        .play_modes
+        .contains(&crate::manifest::PlayMode::Multiplayer);
+    dropped_live_hosting_message(
+        live_multiplayer,
+        live_server,
+        next_multiplayer,
+        has_server,
+        live_modes,
+        &parsed.play_modes,
+    )
+}
+fn dropped_live_hosting_message(
+    live_multiplayer: bool,
+    live_server: bool,
+    next_multiplayer: bool,
+    next_server: bool,
+    live_modes: &[Value],
+    next_modes: &[crate::manifest::PlayMode],
+) -> Option<String> {
+    let drops_multiplayer = live_multiplayer && !next_multiplayer;
+    let drops_server = live_server && !next_server;
+    if !drops_multiplayer && !drops_server {
+        return None;
+    }
+    let dropped = match (drops_multiplayer, drops_server) {
+        (true, true) => "multiplayer and the game server",
+        (true, false) => "multiplayer",
+        (false, true) => "the game server",
+        (false, false) => unreachable!(),
+    };
+    let live = live_modes
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "this publish drops {dropped} that the current live build has (live play modes: {live}; this build: {}). Online matches will stop working unless that change is intentional.",
+        play_modes_label(next_modes)
+    ))
+}
+fn print_publish_warnings(promotion: &Value, already_warned: bool) {
+    if already_warned {
+        return;
+    }
+    let Some(warnings) = promotion["warnings"].as_array() else {
+        return;
+    };
+    for warning in warnings {
+        if warning["code"] == "drops_live_hosting"
+            && let Some(message) = warning["message"].as_str()
+        {
+            println!("Warning: {message}");
+        }
+    }
+}
 /// Same budget the server applies to a Content-Length of this size. reqwest sends
 /// that length, so the client timeout and the server deadline agree.
 fn upload_timeout(bytes: u64) -> std::time::Duration {
@@ -272,12 +349,12 @@ const CONNECT_HELP: &str =
     "Usage: infuser connect --server HTTPS_ORIGIN --app APP_ID [--output FILE] [--ca-cert PEM_FILE]
 Reads the one-time setup code from stdin.";
 const PUBLISH_HELP: &str = "Usage: infuser publish CONNECTION.credentials.json PROJECT [--solo] [--web-dir EXPORT] [--native-linux EXPORT] [--native-windows EXPORT] [--native-only] [--godot EXECUTABLE] [--title TITLE] [--preview | --beta] [--allow-duplicate-title] [--ca-cert PEM_FILE]
-Reads infuser.game.json from PROJECT when present. Use --beta to keep a build private to its uploader.";
+Reads infuser.game.json from PROJECT when present. --solo publishes an exclusively single-player build; omit it when the game has multiplayer. Use --beta to keep a build private to its uploader.";
 const UNPUBLISH_HELP: &str =
     "Usage: infuser unpublish CONNECTION.credentials.json [--ca-cert PEM_FILE]
 Removes the game from the library without deleting builds or saves.";
 const VALIDATE_HELP: &str = "Usage: infuser validate-game MANIFEST [--app APP_ID] [--solo] [--title TITLE]
-Use the name infuser.game.json for an authoring manifest; other names are treated as stored manifests. No build or upload. The optional flags apply to authoring only.";
+Use the name infuser.game.json for an authoring manifest; other names are treated as stored manifests. No build or upload. The optional flags apply to authoring only. --solo is only for an exclusively single-player game.";
 
 pub fn show_help(args: &[String]) -> bool {
     if !args
@@ -337,9 +414,24 @@ fn authoring_manifest(
                 .join(" ")
         });
     let modes = if has(args, "--solo") {
+        let declares_multiplayer = settings
+            .get("play_modes")
+            .and_then(Value::as_array)
+            .is_some_and(|modes| {
+                modes
+                    .iter()
+                    .any(|mode| mode.as_str() == Some("multiplayer"))
+            })
+            || settings
+                .get("multiplayer")
+                .is_some_and(|value| !value.is_null());
+        ensure!(
+            !declares_multiplayer,
+            "--solo publishes an exclusively single-player build, but infuser.game.json declares multiplayer. Omit --solo to keep the game's play modes."
+        );
         json!(["solo"])
     } else {
-        settings.get("play_modes").cloned().context("Declare --solo, or put play_modes and multiplayer settings in infuser.game.json. Infuser never guesses multiplayer topology.")?
+        settings.get("play_modes").cloned().context("Put play_modes in infuser.game.json. Include multiplayer settings when the game has online play. Use --solo only for an exclusively single-player game. Infuser never guesses multiplayer topology.")?
     };
     let solo = modes.as_array().is_some_and(|a| a.contains(&json!("solo")));
     let mut manifest = json!({"schema_version":1,"app_id":app_id,"title":title,"tags":settings.get("tags").cloned().unwrap_or(json!([])),"play_modes":modes,"solo_runtime":if solo{settings.get("solo_runtime").cloned().unwrap_or(json!("client_only"))}else{Value::Null},"multiplayer":settings.get("multiplayer").cloned().unwrap_or(Value::Null)});
@@ -576,6 +668,13 @@ pub async fn run(args: &[String]) -> Result<()> {
         );
     }
     println!("Detected {engine}. Preparing {title}…");
+    println!("Play modes: {}.", play_modes_label(&parsed.play_modes));
+    let has_server = recipe.is_some() || server.as_object().is_some();
+    let mut warned_drop = false;
+    if let Some(message) = live_hosting_drop_warning(&capabilities, &parsed, has_server) {
+        println!("Warning: {message}");
+        warned_drop = true;
+    }
     let override_dir =
         option(args, "--web-dir").or_else(|| settings["web_dir"].as_str().map(str::to_owned));
     let native_only = has(args, "--native-only")
@@ -1078,18 +1177,19 @@ pub async fn run(args: &[String]) -> Result<()> {
     )
     .await?;
     drop(godot_export);
+    let modes = play_modes_label(&parsed.play_modes);
     if promotion["state"] == "queued" {
         println!(
-            "Uploaded {title} ({build}). Update queued; it will activate automatically after the shared session ends and its server sleeps."
+            "Uploaded {title} ({build}). Play modes: {modes}. Update queued; it will activate automatically after the shared session ends and its server sleeps."
         );
     } else if promotion["state"] == "beta" {
         println!(
-            "Uploaded {title} ({build}). Unpublished beta: only you can see and play it. To promote this exact build, POST {{}} to /api/publisher/apps/{}/builds/{build}/publish (docs/publishing-http.md). A fresh CLI publish creates another build.",
+            "Uploaded {title} ({build}). Play modes: {modes}. Unpublished beta: only you can see and play it. To promote this exact build, POST {{}} to /api/publisher/apps/{}/builds/{build}/publish (docs/publishing-http.md). A fresh CLI publish creates another build.",
             connection.app_id
         );
     } else {
         println!(
-            "Published {title} ({build}). {}",
+            "Published {title} ({build}). Play modes: {modes}. {}",
             if has(args, "--preview") {
                 "Admin-only preview: hidden from players."
             } else {
@@ -1097,6 +1197,7 @@ pub async fn run(args: &[String]) -> Result<()> {
             }
         );
     }
+    print_publish_warnings(&promotion, warned_drop);
     if let Some(url) = promotion["url"].as_str() {
         println!("Game link: {url}");
     }
