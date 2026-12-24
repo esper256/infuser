@@ -306,26 +306,6 @@ pub struct Artifact {
     pub recipe_version: u32,
 }
 
-#[cfg(test)]
-mod log_tests {
-    use super::*;
-    #[test]
-    fn final_error_survives_verbose_unicode_output() {
-        let recipe = serde_json::from_value(
-            serde_json::json!({"runtime":"node","node_major":24,"entry":"server.js"}),
-        )
-        .unwrap();
-        let mut job = Job::new(recipe);
-        job.log(&"🚀".repeat(LOG_BYTES));
-        job.log("readiness failed: missing shared module");
-        assert!(job.logs.len() <= LOG_BYTES);
-        assert!(
-            job.logs
-                .ends_with("readiness failed: missing shared module\n")
-        );
-    }
-}
-
 #[derive(Clone)]
 pub struct Dependency {
     pub url: String,
@@ -426,4 +406,24 @@ pub fn dependencies(package: &[u8], lock: &[u8]) -> Result<Vec<Dependency>> {
         .into_iter()
         .map(|(url, integrity)| Dependency { url, integrity })
         .collect())
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+    #[test]
+    fn final_error_survives_verbose_unicode_output() {
+        let recipe = serde_json::from_value(
+            serde_json::json!({"runtime":"node","node_major":24,"entry":"server.js"}),
+        )
+        .unwrap();
+        let mut job = Job::new(recipe);
+        job.log(&"🚀".repeat(LOG_BYTES));
+        job.log("readiness failed: missing shared module");
+        assert!(job.logs.len() <= LOG_BYTES);
+        assert!(
+            job.logs
+                .ends_with("readiness failed: missing shared module\n")
+        );
+    }
 }
