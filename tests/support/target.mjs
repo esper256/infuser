@@ -44,6 +44,10 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   await ok('PUT','previous/files/index.html','<!doctype html>Preview');
 
   await ok('POST','previous/publish',{});
+  {
+    const published=await json('/api/library',{headers:memberHeaders});
+    assert.equal(published.apps.find(game=>game.id===app_id).sdk_level,'Preview v1');
+  }
 
   async function stage(id) {
     await ok('PUT',id,{manifest});
@@ -56,6 +60,12 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   }
   const receipt = await stage('one');
   await ok('POST','one/publish',{beta:true});
+  {
+    const held=await json('/api/library',{headers:memberHeaders});
+    const live=held.apps.find(game=>game.id===app_id);
+    assert.equal(live.build,'previous');
+    assert.equal(live.sdk_level,'Preview v1','a held beta does not change the published SDK level');
+  }
   const launch = async (guest=false,member='admin',beta=false) => {
     const {context,sdk} = await open(guest,'current',null,app_id,member,beta);
     await assertV1(sdk,context,mode==='active' && !guest);
@@ -80,6 +90,7 @@ export async function pilot({mode,open,transport,memberHeaders,json}) {
   await ok('POST','one/publish',{});
   const library = await json('/api/library',{headers:memberHeaders});
   const card=library.apps.find(game=>game.id===app_id);
+  assert.equal(card.sdk_level,'1.0');
   assert.deepEqual(card.sdk_update,caps.sdk_contract.recommended_target===1
     ? {status:'current',from:'1.0',current:'1.0'} : undefined);
   assert.deepEqual((await ok('GET','one')).sdk_contract,receipt);
@@ -323,6 +334,7 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
   }
   await fresh.publish('wasm');
   const wasm=(await json('/api/library',{headers:memberHeaders})).apps.find(g=>g.id===setup.app_id);
+  assert.equal(wasm.sdk_level,'Legacy');
   assert.equal(wasm.sdk_update.status,'available');
   assert.equal(wasm.sdk_update.required,undefined);
   await fresh.stage('new',{target:1});
@@ -346,6 +358,7 @@ async function requireJourney({mode,open,transport,json,post,memberHeaders}) {
     if(version){
       await stage('upgrade',{target:1});
       await publish('upgrade');
+      assert.equal((await card()).sdk_level,'1.0');
       assert.equal((await card()).sdk_update.status,'current');
       assert.equal((await card()).beta.build,'held','a routine upgrade leaves the previous beta intact');
     }

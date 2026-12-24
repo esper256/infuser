@@ -126,24 +126,34 @@ try {
  assert(await dialog.locator('.detail-input-methods').evaluate(row=>row.scrollWidth<=row.clientWidth));
  await page.setViewportSize(previousViewport);
  delete game.input_methods;await page.evaluate(()=>refreshTestLibrary());
- game.author_models=['Claude Opus 4.6','GPT-5.4'];game.engine='godot';await page.evaluate(()=>refreshTestLibrary());
+ game.author_models=['Claude Opus 4.6','GPT-5.4'];game.engine='godot';game.sdk_level='1.0';await page.evaluate(()=>refreshTestLibrary());
  assert.equal(await dialog.locator('.game-build-meta').getAttribute('aria-label'),'Made with');
  assert.equal(await dialog.locator('.game-build-meta dt').nth(0).textContent(),'Models');
  assert.equal(await dialog.locator('.game-build-meta dd').nth(0).textContent(),'Claude Opus 4.6 · GPT-5.4');
  assert.equal(await dialog.locator('.game-build-meta dt').nth(1).textContent(),'Engine');
  assert.equal(await dialog.locator('.game-build-meta dd').nth(1).textContent(),'Godot');
+ assert.equal(await dialog.locator('.game-build-meta dt').nth(2).textContent(),'SDK');
+ assert.equal(await dialog.locator('.game-build-meta dd').nth(2).textContent(),'1.0');
  const engineLabels={bevy:'Bevy',godot:'Godot',unity:'Unity',threejs:'Three.js',html:'Plain HTML/JS',other:'Other'};
  for(const [id,label] of Object.entries(engineLabels)){
    game.engine=id;await page.evaluate(()=>refreshTestLibrary());
    assert.equal(await dialog.locator('.game-build-meta dd').nth(1).textContent(),label,id);
  }
+ game.sdk_level='Preview v1';await page.evaluate(()=>refreshTestLibrary());
+ assert.equal(await dialog.locator('.game-build-meta dd').nth(2).textContent(),'Preview v1');
+ game.sdk_level='Legacy';await page.evaluate(()=>refreshTestLibrary());
+ assert.equal(await dialog.locator('.game-build-meta dd').nth(2).textContent(),'Legacy');
+ game.sdk_level='1.0';
  game.author_models=[];await page.evaluate(()=>refreshTestLibrary());
  assert.equal(await dialog.locator('.game-build-meta').getAttribute('aria-label'),'Made with');
- assert.equal(await dialog.locator('.game-build-meta dt').textContent(),'Engine');
+ assert.deepEqual(await dialog.locator('.game-build-meta dt').allTextContents(),['Engine','SDK']);
  game.author_models=['Claude Opus 4.6'];delete game.engine;await page.evaluate(()=>refreshTestLibrary());
- assert.equal(await dialog.locator('.game-build-meta dt').textContent(),'Model');
- assert.equal(await dialog.locator('.game-build-meta dd').textContent(),'Claude Opus 4.6');
+ assert.deepEqual(await dialog.locator('.game-build-meta dt').allTextContents(),['Model','SDK']);
+ assert.equal(await dialog.locator('.game-build-meta dd').nth(0).textContent(),'Claude Opus 4.6');
  delete game.author_models;await page.evaluate(()=>refreshTestLibrary());
+ assert.deepEqual(await dialog.locator('.game-build-meta dt').allTextContents(),['SDK']);
+ assert.equal(await dialog.locator('.game-build-meta dd').textContent(),'1.0');
+ delete game.sdk_level;await page.evaluate(()=>refreshTestLibrary());
  assert.equal(await dialog.locator('.game-build-meta').count(),0);
  await close();
  // The two launch destinations share one card and resolve to different endpoints.
@@ -790,7 +800,7 @@ try {
  await page.emulateMedia({reducedMotion:'reduce'});assert.equal(await card().evaluate(e=>getComputedStyle(e).transitionDuration),'0s');
  await page.emulateMedia({forcedColors:'active'});await open();assert(await dialog.isVisible());await close();await page.emulateMedia({forcedColors:'none'});
  // The same detail UI works read-only in operator inspection.
- me.inspecting=true;me.admin=false;await page.reload();await page.locator('.game-open').first().waitFor();await open();assert(await dialog.locator('.actions > button').isDisabled());assert(await dialog.locator('.creator').isDisabled());assert.equal(await dialog.locator('.reaction-choice:disabled').count(),26);await close();
+ me.inspecting=true;me.admin=false;game.sdk_level='1.0';await page.reload();await page.locator('.game-open').first().waitFor();await open();assert(await dialog.locator('.actions > button').isDisabled());assert(await dialog.locator('.creator').isDisabled());assert.equal(await dialog.locator('.reaction-choice:disabled').count(),26);assert.equal(await dialog.locator('.game-build-meta dt').textContent(),'SDK');assert.equal(await dialog.locator('.game-build-meta dd').textContent(),'1.0');await close();
  await page.locator('#recent-toggle').click();assert.equal(await page.locator('#feed .feed-react-toggle').count(),0,'read-only inspection cannot react to updates');await page.locator('#close-recent').click();
  unauthorized=true;await page.reload();await page.locator('#welcome').waitFor();assert(await page.locator('.google img').isVisible());
  await page.route('**/api/me',route=>route.fulfill({status:503,json:{error:'Temporarily unavailable'}}),{times:1});
