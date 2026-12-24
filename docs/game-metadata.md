@@ -123,6 +123,10 @@ separate from `supported_engines`, which describes how a build is uploaded.
 label such as Bevy, Godot, Unity, Three.js, Plain HTML/JS, or Other. Only send
 an engine you know from the project; do not guess one from the file types.
 
+The same detail popup also shows an **SDK** chip for the live published build:
+`1.0`, `Preview v1`, or `Legacy`. That value comes from the build, not from
+metadata.
+
 ## Either an image or a prompt
 
 For every game type and engine, the agent should **either upload high-quality artwork meeting the spec or

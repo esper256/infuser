@@ -235,6 +235,7 @@ impl View<'_> {
             "author_models":data.metadata.get(id).map(|m|m.author_models.as_slice()).unwrap_or_default(),
             "author_model":data.metadata.get(id).and_then(|m|m.author_model.as_deref()),
             "engine":data.metadata.get(id).and_then(|m|m.engine.as_deref()),
+            "sdk_level":crate::sdk_contract::level_label(build.manifest.sdk.as_ref()),
             "effort_level":data.metadata.get(id).and_then(|m|m.effort_level.as_deref()),
             "estimated_prompts":data.metadata.get(id).and_then(|m|m.estimated_prompts),
             "author":authors.first(),

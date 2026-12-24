@@ -794,6 +794,7 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
     assert_eq!(games.len(), 1);
     assert_eq!(games[0]["title"], "Lantern Woods");
     assert_eq!(games[0]["build"], "update");
+    assert_eq!(games[0]["sdk_level"], "Preview v1");
     let update = &games[0]["sdk_update"];
     assert_eq!(update["from"], "Preview v1");
     assert_eq!(update["status"], "available");
@@ -808,5 +809,6 @@ async fn old_client_versioned_admission_and_durable_game_urls() -> Result<()> {
         .find(|game| game["id"] == app)
         .unwrap();
     assert!(card.get("sdk_update").is_none());
+    assert_eq!(card["sdk_level"], "Preview v1");
     Ok(())
 }

@@ -9,9 +9,12 @@ after looking up the request you need here.
 All bodies/responses are JSON unless noted.
 See the [SDK selection table](sdk/README.md#choose-the-target) before
 publishing and the [game API](sdk/api.md) for browser calls.
-Only the uploader sees the
-optional `sdk_update` field on their home Library card. It describes the
-displayed build's version and any [upgrade path](sdk-upgrades.md).
+Every signed-in Library card includes `sdk_level` for the displayed build:
+`1.0` when that build targets SDK 1.0, `Preview v1` for an older preview
+declaration, and `Legacy` when the build declares no SDK. A held update beta
+does not change this label; the card keeps the live published build. Only the
+uploader sees the optional `sdk_update` field on their home Library card. It
+describes the displayed build's version and any [upgrade path](sdk-upgrades.md).
 When `sdk_contract.required_target` is 1, the uploader sees
 `sdk_update.required: true` for older games in the [mandatory scope](sdk-versioning.md#support).
 Publishers can stage files, but publishing a mandatory-scope

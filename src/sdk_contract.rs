@@ -151,6 +151,18 @@ pub(crate) const NATIVE_PREVIEW: &str = "Keep all exports on the existing SDK un
 pub(crate) const MULTIPLAYER_PREVIEW: &str = "Keep the current SDK for peer hosting or servers outside the managed WebSocket session protocol.";
 pub(crate) const TARGET_REQUIRED: &str = "SDK 1.0 is required for new games and updates on this host. Use the publisher from this host release or newer. Follow docs/sdk-upgrades.md, preserve existing saves and exports, set sdk.target to 1 in infuser.game.json and run infuser sdk check before publishing.";
 
+/// Library label for the SDK a displayed build targets.
+/// Preview majors are not a behavior target, even when both numbers are 1.
+pub fn level_label(sdk: Option<&Requirement>) -> String {
+    let route = migration(sdk, None);
+    let label = if route["status"] == "current" {
+        &route["current"]
+    } else {
+        &route["from"]
+    };
+    label.as_str().unwrap_or("Legacy").to_owned()
+}
+
 /// A preview major isn't a behavior target, even when both numbers are 1.
 pub fn migration(sdk: Option<&Requirement>, deferral: Option<&str>) -> Value {
     static CATALOG: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
@@ -413,6 +425,16 @@ mod tests {
                 TargetScope::Deferred(NATIVE_PREVIEW)
             );
         }
+    }
+
+    #[test]
+    fn level_label_matches_library_upgrade_copy() {
+        let target: Requirement = serde_json::from_value(json!({"target":1})).unwrap();
+        let preview: Requirement =
+            serde_json::from_value(json!({"major":1,"api_major":1})).unwrap();
+        assert_eq!(level_label(Some(&target)), "1.0");
+        assert_eq!(level_label(Some(&preview)), "Preview v1");
+        assert_eq!(level_label(None), "Legacy");
     }
 
     #[test]

@@ -636,6 +636,7 @@ function renderGameDetail(){
   if(models.length)buildMeta.push([models.length>1?'Models':'Model',models.join(' · ')]);
   const engineNames={bevy:'Bevy',godot:'Godot',unity:'Unity',threejs:'Three.js',html:'Plain HTML/JS',other:'Other'};
   if(Object.hasOwn(engineNames,game.engine||''))buildMeta.push(['Engine',engineNames[game.engine]]);
+  if(typeof game.sdk_level==='string'&&game.sdk_level)buildMeta.push(['SDK',game.sdk_level]);
   if(game.effort_level)buildMeta.push(['Effort',game.effort_level]);
   if(Number.isInteger(game.estimated_prompts)&&game.estimated_prompts>0)buildMeta.push(['Est. prompts',game.estimated_prompts.toLocaleString()]);
   if(buildMeta.length){
