@@ -17,11 +17,16 @@
     id: 'infusemas', name: 'infusemas', status: 'seasonal', icon: '/assets/themes/infusemas/reindeer.webp',
     notice: 'Merry Infusemas! Your usual theme and colors return December 26.',
   });
+  const newYear = Object.freeze({
+    id: 'newfuser', name: 'newfuser', status: 'seasonal', icon: '/assets/themes/newfuser/star.webp',
+    notice: 'Happy New Year! Your usual theme and colors return January 2.',
+  });
   // Each device's local calendar. Thanksgiving is the fourth Thursday of November.
   function holidayOn(date) {
     const day = date.getDate();
     if (date.getMonth() === 10 && date.getDay() === 4 && day >= 22 && day <= 28) return thanksgiving;
     if (date.getMonth() === 11 && (day === 24 || day === 25)) return christmas;
+    if ((date.getMonth() === 11 && day === 31) || (date.getMonth() === 0 && day === 1)) return newYear;
     return null;
   }
   let holiday = holidayOn(new Date());
@@ -425,7 +430,7 @@
     if (icon) for (const logo of document.querySelectorAll('.feed-platform-logo')) {
       if (logo.src !== icon.src) logo.src = icon.src;
     }
-    const title = document.title.replace(/^(Infuser|thankfuser|infusemas)(?= ·|$)/, name);
+    const title = document.title.replace(/^(Infuser|thankfuser|infusemas|newfuser)(?= ·|$)/, name);
     if (title !== document.title) document.title = title;
   }
   function applyNow(id) {
