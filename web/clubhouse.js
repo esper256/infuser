@@ -116,6 +116,7 @@ function layoutTagRows(){
   }
 }
 window.addEventListener('infuser-theme-change',()=>{
+  if(window.InfuserThemes.current!=='newfuser')document.querySelector('.new-year-fireworks')?.remove();
   if(window.InfuserThemes.current!=='infusemas')document.querySelector('.sleigh-ride')?.remove();
   requestAnimationFrame(()=>{layoutTagRows();if(library)renderGames();});
 });
@@ -2334,11 +2335,50 @@ function sleighRide(){
   fly('straggler',size*.55,2120,940,t=>[cross(t),h*.51+size*.31*Math.sin(9*Math.PI*t),Math.sin(13*Math.PI*t)*22]);
   setTimeout(()=>ride.remove(),3150);
 }
+function newYearFireworks(){
+  const show=el('div',undefined,'reaction-burst new-year-fireworks');
+  show.setAttribute('popover','manual');show.setAttribute('aria-hidden','true');
+  document.body.append(show);show.showPopover();
+  const radius=Math.min(innerWidth*.27,innerHeight*.24,185);
+  const count=innerWidth<600?16:24;
+  // Offset the launches so each rocket reaches its own burst before the next one blooms.
+  for(const [x,y,delay,color] of [[24,40,0,'#62faff'],[76,32,330,'#e7a1ff'],[50,23,660,'#ffd569']]){
+    const spark=()=>{
+      const node=el('span');node.style.left=x+'%';node.style.top=y+'%';node.style.color=color;
+      show.append(node);return node;
+    };
+    spark().animate([{transform:'translateY(80vh) scaleY(3)',opacity:1},
+      {offset:.9,opacity:1},{transform:'translateY(0)',opacity:0}],{duration:450,delay,fill:'both',easing:'ease-out'});
+    for(let i=0;i<count;i++){
+      const angle=2*Math.PI*i/count,reach=radius*(i%2 ? .62 : 1);
+      // Stretch each trail along its recent path, then let the embers fall.
+      const distance=t=>reach*(1-(1-t)**3);
+      let rotation=angle;
+      const frames=Array.from({length:13},(_,step)=>{
+        const t=step/12,prev=Math.max(0,t-.22),r=distance(t),fall=radius*.52;
+        const dx=Math.sin(angle)*r,dy=-Math.cos(angle)*r+fall*t*t;
+        const vx=Math.sin(angle)*(r-distance(prev)),vy=-Math.cos(angle)*(r-distance(prev))+fall*(t*t-prev*prev);
+        if(step){
+          const turn=Math.atan2(vx,-vy)-rotation;
+          rotation+=Math.atan2(Math.sin(turn),Math.cos(turn));
+        }
+        const length=Math.max(.3,Math.hypot(vx,vy)/16);
+        return {transform:`translate(${dx}px,${dy}px) rotate(${rotation}rad) scale(${1-t*.65},${length})`,opacity:step===0?0:Math.min(1,(1-t)*2)};
+      });
+      spark().animate(frames,{duration:1050,delay:delay+450,fill:'both'});
+    }
+  }
+  setTimeout(()=>show.remove(),2200);
+}
 function updateConfetti(target){
   document.querySelector('.reaction-burst')?.remove();
   if(!target.isConnected||reactionMotion.matches||document.hidden)return;
   if(window.InfuserThemes?.current==='thanksgiving'){turkeyStampede();return;}
   if(window.InfuserThemes?.current==='infusemas'){sleighRide();return;}
+  if(window.InfuserThemes?.current==='newfuser'){
+    if(!matchMedia('(forced-colors: active)').matches)newYearFireworks();
+    return;
+  }
   const bounds=target.getBoundingClientRect(),x=bounds.left+bounds.width/2,y=bounds.top+bounds.height/2;
   const burst=el('div',undefined,'reaction-burst update-confetti');burst.setAttribute('popover','manual');burst.setAttribute('aria-hidden','true');document.body.append(burst);burst.showPopover();
   const colors=['#ff668a','#ffc857','#62dfb0','#66b8ff','#b38aff','#ff914d'];

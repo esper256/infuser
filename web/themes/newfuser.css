@@ -1,0 +1,70 @@
+/* Midnight sky, foil lettering and pinpricks of light. */
+@font-face{font-family:Newfuser;src:url('/assets/themes/cartridge-club/fredoka-600-latin.woff2') format('woff2');font-weight:600;font-display:swap}
+[data-theme="newfuser"]{
+  --page:#090e27;--browser-chrome:#0d1334;--panel:#161e43;--field:#0c1330;--surface:#202958;--detail-panel:#131b40;
+  --feedback-bubble:#29325e;--line:#515c8d;--ink:#faf8ff;--quiet:#c3c9eb;--accent:#ffda75;--accent-hover:#ffedac;
+  --accent-pressed:#ffbf52;--button-ink:#281635;--green:#69fadc;--presence-online:#69fadc;--warm:#ffafce;--focus:#84faff;
+  --glass:linear-gradient(145deg,#232959fa,#111739fa);--card-dock:linear-gradient(120deg,#292452f7,#101a40f5);
+  --secondary-bg:#303869;--secondary-hover:#454788;--secondary-ink:#fcfaff;
+  --add-bg:#5933a6;--add-border:#bd97ff;--add-hover-bg:#7045bb;--add-hover-border:#e1c7ff;
+  --header-line:#ffd77973;--search-bg:#101738;--search-border:#716ba2;
+  --dock-border:#ae9cff78;--dock-top-border:#ffda7380;--self-glow-1:#82eaff44;--self-glow-2:#aa87ff77;
+  --dialog-border:#8174ae;--dialog-top-border:#ffdc8e;--notice-bg:#292657fa;--notice-border:#f7cd76;
+  --own-bubble-tint:#a8a2ff;--own-meta-ink:#fff0bc;--tag-pill-bg:#0d1538e6;
+  --label-ink:#e4e4fc;--placeholder-ink:#b1bae2;--input-hover-border:#a69ce9;--input-focus-border:#94ebff;
+  --text-button-ink:#ffe598;--close-ink:#faf3ff;
+}
+[data-theme="newfuser"] body{
+  background:url('newfuser/sky.svg') center top,
+    radial-gradient(ellipse at 10% 0,#5229798a,transparent 55%),
+    radial-gradient(ellipse at 98% 10%,#204e8980,transparent 50%),var(--page);
+}
+[data-theme="newfuser"] header::after{
+  content:'';position:absolute;pointer-events:none;inset:auto 0 -2px;height:3px;
+  background:linear-gradient(90deg,transparent,#ffdf85,transparent 40%,#8cecff 80%,transparent);
+  box-shadow:0 0 10px #9c89ff88;
+}
+[data-theme="newfuser"] .brand-wordmark{text-decoration:none}
+[data-theme="newfuser"] .brand-wordmark>img{display:none}
+[data-theme="newfuser"] :is(.newfuser-wordmark,.chooser-brand>span){
+  font-family:Newfuser,system-ui,sans-serif;font-weight:600;letter-spacing:-.035em;color:#ffe487;
+  text-shadow:0 2px #a5631f,0 4px 0 #341b58,0 0 14px #ecad4d55;
+}
+[data-theme="newfuser"] .newfuser-wordmark{display:block;width:max-content;font-size:35px;line-height:1.2}
+[data-theme="newfuser"] :is(.brand-icon,.chooser-brand>img){content:url('newfuser/star.webp');object-fit:contain}
+[data-theme="newfuser"] .brand-icon{width:50px;height:50px;filter:drop-shadow(0 2px 5px #120941)}
+[data-theme="newfuser"] #recent-toggle::before{
+  background:repeating-conic-gradient(#ffd45f 0deg 6deg,transparent 7deg 20deg,#9befff 21deg 25deg,transparent 26deg 40deg);
+  mask:radial-gradient(closest-side,transparent 56%,black 64% 76%,transparent 98%);filter:blur(1px);
+}
+[data-theme="newfuser"] .add-game{color:var(--ink)}
+[data-theme="newfuser"] .game{background:var(--panel);border-color:#aca1f499;box-shadow:0 15px 30px #05062188}
+[data-theme="newfuser"] .game:hover{border-color:var(--accent);box-shadow:0 0 18px #ffd8734d}
+[data-theme="newfuser"] :is(.game-title,#game-detail-title){color:#fff1c6}
+[data-theme="newfuser"] :is(.tag-filter,.tag-chip){background:#202953;color:#f4f3ff;border-color:#696fa8}
+[data-theme="newfuser"] .game-tags .tag-chip{background:var(--tag-pill-bg)}
+[data-theme="newfuser"] :is(.tag-filter,.tag-chip):hover{border-color:var(--accent)}
+[data-theme="newfuser"] :is(.tag-filter,.tag-chip).selected{background:#543299;color:#fff8ef;border-color:#ceaaff}
+[data-theme="newfuser"] .chat-bubble{background:var(--feedback-bubble);color:var(--ink);border-color:#586197}
+[data-theme="newfuser"] .chat-message.mine .chat-bubble{background:#403275}
+[data-theme="newfuser"] .chat-meta{color:#e2e1ff}
+[data-theme="newfuser"] .admin-region{background:var(--panel);border-color:var(--line)}
+[data-theme="newfuser"] .admin-region>summary:hover{background:var(--secondary-bg)}
+[data-theme="newfuser"] .feed-row{background:var(--panel);border-color:var(--line);color:var(--ink)}
+[data-theme="newfuser"] .feed-entry:nth-child(3n+2)>.feed-row,
+[data-theme="newfuser"] .feed-row:nth-child(3n+2){background:#212957;border-color:#6e709d}
+[data-theme="newfuser"] .feed-row small{color:#ffe398}
+[data-theme="newfuser"] .feed-row p{color:var(--quiet)}
+[data-theme="newfuser"] .new-year-fireworks{contain:strict}
+[data-theme="newfuser"] .new-year-fireworks>span{
+  position:absolute;width:4px;height:16px;border-radius:50%;transform-origin:50% 0;
+  background:linear-gradient(white 4%,currentColor 28%,transparent);box-shadow:0 0 6px currentColor;
+}
+@media(max-width:650px){
+  [data-theme="newfuser"] .newfuser-wordmark{font-size:24px}
+  [data-theme="newfuser"] body{background-size:560px auto,auto,auto,auto}
+}
+@media(forced-colors:active){
+  [data-theme="newfuser"] :is(.newfuser-wordmark,.chooser-brand>span){color:CanvasText;text-shadow:none}
+  [data-theme="newfuser"] header::after{display:none}
+}

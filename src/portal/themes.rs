@@ -64,8 +64,10 @@ fn schemes_for(theme: &str) -> &'static [&'static str] {
 impl Appearance {
     pub fn validate(self) -> Result<Self> {
         ensure!(
-            !matches!(self.theme.as_str(), "thanksgiving" | "infusemas")
-                && known_theme(&self.theme),
+            !matches!(
+                self.theme.as_str(),
+                "thanksgiving" | "infusemas" | "newfuser"
+            ) && known_theme(&self.theme),
             fault(400, "Choose a theme from the list.")
         );
         let mut schemes = BTreeMap::new();
@@ -159,6 +161,9 @@ pub(super) async fn put_appearance(
 // and asset paths here, add `bytes` arms, and add a catalog entry in
 // `web/themes.js`. Do not add a stylesheet `<link>` in HTML.
 const FILES: &[&str] = &[
+    "newfuser.css",
+    "newfuser/star.webp",
+    "newfuser/sky.svg",
     "infusemas.css",
     "infusemas/reindeer.webp",
     "infusemas/sleigh.webp",
@@ -299,6 +304,18 @@ fn requested_version(uri: &axum::http::Uri) -> Option<&str> {
 
 fn bytes(path: &str) -> Option<(&'static str, &'static [u8])> {
     Some(match path {
+        "newfuser.css" => (
+            "text/css",
+            include_bytes!("../../web/themes/newfuser.css").as_slice(),
+        ),
+        "newfuser/star.webp" => (
+            "image/webp",
+            include_bytes!("../../web/themes/newfuser/star.webp").as_slice(),
+        ),
+        "newfuser/sky.svg" => (
+            "image/svg+xml",
+            include_bytes!("../../web/themes/newfuser/sky.svg").as_slice(),
+        ),
         "infusemas.css" => (
             "text/css",
             include_bytes!("../../web/themes/infusemas.css").as_slice(),
@@ -576,6 +593,7 @@ mod tests {
         assert!(sheets.iter().any(|sheet| sheet.id == "funny-pages"));
         assert!(sheets.iter().any(|sheet| sheet.id == "field-notes"));
         assert!(sheets.iter().any(|sheet| sheet.id == "infusemas"));
+        assert!(sheets.iter().any(|sheet| sheet.id == "newfuser"));
         for sheet in sheets {
             assert!(
                 script.contains(&format!(
@@ -661,6 +679,11 @@ mod tests {
         assert!(default_dropped.schemes.is_empty());
 
         for bad in [
+            Appearance {
+                theme: "newfuser".into(),
+                schemes: BTreeMap::new(),
+                custom: BTreeMap::new(),
+            },
             Appearance {
                 theme: "infusemas".into(),
                 schemes: BTreeMap::new(),

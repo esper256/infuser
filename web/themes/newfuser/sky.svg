@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="500" viewBox="0 0 840 500">
+  <defs>
+    <path id="spark" d="M0-8 Q1-1 6 0 Q1 1 0 8 Q-1 1-6 0 Q-1-1 0-8"/>
+    <g id="fan" fill="currentColor">
+      <path d="M0-18 Q-3-55 0-89 Q3-66 0-18 M6-24 Q16-80 26-86 Q23-83 6-24 M10-17 Q38-66 41-61 Q44-60 10-17"/>
+      <circle cy="-99" r="2.4"/><circle cx="30" cy="-95" r="2"/>
+      <circle cx="48" cy="-71" r="1.8"/><circle cx="12" cy="-62" r="1"/>
+      <use href="#spark" x="16" y="-105"/>
+    </g>
+    <g id="quarter"><use href="#fan"/><use href="#fan" transform="rotate(45) scale(.8)"/></g>
+    <g id="burst">
+      <use href="#quarter"/><use href="#quarter" transform="rotate(90)"/>
+      <use href="#quarter" transform="rotate(180)"/><use href="#quarter" transform="rotate(270)"/>
+      <use href="#spark" fill="#fff6cf"/>
+    </g>
+  </defs>
+  <use href="#burst" color="#bc91ff" opacity=".32" transform="translate(128 137) rotate(-8) scale(1.23)"/>
+  <use href="#burst" color="#ffdc79" opacity=".44" transform="translate(264 62) scale(.62)"/>
+  <use href="#burst" color="#60eafa" opacity=".29" transform="translate(699 308) rotate(18) scale(.95)"/>
+  <use href="#burst" color="#f3a5ff" opacity=".32" transform="translate(586 364) scale(.52)"/>
+  <g fill="#ffdf83" opacity=".67">
+    <use href="#spark" x="377" y="30"/><use href="#spark" x="33" y="342"/>
+    <use href="#spark" x="537" y="231"/><use href="#spark" x="259" y="428"/>
+    <use href="#spark" x="727" y="94"/>
+  </g>
+  <path d="M21 67h1m322 45h1m-12 76h1m201-120h1m121 59h1m135-88h1m-40 143h1M9 222h1m265-56h1m108 100h1m-221 30h1m300-161h1m104 155h1m239-38h1M89 453h1m63-78h1m171-42h1m34 76h1m60 63h1m44-150h1m138 125h1m153-13h1m50-58h1" stroke="#fff4dd" opacity=".5" stroke-width="2" stroke-linecap="round"/>
+</svg>

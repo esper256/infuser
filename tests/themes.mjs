@@ -587,3 +587,28 @@ test('Infusemas takes over December 24 and 25 only, without changing profile or 
   const exit=app.themes.refreshSeason();app.load('field-notes');await exit;
   assert.equal(app.themes.current,'field-notes');
 });
+
+test('Newfuser spans local New Year’s Eve and New Year’s Day only',async()=>{
+  for(const year of [2026,2027,2028]){
+    for(const offset of [-1,0,1,2]){
+      const now=new Date(year,11,31+offset,0,0,0).getTime();
+      const app=boot('castle-keep',{now});
+      const active=offset===0||offset===1;
+      assert.equal(app.themes.current,active?'newfuser':'castle-keep');
+      assert.equal(app.themes.seasonalLocked,active);
+      assert.equal(app.themes.catalog.some(t=>t.id==='newfuser'),active);
+      if(active)await app.themes.select('nightglass');
+      assert.equal(app.themes.snapshot().theme,'castle-keep');
+      assert.equal(app.values.get('infuser.theme'),'castle-keep');
+    }
+  }
+  const app=boot('nightglass',{now:new Date(2026,11,25).getTime()});
+  app.setDate(new Date(2027,0,1));
+  const enter=app.themes.refreshSeason();app.load('newfuser');await enter;
+  assert.equal(app.themes.current,'newfuser','a sleeping tab can cross holidays and years');
+  await app.themes.bindProfile('friend',{theme:'field-notes',schemes:{},custom:{}});
+  assert.equal(app.themes.current,'newfuser');
+  app.setDate(new Date(2027,0,2));
+  const leave=app.themes.refreshSeason();app.load('field-notes');await leave;
+  assert.equal(app.themes.current,'field-notes');
+});
