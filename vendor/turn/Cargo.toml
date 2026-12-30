@@ -144,7 +144,7 @@ version = "0.12"
 version = "0.10"
 
 [dev-dependencies.sha2]
-version = "0.10"
+version = "0.11"
 
 [dev-dependencies.tokio]
 version = "1.32.0"
