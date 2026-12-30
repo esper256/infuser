@@ -126,7 +126,7 @@ default-features = false
 package = "webrtc-util"
 
 [dev-dependencies.clap]
-version = "3"
+version = "4"
 
 [dev-dependencies.criterion]
 version = "0.8"
