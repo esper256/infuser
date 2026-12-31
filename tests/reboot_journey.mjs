@@ -18,7 +18,7 @@ const server=http.createServer(async(req,res)=>{
   const body=JSON.parse(text);
   if(req.method==='POST'){
     posts++;assert.deepEqual(body,{purpose:'reboot'});
-    if(late)await writeFile(join(work,'clock'),'0430');
+    if(late)await writeFile(join(work,'clock'),'0700');
     res.writeHead(status,{'content-type':'application/json'});
     const error=status===409?'A guest has "Pond" open in the browser.':'not admitted';
     res.end(JSON.stringify(status===200?{lease:{id:'fixture-lease'}}:{error}));
@@ -41,7 +41,7 @@ async function run(args=[]){return command('bash',[lock,'bash',script,...args]);
 async function set(name,value){await writeFile(join(work,name),value);}
 async function noReboot(){assert.equal(await readFile(join(work,'reboots'),'utf8'),'');}
 try{
-  await set('token',token);await set('clock','0400');await set('apt','inactive');await set('reboots','');
+  await set('token',token);await set('clock','0630');await set('apt','inactive');await set('reboots','');
   await set('date','#!/bin/sh\ncat "$FIXTURE_DIR/clock"\n');
   await set('systemctl',`#!/bin/sh
 if [ "$1" = show ]; then cat "$FIXTURE_DIR/apt"; exit; fi
@@ -56,7 +56,7 @@ exit 99
   assert.equal((await run()).code,0);assert.equal(posts,0);await noReboot();
   await set('required','');await set('clock','1200');
   assert.match((await run()).output,/outside/);assert.equal(posts,0);
-  await set('clock','0400');await set('apt','active');
+  await set('clock','0630');await set('apt','active');
   assert.match((await run()).output,/package maintenance/);assert.equal(posts,0);
   await set('apt','inactive');status=409;
   const deferred=await run();
@@ -66,7 +66,7 @@ exit 99
   status=503;assert.notEqual((await run()).code,0);await noReboot();
   status=200;assert.equal((await run(['--check'])).code,0);assert.equal(deletes,1);await noReboot();
   late=true;assert.match((await run()).output,/window has ended/);assert.equal(deletes,2);await noReboot();
-  late=false;await set('clock','0400');await set('inhibited','');
+  late=false;await set('clock','0630');await set('inhibited','');
   assert.notEqual((await run()).code,0);assert.equal(deletes,3);await noReboot();
   await rm(join(work,'inhibited'));
   // A full backup/upload or deployment holding the host lock prevents even admission.

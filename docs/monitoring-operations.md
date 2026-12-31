@@ -114,11 +114,12 @@ Compare the release templates with your installed configuration. Preserve privat
 `targets.json`, credentials, other projects' scrape files and dashboard providers.
 Back up the installed files and export Grafana's notification policy tree before
 making changes.
-Validate the combined Prometheus configuration before reloading it. A changed
-Compose mount requires recreating the affected service; a binary update does
-not apply these files. Copy updated dashboard files into the installed
-monitoring directory and restart Grafana. Ansible apply copies every dashboard
-file in its owned list and recreates Grafana when one of them changes.
+Validate the combined Prometheus configuration before reloading it, using
+`/usr/local/libexec/infuser-prometheus-reload`. A changed Compose mount requires
+recreating the affected service; a binary update does not apply these files.
+Copy updated dashboard files into the installed monitoring directory and restart
+Grafana. Ansible apply copies every dashboard file in its owned list and
+recreates Grafana when one of them changes.
 
 ### One-time migration from the original dedicated monitoring setup
 
@@ -153,9 +154,15 @@ and are read only from the host collector job. Standard `node_*` host metrics
 receive `project="host"` and are shared, not copied for each project. Host memory,
 disk and core scrape alerts remain in the Host folder.
 
-Validate new files with `promtool check config /etc/prometheus/prometheus.yml`
-inside the Prometheus container, then send that container `SIGHUP` to reload.
-The scrape-directory mount allows new jobs without recreating the container.
+Validate and reload with `/usr/local/libexec/infuser-prometheus-reload`. That
+helper runs `promtool check config /etc/prometheus/prometheus.yml` inside the
+Prometheus container, then `docker exec infuser-monitoring-prometheus-1 kill -HUP 1`.
+Do not use `docker kill` to send `SIGHUP`: Docker can treat that as a manual
+stop, so the container's `unless-stopped` restart policy leaves Prometheus down
+after a host reboot. Ansible installs the helper from `deploy/prometheus-reload.sh`.
+For a manual install, copy that file to `/usr/local/libexec/infuser-prometheus-reload`
+with mode 0755. The scrape-directory mount allows new jobs without recreating
+the container.
 The original `targets.json` remains the Infuser website list. For another site's
 HTTPS check, create a separate blackbox scrape job with its own project label.
 

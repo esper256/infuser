@@ -14,6 +14,7 @@
     - {src: infuser-logs, dest: /usr/local/bin/infuser-logs, mode: '0755'}
     - {src: host-maintenance-lock.sh, dest: '{{ infuser_libexec_dir }}/infuser-host-maintenance-lock', mode: '0755'}
     - {src: reboot-if-required.sh, dest: '{{ infuser_libexec_dir }}/infuser-reboot-if-required', mode: '0755'}
+    - {src: prometheus-reload.sh, dest: '{{ infuser_libexec_dir }}/infuser-prometheus-reload', mode: '0755'}
     - {src: maintenance-lock-update.conf, dest: '{{ infuser_systemd_dir }}/infuser-update.service.d/maintenance-lock.conf', mode: '0644'}
     - {src: maintenance-lock-backup.conf, dest: '{{ infuser_systemd_dir }}/infuser-backup.service.d/maintenance-lock.conf', mode: '0644'}
     - {src: 99-infuser-reboots, dest: /etc/apt/apt.conf.d/99-infuser-reboots, mode: '0644'}
