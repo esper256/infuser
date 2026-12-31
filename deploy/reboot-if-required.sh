@@ -12,7 +12,7 @@ defer(){ echo "Reboot deferred: $*."; exit 0; }
 [[ -f "$flag" ]] || { echo 'No reboot required.'; exit 0; }
 # Also guard manual/late starts: a missed timer must never reboot during playtime.
 clock=$(TZ="$zone" date +%H%M)
-[[ "$clock" =~ ^04[0-2][0-9]$ ]] || defer 'outside the 04:00–04:30 maintenance window'
+[[ "$clock" =~ ^06[3-5][0-9]$ ]] || defer 'outside the 06:30–07:00 maintenance window'
 for unit in apt-daily.service apt-daily-upgrade.service; do
   state=$(systemctl show "$unit" --property=ActiveState --value)
   [[ "$state" == inactive || "$state" == failed ]] || defer 'package maintenance is running'
@@ -45,7 +45,7 @@ code=$(request POST '{"purpose":"reboot"}')
 lease=$(jq -er '.lease.id | strings | select(length > 0)' "$work/response")
 [[ -f "$flag" ]] || defer 'the reboot request has been cleared'
 clock=$(TZ="$zone" date +%H%M)
-[[ "$clock" =~ ^04[0-2][0-9]$ ]] || defer 'the maintenance window has ended'
+[[ "$clock" =~ ^06[3-5][0-9]$ ]] || defer 'the maintenance window has ended'
 if [[ ${1:-} == --check ]]; then
   echo 'Reboot would be permitted; check mode released maintenance without rebooting.'
   exit 0

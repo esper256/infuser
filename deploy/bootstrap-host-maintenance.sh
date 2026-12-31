@@ -5,7 +5,7 @@ zone=$1
 [[ "$zone" =~ ^[A-Za-z0-9_+/-]+$ && "$zone" != /* && -f "/usr/share/zoneinfo/$zone" ]] || { echo 'Unknown time zone.' >&2; exit 2; }
 for command in curl jq flock systemctl systemd-analyze; do command -v "$command" >/dev/null; done
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-calendar="*-*-* 04:00,05,10,15,20,25:00 $zone"
+calendar="*-*-* 06:30,35,40,45,50,55:00 $zone"
 systemd-analyze calendar "$calendar"
 for unit in infuser-backup.service infuser-update.service; do
   state=$(systemctl show "$unit" --property=ActiveState --value)

@@ -76,10 +76,10 @@ configuration; the public timer defaults to UTC. The installer does not reboot.
 For non-default API ports or token paths, edit `/etc/infuser/reboot.conf` first
 using `deploy/reboot.example.conf` and the intended time zone.
 
-The timer checks every five minutes between 04:00 and 04:25 in that zone,
+The timer checks every five minutes between 06:30 and 06:55 in that zone,
 including daylight-saving changes. It acts only when Ubuntu has created
 `/var/run/reboot-required`. An empty window causes no reboot. Missed runs are not
-replayed after boot, and the script refuses starts outside 04:00–04:30.
+replayed after boot, and the script refuses starts outside 06:30–07:00.
 
 Before requesting an orderly reboot, it acquires the same host lock as full
 backup and deployment jobs, checks package-update services, and asks Infuser's
